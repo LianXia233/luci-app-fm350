@@ -46,19 +46,52 @@ function decl(object, method, params) {
 	});
 }
 
-/* 把 rpcd 代理返回的 raw 字符串解析为后端 JSON */
+/* 把 rpcd 代理返回的 raw 字符串解析为后端 JSON。
+ *
+ * 容错背景（2026-12）：无卡 / 模组未就绪时，后端采集可能超时，rpcd ucode
+ * 代理返回 {ok:false,error,cause}；个别 ucode 版本在内部异常时返回空对象
+ * {} 或 ubus 错误数组 [code,message]。旧实现一律报「响应格式异常」，既误导
+ * 用户（其实服务正常、只是无卡），又触发状态页的醒目红框反复出现。这里按
+ * 响应形态分别给出准确、低噪音的诊断。 */
 function parseRaw(res) {
 	if (res == null)
 		return { ok: false, error: _('后端无响应') };
+
+	/* ubus 层错误数组 [code, message]：rpcd 校验入参失败或方法异常 */
+	if (Array.isArray(res)) {
+		var code = res[0], msg = res[1];
+		return { ok: false, error: _('后端调用失败') + ' (' + code + ')' + (msg ? '：' + msg : ''),
+			cause: 'ubus-error' };
+	}
+
 	if (typeof res.raw === 'string') {
+		if (!res.raw.trim())
+			return { ok: false, error: _('后端暂未就绪（无数据返回）'), cause: 'empty' };
 		try {
-			return JSON.parse(res.raw);
+			var parsed = JSON.parse(res.raw);
+			/* 后端业务 JSON 一定带 ok；若解析出对象却没有 ok，也没有任何
+			   已知业务字段，视为异常响应，而不是当成成功空值展示。 */
+			if (parsed && typeof parsed === 'object' && parsed.ok === undefined
+			    && parsed.status === undefined && parsed.result === undefined) {
+				return { ok: false, error: _('后端返回数据格式异常，请刷新重试'), cause: 'bad-shape' };
+			}
+			return parsed;
 		} catch (e) {
-			return { ok: false, error: _('后端输出解析失败'), raw: res.raw };
+			return { ok: false, error: _('后端输出解析失败'), raw: res.raw, cause: 'bad-json' };
 		}
 	}
-	if (res.ok === undefined)
-		return { ok: false, error: _('响应格式异常') };
+
+	/* 后端代理明确的失败响应：保留其 error / cause */
+	if (res.ok === false)
+		return res;
+
+	/* 空对象或任何无 ok 字段的响应：ucode 内部异常 / 后端未就绪。
+	   不再笼统报「响应格式异常」，改用可操作的低噪音提示。 */
+	if (res.ok === undefined) {
+		if (res.error)
+			return { ok: false, error: '' + res.error, cause: res.cause || 'backend' };
+		return { ok: false, error: _('后端暂未就绪，请稍后重试'), cause: 'no-envelope' };
+	}
 	return res;
 }
 

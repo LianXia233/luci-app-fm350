@@ -525,6 +525,14 @@ function injectFrostedGlassTheme() {
 			animation: fm350-loading-rotate 0.9s linear infinite;
 		}
 		@keyframes fm350-loading-rotate { to { transform: rotate(360deg); } }
+		/* 无卡 / 后端暂未就绪的轻量提示：中性配色，不制造「插件坏了」的错觉。
+		   文字色跟随主题变量，深浅色模式下都保持可读。 */
+		.fm350-soft-hint {
+			padding: 8px 12px; margin: 0 0 10px 0; border-radius: 10px;
+			background: rgba(100, 116, 139, 0.08); border: 1px solid rgba(100, 116, 139, 0.20);
+			color: var(--fm-text-muted); font-size: 0.78rem; line-height: 1.5;
+		}
+		.fm350-soft-hint code { font-size: 0.92em; opacity: 0.8; }
 		.fm350-dashboard-host { display: block; }
 
 		/* 底部长说明：改为可折叠，默认只占一行，内容一条不删。 */
@@ -742,8 +750,22 @@ return view.extend({
 		}
 
 		if (!st) {
-			nodes.push(E('div', { 'class': 'alert-message warning', 'style': 'margin-bottom: 20px;' }, [
-				_('未能从后端 fm350d 取到状态。请确认服务已启动，且 AT 口未被其它进程占用。'),
+			/* 无卡 / 模组未就绪 / 后端采集超时属于暂时状态：用轻量提示，
+			   不再一律弹「服务未启动、AT 口被占用」的醒目红框误导用户，
+			   也不在这里做任何自动重试（状态页单次加载，避免无卡时反复报错）。
+			   只有确认守护未运行 / ubus 调用失败时才给出可操作的排查指引。 */
+			var cause = stRes.cause || '';
+			var transient = (cause === 'no-envelope' || cause === 'empty' ||
+				cause === 'bad-shape' || cause === 'timeout' || cause === 'backend' ||
+				cause === 'circuit-open' || cause === 'not-listening');
+			var tip = transient
+				? _('模组状态暂不可用（无卡、未就绪或后端正在采集）。该状态会自动恢复，无需操作。')
+				: _('未能从后端 fm350d 取到状态。请确认服务已启动，且 AT 口未被其它进程占用。');
+			nodes.push(E('div', {
+				'class': transient ? 'fm350-soft-hint' : 'alert-message warning',
+				'style': 'margin-bottom: 20px;'
+			}, [
+				tip,
 				E('br'),
 				E('code', {}, v(stRes.error, ''))
 			]));

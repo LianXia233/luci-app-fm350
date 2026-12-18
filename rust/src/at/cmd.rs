@@ -112,6 +112,9 @@ pub const CESQ: &str = "AT+CESQ";
 pub const CEREG_READ: &str = "AT+CEREG?";
 pub const CREG_READ: &str = "AT+CREG?";
 pub const COPS_READ: &str = "AT+COPS?";
+/// 当前驻留运营商（Fibocom 扩展）：返回 `+GTCURCAR: <id>,"<name>"`。
+/// 名称带正确编码，用于本地 MCC/MNC 表未收录时的可读名兜底（issue #169 建议）。
+pub const GTCURCAR_READ: &str = "AT+GTCURCAR?";
 /// 服务小区 / 邻区（Fibocom 扩展，手册 11.1.15）。
 pub const GTCCINFO_READ: &str = "AT+GTCCINFO?";
 /// 载波聚合。手册 §11.1.16 完整定义了回显结构：

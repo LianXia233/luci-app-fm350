@@ -518,6 +518,13 @@ fn validate_value(key: &str, val: &str) -> Result<(), String> {
             "鉴权方式『{}』非法：可选 none / pap / chap / both",
             val
         )),
+        // PDP 上下文 ID（3GPP TS 27.007）：范围 1-16。cid 会被拼进
+        // `AT+CGDCONT` / `AT+CGACT` / `AT+CGPADDR` 等命令；此前无校验，
+        // 非法值（如 0、17、非数字）会一路下发给模组并在拨号阶段才失败，
+        // 排查困难。这里在入口拦下，与其他数值字段保持一致。
+        "cid" if val.parse::<u32>().map(|n| !(1..=16).contains(&n)).unwrap_or(true) => {
+            Err(format!("cid『{}』非法：必须是 1-16 的整数", val))
+        }
         "gateway_mode" if !matches!(val, "auto" | "static" | "off") => {
             Err(format!("网关模式『{}』非法：可选 auto / static / off", val))
         }
@@ -573,6 +580,18 @@ fn is_valid_iface_name(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PDP 上下文 ID 必须在 1-16：非法值应在配置入口被拦下，
+    /// 而不是带到 `AT+CGDCONT` 才在拨号阶段报难以理解的错误。
+    #[test]
+    fn cid_validation_accepts_1_to_16_only() {
+        assert!(validate_value("cid", "1").is_ok());
+        assert!(validate_value("cid", "16").is_ok());
+        assert!(validate_value("cid", "0").is_err());
+        assert!(validate_value("cid", "17").is_err());
+        assert!(validate_value("cid", "abc").is_err());
+        assert!(validate_value("cid", "").is_err());
+    }
 
     #[test]
     fn empty_object_yields_all_defaults() {

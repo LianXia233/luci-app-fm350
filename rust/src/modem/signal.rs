@@ -401,6 +401,23 @@ pub fn signal(at: &AtHandle, cfg: &Config) -> Signal {
         }
     }
 
+    // 本地 MCC/MNC 表未命中时，用模组 GTCURCAR 上报的可读名兜底。
+    // 只在未命中时才多下发这一条 AT 命令：主流运营商走本地表（中文名
+    // 更友好、零额外开销），仅虚拟运营商/境外漫游等未收录编码才查询。
+    // 数字码始终保留在 operator 字段，GTCURCAR 只补 operator_name。
+    if s.operator_name.is_empty() {
+        if let Ok(r) = run(at, cfg, at_cmd::GTCURCAR_READ) {
+            let v = super::f(&r, "+GTCURCAR");
+            // 形如 `117,"China Telecom"`：字段 0 是数字 id，字段 1 是名称。
+            if let Some(name) = v.get(1).or_else(|| v.first()) {
+                let name = name.trim().trim_matches('"');
+                if !name.is_empty() && name != s.operator {
+                    s.operator_name = name.to_string();
+                }
+            }
+        }
+    }
+
     // ---- 扩展信号质量（AT+CESQ）----
     //
     // 字段顺序：<rxlev>,<ber>,<rscp>,<ecno>,<rsrq>,<rsrp>,<ss_rsrq>,<ss_rsrp>,<ss_sinr>

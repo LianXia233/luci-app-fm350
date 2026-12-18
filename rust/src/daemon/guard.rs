@@ -34,6 +34,24 @@ use super::dial::redial;
 /// 数据面自愈的冷却时间：同一级恢复动作至少要间隔这么久。
 pub const RECOVER_COOLDOWN: Duration = Duration::from_secs(300);
 
+/// 自愈等级上限。动作序列为：1 USB 端点 → 2 网卡 → 3 重拨 → 4 重启模组。
+/// 第 4 级已是代价最大的手段；此前没有上限，`recover_level` 会随每轮无进展
+/// 无限累加（实机日志出现「第 93 级自愈」），导致每 300 s 重启模组一次、
+/// 永无止境。到顶后不再重启，转入退避并提示人工排查。
+pub const MAX_RECOVER_LEVEL: u32 = 4;
+
+/// 计算下一级自愈等级，封顶在 [`MAX_RECOVER_LEVEL`]。
+/// 抽成纯函数便于单测覆盖「到顶后不再升级」这一关键行为；
+/// `saturating_add` 防止异常大的 `current` 溢出回绕到 0 反复重启。
+pub fn next_recover_level(current: u32) -> u32 {
+    current.saturating_add(1).min(MAX_RECOVER_LEVEL)
+}
+
+/// 自愈到顶后的退避时长：期间不再执行任何自愈动作，只记录告警。
+/// 到顶意味着四级手段全部无效，根因大概率在模组/固件侧，继续重启只会
+/// 反复制造断网。退避结束后重置等级重新尝试，避免永久躺平。
+pub const RECOVER_EXHAUSTED_BACKOFF: Duration = Duration::from_secs(1800);
+
 /// 公网连通性保活的恢复冷却时间（每栈独立计时）。
 pub const NET_GUARD_COOLDOWN: Duration = Duration::from_secs(300);
 
@@ -127,6 +145,10 @@ pub struct DataGuard {
     recover_level: u32,
     /// 上次执行恢复动作的时刻。
     last_recover: Option<Instant>,
+    /// 自愈到顶（等级封顶）后进入退避的起点；期间不再执行任何恢复动作。
+    exhausted_since: Option<Instant>,
+    /// 到顶告警是否已打印，避免退避期间每轮刷日志。
+    exhausted_notified: bool,
     /// 连续判定「模组侧未绑定」的轮数。
     unbound_rounds: u32,
     /// 当前是否处于「模组侧未绑定」状态（供 net_guard 抑制无效自愈）。
@@ -171,6 +193,18 @@ impl DataGuard {
         let rounds_needed = cfg.data_guard_rounds.max(DATA_GUARD_MIN_ROUNDS);
         if self.stall_rounds < rounds_needed {
             return;
+        }
+        // 自愈已到顶：四级手段全部无效，进入退避。期间只提醒一次，
+        // 不再重启模组 —— 否则每 300 s 重启一次会把链路无限打断。
+        if let Some(since) = self.exhausted_since {
+            if !cooled(Some(since), RECOVER_EXHAUSTED_BACKOFF) {
+                return;
+            }
+            // 退避结束：重置等级重新尝试，避免无配套固件/真故障的设备永久躺平。
+            infof!("数据面自愈退避结束，重置自愈等级后重新尝试");
+            self.exhausted_since = None;
+            self.exhausted_notified = false;
+            self.recover_level = 0;
         }
         if !cooled(self.last_recover, RECOVER_COOLDOWN) {
             return;
@@ -240,6 +274,9 @@ impl DataGuard {
             // 仍从代价最小的第 1 级开始试。
             self.stall_rounds = 0;
             self.recover_level = 0;
+            // 数据面自己恢复了就退出退避，下次故障从头开始。
+            self.exhausted_since = None;
+            self.exhausted_notified = false;
         }
         !stalled
     }
@@ -290,9 +327,26 @@ impl DataGuard {
         }
     }
 
-    /// 执行下一级自愈动作。
+    /// 执行下一级自愈动作（等级封顶在 [`MAX_RECOVER_LEVEL`]）。
     fn escalate(&mut self, at: &AtHandle, cfg: &Config) {
-        let level = self.recover_level + 1;
+        // 等级封顶：到顶后不再继续 +1，而是进入退避。修复此前
+        // 「第 4 级及以上每级都 CFUN 重启、无限升级」的问题。
+        let level = next_recover_level(self.recover_level);
+        if self.recover_level >= MAX_RECOVER_LEVEL {
+            if !self.exhausted_notified {
+                warnf!(format_args!(
+                    "数据面自愈已到最高级（第 {} 级：重启模组）仍未恢复，进入 {} 分钟退避；\
+                     期间不再重复重启，建议排查固件/RNDIS 绑定或 SIM/注册状态",
+                    MAX_RECOVER_LEVEL,
+                    RECOVER_EXHAUSTED_BACKOFF.as_secs() / 60
+                ));
+                self.exhausted_notified = true;
+            }
+            if self.exhausted_since.is_none() {
+                self.exhausted_since = Some(Instant::now());
+            }
+            return;
+        }
         warnf!(format_args!(
             "数据面连续 {} 轮无进展（tx_errors 增长而 tx_packets 不动），执行第 {} 级自愈",
             self.stall_rounds, level
@@ -703,6 +757,28 @@ mod tests {
     fn cooldowns_are_far_longer_than_a_redial() {
         assert!(RECOVER_COOLDOWN >= Duration::from_secs(120));
         assert!(NET_GUARD_COOLDOWN >= Duration::from_secs(120));
+    }
+
+    /// 自愈等级必须封顶：无论当前等级多大，下一级都不能超过最高级。
+    /// 实机曾出现「第 93 级自愈」—— 根因就是等级无上限且第 4 级以上
+    /// 每级都重启模组。封顶是防止无限重启的第一道闸。
+    #[test]
+    fn recover_level_is_capped() {
+        assert_eq!(next_recover_level(0), 1);
+        assert_eq!(next_recover_level(1), 2);
+        assert_eq!(next_recover_level(2), 3);
+        assert_eq!(next_recover_level(3), MAX_RECOVER_LEVEL);
+        // 即使当前等级异常大（历史日志里的 92），也不能继续升级。
+        assert_eq!(next_recover_level(92), MAX_RECOVER_LEVEL);
+        // u32::MAX 不能溢出回绕到 0 导致从头重启。
+        assert_eq!(next_recover_level(u32::MAX), MAX_RECOVER_LEVEL);
+    }
+
+    /// 到顶后的退避必须显著长于普通冷却，否则只是把「每 5 分钟重启」
+    /// 换成「每 5 分半重启」，没有实质意义。
+    #[test]
+    fn exhausted_backoff_is_far_longer_than_cooldown() {
+        assert!(RECOVER_EXHAUSTED_BACKOFF > RECOVER_COOLDOWN * 3);
     }
 
     #[test]

@@ -191,7 +191,14 @@ impl DialWatch {
                 }
             }
             Err(e) => {
-                warnf!(format_args!("拨号失败: {}", e));
+                /* 无卡 / 无服务 / 未注册是预期状态（每 300 s 退避一轮），
+                   不是故障：降级为 info，避免无卡设备每几分钟刷一条 err/warn
+                   日志，让用户误以为插件异常。真实失败仍用 warn。 */
+                if is_no_service_error(&e) {
+                    infof!(format_args!("拨号暂缓（无服务/未注册）：{}", e));
+                } else {
+                    warnf!(format_args!("拨号失败: {}", e));
+                }
                 self.note_dial_failure(cfg);
             }
         }
@@ -359,6 +366,18 @@ fn retry_waiting(retry_at: Option<&Instant>, now: Instant) -> bool {
     retry_at.map(|deadline| now.lt(deadline)).unwrap_or(false)
 }
 
+/// 拨号失败是否属于「无卡 / 无服务 / 未注册」这类预期状态。
+/// 这些状态下 modem::dial 会在前置体检阶段直接返回，不涉及真实故障，
+/// 日志降为 info 以免无卡设备反复刷 warn/err。文案与 pdp.rs 保持同步。
+fn is_no_service_error(msg: &str) -> bool {
+    msg.contains("网络未注册")
+        || msg.contains("EPS 未附着")
+        || msg.contains("附着未在")
+        || msg.contains("CEREG=")
+        || msg.contains("CGATT")
+        || msg.contains("SIM 未就绪")
+}
+
 /// 补开机自启并在确有修正时打印。
 fn report_autostart(cfg: &Config) {
     let fixed = net::ensure_autostart(cfg);
@@ -411,6 +430,18 @@ mod tests {
         assert_eq!(w.no_addr_rounds, 0);
         assert_eq!(w.dial_fail_rounds, 0);
         assert!(w.retry_after.is_none());
+    }
+
+    /// 无卡/无服务的预期失败要能被识别为低噪音，真实故障不能误判。
+    #[test]
+    fn no_service_errors_are_recognized() {
+        assert!(is_no_service_error("EPS 未附着且网络未注册（CEREG=0，CGATT=0），等待注册后再拨"));
+        assert!(is_no_service_error("EPS 附着未在 20 秒内完成（已注册，CGATT 仍为 0）"));
+        assert!(is_no_service_error("前置体检：SIM 未就绪，网络未注册"));
+        // 真实故障必须保持 warn 级别
+        assert!(!is_no_service_error("激活 PDP 失败: +CME ERROR: 100"));
+        assert!(!is_no_service_error("配置网络失败: 接口不存在"));
+        assert!(!is_no_service_error("PDP 激活后未取得任何地址（IPv4/IPv6）"));
     }
 
     #[test]
