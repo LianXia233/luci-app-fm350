@@ -48,7 +48,9 @@ var rpcEvents = L.rpc.declare({
 	object: 'luci.fm350',
 	method: 'events',
 	params: ['since'],
-	expect: { events: [] }
+	/* rpcd 代理返回的是 {ok, raw}，不能在这里用 expect:{events:[]}
+	 * 直接解包（否则 ret.events 不存在会被替换成空数组，raw 全丢）。 */
+	expect: {}
 });
 
 var rpcSms = L.rpc.declare({
@@ -195,24 +197,44 @@ var ATClient = (function () {
 		});
 	};
 
-	/* 事件轮询：按 since 游标拉取后端环形事件总线的增量（新短信等）。 */
+	/* 事件轮询：按 since 游标拉取后端环形事件总线的增量（新短信等）。
+	 *
+	 * 两个关键点（r26/r27 实机踩坑）：
+	 * 1. rpcd 对 events 的 since 参数声明为字符串，传数字 0 会被 ubus 以
+	 *    Invalid argument（result:[2]）直接拒绝，必须 String(eventSeq)；
+	 * 2. rpcEvents 的返回是 {ok, raw}，raw 才是 daemon 的 {events, seq}；
+	 * 首次拉取只建立基线游标，不把历史环形缓冲里的旧事件当新短信弹提示。
+	 */
+	var eventsPrimed = false;
+
+	function pollEventsOnce() {
+		if (api.state !== 'connected') return;
+		if (typeof document !== 'undefined' && document.hidden) return;
+		Promise.resolve(rpcEvents(String(eventSeq))).then(function (resp) {
+			var env = unwrapEnvelope(resp);
+			if (!env.success) return;
+			var body = env.result || {};
+			var events = body.events || [];
+			var seq = Number(body.seq) || 0;
+			if (!eventsPrimed) {
+				eventsPrimed = true;
+				if (seq > eventSeq) eventSeq = seq;
+				return;
+			}
+			if (seq > eventSeq) eventSeq = seq;
+			events.forEach(function (ev) {
+				handlers.forEach(function (fn) {
+					try { fn(ev); } catch (e) { /* 监听器异常不扩散 */ }
+				});
+			});
+		}).catch(function () { /* 轮询失败静默，下一轮再试 */ });
+	}
+
 	api.startPolling = function () {
 		if (pollTimer || handlers.length === 0) return;
 		if (typeof document !== 'undefined' && document.hidden) return;
-		pollTimer = setInterval(function () {
-			if (api.state !== 'connected') return;
-			if (typeof document !== 'undefined' && document.hidden) return;
-			Promise.resolve(rpcEvents(eventSeq)).then(function (resp) {
-				var events = (resp && resp.events) || [];
-				var seq = (resp && resp.seq) || 0;
-				if (seq > eventSeq) eventSeq = seq;
-				events.forEach(function (ev) {
-					handlers.forEach(function (fn) {
-						try { fn(ev); } catch (e) { /* 监听器异常不扩散 */ }
-					});
-				});
-			}).catch(function () { /* 轮询失败静默，下一轮再试 */ });
-		}, api.pollInterval);
+		pollEventsOnce();
+		pollTimer = setInterval(pollEventsOnce, api.pollInterval);
 	};
 
 	api.stopPolling = function () {

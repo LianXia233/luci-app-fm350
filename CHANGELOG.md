@@ -2,6 +2,14 @@
 
 本项目遵循语义化版本号。
 
+## 1.2.0-r27 (2026-12-19)
+
+修复短信事件轮询的 ubus 参数与响应解包：
+
+- `luci.fm350.events` 的 `since` 在 rpcd 声明为字符串，前端原先传数字导致 ubus 返回 `result:[2]`（Invalid argument）；现统一 `String(eventSeq)`。
+- `rpcEvents` 的 `expect` 改为 `{}` 并解析 `{ok, raw}` 信封中的 `{events, seq}`，不再因 `expect:{events:[]}` 把 raw 丢掉；首次轮询建立基线游标、不重放历史缓冲事件，后续按增量派发 `new_sms` 自动刷新会话。
+- 缓存版本戳继续递增：`MT5700_UI_VERSION` → `1.2.0-r27`，`SMS_CSS_VERSION` → `1.0.4`，`MOBILE_CSS_VERSION`（`api.js`/`sms.js`）→ `1.0.5`。
+
 ## 1.2.0-r26 (2026-12-19)
 
 短信自动刷新与事件轮询修复：
