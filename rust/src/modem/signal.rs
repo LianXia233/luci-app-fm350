@@ -665,6 +665,15 @@ mod tests {
         assert_eq!(cell_rat_text("99"), "");
     }
 
+    /// +CEREG / +COPS 的 <AcT>=13 表示 E-UTRAN + NR 双连接（NSA）；
+    /// 不能落到「未知」，否则 NSA 下界面显示不出当前网络制式。
+    #[test]
+    fn act_text_maps_lte_nr_dual_connectivity() {
+        assert_eq!(act_text("7"), "E-UTRAN (LTE)");
+        assert_eq!(act_text("11"), "NR (5G)");
+        assert_eq!(act_text("13"), "NR (5G) + E-UTRA");
+    }
+
     /// 实机读数：RSRP -81 dBm、RSRQ -11.0 dB、SINR 15.0 dB
     /// 归一化后 RSRP 61.5 / RSRQ 51.5 / SINR 71.7，
     /// 加权（0.35/0.25/0.40）得 63.1，等级 4，文字「良」。

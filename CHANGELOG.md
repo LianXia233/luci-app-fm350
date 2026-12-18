@@ -8,6 +8,10 @@
 - 新增 `firmware-29.24.02_F32_patched`（F32 修改版：USB/adb 三层修复、`fibocom_modem_at_app` 两处 FD 泄漏修复、`fm350-guard` / `fm350-diag`）
 - 文档：新增 `docs/RELEASE_NOTES_F32.md`，README 固件章节改为 F27 / F32 双线对照
 
+## 1.2.0-r17 (2026-12-18)
+
+- 修复 IPv6 RA 默认路由过期后无法上网：`route_guard` 的 metric 2048 兜底路由改为优先使用现有默认路由的链路本地网关（`via <gw>`），RA/odhcp6c 路由过期后仍按正确下一跳转发；找不到网关时才退回 onlink，且保留 RA/odhcp6c 路由优先。
+
 ## 1.2.0-r16 (2026-12-18)
 
 优化短信中心样式与空态体验：

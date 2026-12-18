@@ -46,6 +46,58 @@ pub fn line_has_metric(line: &str, metric: u32) -> bool {
     }
 }
 
+/// `ip -6 route` 一行是否带有指定 `via <gw>`（按词法单元精确比较）。
+pub fn line_has_via(line: &str, gw: &str) -> bool {
+    let toks: Vec<&str> = line.split_whitespace().collect();
+    toks.iter()
+        .position(|t| *t == "via")
+        .and_then(|i| toks.get(i + 1))
+        .map(|g| *g == gw)
+        .unwrap_or(false)
+}
+
+/// 从 `ip -6 route show dev <dev>` 输出中挑出优先级最高的默认路由网关。
+///
+/// 为什么要取现有路由的 `via`：FM350 只在收到 RS 时回一次 RA，Router
+/// Lifetime 65535 s（约 18.2 小时）后 netifd 会删除 RA/odhcp6c 默认路由，
+/// 而 SLAAC/前缀地址仍在有效期内 —— 若兜底路由只写 `default dev <dev>`
+/// （无网关 onlink），RA 一过期就要主机对任意外部 IPv6 直接发 NS，依赖
+/// 模组做 NDP 代理，存在隐患。取 RA/odhcp6c 当前使用的链路本地网关
+/// 作为 `via`，既保留 RA 路由优先（兜底 metric 更大），又能在 RA 过期后
+/// 继续按正确下一跳转发。
+///
+/// 同时存在 RA（metric 1024）与 odhcp6c（metric 512）两条 via 路由时，
+/// 按最小 metric 选；兼容 `default from <prefix> via <gw> ...` 形式。
+pub fn default_via_from_routes(routes: &str) -> Option<String> {
+    let mut best: Option<(u32, String)> = None;
+    for line in routes.lines() {
+        let t = line.trim();
+        if !t.starts_with("default") {
+            continue;
+        }
+        let toks: Vec<&str> = t.split_whitespace().collect();
+        let Some(i) = toks.iter().position(|x| *x == "via") else {
+            continue;
+        };
+        let Some(gw) = toks.get(i + 1) else {
+            continue;
+        };
+        if gw.parse::<std::net::Ipv6Addr>().is_err() {
+            continue;
+        }
+        let metric = toks
+            .iter()
+            .position(|x| *x == "metric")
+            .and_then(|j| toks.get(j + 1))
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0);
+        if best.as_ref().map(|(m, _)| metric < *m).unwrap_or(true) {
+            best = Some((metric, (*gw).to_string()));
+        }
+    }
+    best.map(|(_, gw)| gw)
+}
+
 /// 路由守护：netifd 不会为无网关接口下发设备路由，这里周期补齐。
 ///
 /// IPv4 与 IPv6 各自独立检查；返回是否执行了补齐动作。
@@ -109,28 +161,46 @@ pub fn route_guard(cfg: &Config) -> bool {
 
         // 只有当设备上确有全局 IPv6 地址时才补兜底路由（link-local 不算）。
         if has_global_v6(&dev) {
-            // RA 路由由内核按 RA 下发，metric 固定 1024（`proto ra`）。这里维护
-            // 的 onlink 路由只是**兜底**：metric 取 2048，比 RA 差，所以 RA 在时
-            // 由 RA 优先，RA 还没来（或 netifd 重启把 RA 路由冲掉、到下一轮 RA
-            // 到达之间）时由它兜住流量。
+            // RA 路由由内核按 RA 下发，metric 固定 1024（`proto ra`）；dhcpv6 下
+            // odhcp6c 装的是 `default from <prefix> via fe80::2 metric 512`。
+            // FM350 只在收到 RS 时回一次 RA（Router Lifetime 65535 s），过期后
+            // netifd 删除默认路由但 SLAAC/前缀地址仍在 —— 因此这里维护一条
+            // metric 更大的**兜底**默认路由，RA 过期后仍由它承载流量。
             //
-            // 为什么不直接删掉 onlink 路由：实机观察到 RA 路由会被 ifdown/ifup
-            // 冲掉、且要等下一次 RA（最长数百秒）才回来，删除会造成「默认路由
-            // 真空」，`ping -6` 直接报 Network unreachable。
-            // 为什么不把 onlink 放在低 metric：那会压过 RA 路由，强制主机对
-            // 每个目的地址直接发 NS，完全依赖模组做 NDP 代理。
-            // dhcpv6 模式下 odhcp6c 装的是 `default from <prefix> via fe80::2
-            // metric 512`，同样必须让兜底路由排在它后面。
+            // 兜底路由优先使用当前默认路由的链路本地网关（`via <gw>`）：
+            // 纯 `default dev <dev>`（onlink）会让主机对每个目的地址直接发 NS，
+            // 完全依赖模组做 NDP 代理，实测在 RA 过期后不可靠；找不到现成 via
+            // 时才退回 onlink。metric 必须大于 RA(1024)/odhcp6c(512)，RA 在时
+            // 永远由 RA 优先，不代表兜底可以缺席。
             let metric6 = if ra || dhcp {
                 V6_FALLBACK_METRIC
             } else {
                 cfg.metric
             };
-            let wanted6 = format!("default dev {} metric {}", dev, metric6);
-            let has_wanted = routes6
-                .lines()
-                .any(|l| l.trim().starts_with("default") && line_has_metric(l, metric6));
+            let via_gw = default_via_from_routes(&routes6);
+            let wanted6 = match &via_gw {
+                Some(gw) => format!("default via {} dev {} metric {}", gw, dev, metric6),
+                None => format!("default dev {} metric {}", dev, metric6),
+            };
+            let has_wanted = routes6.lines().any(|l| {
+                let t = l.trim();
+                if !t.starts_with("default") || !line_has_metric(t, metric6) {
+                    return false;
+                }
+                match &via_gw {
+                    Some(gw) => line_has_via(t, gw),
+                    None => !t.contains(" via "),
+                }
+            });
             if !has_wanted {
+                if via_gw.is_some() {
+                    // 升级前的旧版本只写过 onlink 兜底；替换成 via 版本前先清掉
+                    // 同 metric 的无网关路由，避免同一前缀/优先级出现多条默认路由。
+                    let _ = real(&format!(
+                        "ip -6 route del default dev {} metric {} 2>/dev/null || true",
+                        dev, metric6
+                    ));
+                }
                 let (ok6, _) = real(&format!("ip -6 route replace {}", wanted6));
                 acted = acted || ok6;
             }
@@ -405,5 +475,37 @@ mod tests {
         const { assert!(V6_FALLBACK_METRIC > 1024, "RA 默认路由 metric 为 1024") };
         const { assert!(V6_FALLBACK_METRIC > 512, "odhcp6c 默认路由 metric 为 512") };
         assert_eq!(V6_FALLBACK_METRIC, 2048);
+    }
+
+    /// 从现有 IPv6 默认路由提取网关：优先级按 metric 最小；无 via 的 onlink 不算。
+    #[test]
+    fn default_via_prefers_lowest_metric_via() {
+        let routes = "\
+default via fe80::1 dev eth2 proto ra metric 1024 pref medium
+default from 2001:db8:1::/64 via fe80::2 dev eth2 proto static metric 512 pref medium
+default dev eth2 metric 2048 pref medium
+";
+        assert_eq!(default_via_from_routes(routes).as_deref(), Some("fe80::2"));
+
+        let ra_only = "default via fe80::1 dev eth2 proto ra metric 1024 pref medium";
+        assert_eq!(default_via_from_routes(ra_only).as_deref(), Some("fe80::1"));
+
+        assert_eq!(
+            default_via_from_routes("default dev eth2 metric 2048"),
+            None
+        );
+        assert_eq!(
+            default_via_from_routes("default via not-an-ipv6 dev eth2 metric 1024"),
+            None
+        );
+    }
+
+    /// via 按完整词法单元比较：`fe80::2` 不能误命中 `fe80::20`。
+    #[test]
+    fn via_matches_whole_token_only() {
+        let line = "default via fe80::2 dev eth2 metric 2048 pref medium";
+        assert!(line_has_via(line, "fe80::2"));
+        assert!(!line_has_via(line, "fe80::20"));
+        assert!(!line_has_via("default dev eth2 metric 2048", "fe80::2"));
     }
 }

@@ -803,7 +803,7 @@ make package/luci-app-fm350/compile V=s
   - RA 模式下插件把 `fm350v6` 切成 `proto=none`（netifd 只拉设备、不写地址），并每轮兜底打开 `accept_ra=2` / `accept_ra_defrtr=1` / `accept_ra_pinfo=1`（USB 复位后 sysctl 会回默认值）。RA 等 6 秒仍不来才回落到 `static`。
   - `v6_mode` 四选一：`dhcpv6`（交给 odhcp6c，**1.0.10-r2 起为新装默认**）/ `ra`（内核按 RA 配置，1.0.10-r1 及以前的默认）/ `static`（旧行为）/ `off`（不托管）。未识别取值在运行时按 `dhcpv6` 处理（1.0.11 起；旧行为为 `ra`），仅影响配置缺省与首装骨架形态。
   - **`dhcpv6`（1.0.7 新增）**：`fm350v6` 置为 `proto=dhcpv6` + `extendprefix=1`，由 netifd 拉起 odhcp6c 托管全部 v6 取址。odhcp6c 在**用户态**用原始套接字收发 RS/RA 与 DHCPv6，**不经过内核 `accept_ra`**，因此 `accept_ra=0` + `forwarding=1` 下同样能取到地址；`extendprefix=1` 还能把拿到的 `/64` 继续委派给 LAN（内网设备也就有了 IPv6）。这是主流第三方插件对 fibocom + mediatek 组合采用的同款方案，两者共存时行为一致、不会互相改写同一张网卡的 v6 策略。
-  - `dhcpv6` / `ra` 模式下 `route_guard` 只维护一条 metric `2048` 的 onlink 兜底路由（odhcp6c 下发的路由 metric 为 `512`、RA 路由为 `1024`，均优先级更高），且**不删除**任何路由 —— netifd 的 ifdown/ifup 会冲掉 RA 路由，删掉会留下默认路由真空。
+  - `dhcpv6` / `ra` 模式下 `route_guard` 维护一条 metric `2048` 的兜底默认路由（odhcp6c 下发的路由 metric 为 `512`、RA 路由为 `1024`，均优先级更高），且**不删除**任何路由 —— netifd 的 ifdown/ifup 会冲掉 RA 路由，删掉会留下默认路由真空。FM350 只在收到 RS 时回一次 RA（Router Lifetime 65535 s，约 18.2 小时），过期后 netifd 删除默认路由但 SLAAC/前缀地址仍在；兜底路由因此优先采用现有默认路由的链路本地网关作为 `via`（纯 onlink 路由依赖模组做 NDP 代理，存在隐患），取不到网关时才退回 onlink。
   - `extendprefix` 作为**插件选项**自 1.0.3 起已废弃（后端不消费该字段）；但 `v6_mode=dhcpv6` 下插件会自动在 `fm350v6` **接口**上写入 `extendprefix=1`，二者不是同一回事。
   - LAN 侧如需 IPv6 前缀：`dhcpv6` 模式下由 `extendprefix=1` 自动委派；`ra` / `static` 模式下需另行规划（本插件遵循最小干预原则不代改 lan 配置）。
 - **链路本地地址不等于「拿到了 IPv6」**：任何 UP 的网卡都自带 `fe80::`，计入状态会让前端长期显示有 IPv6 并造成在线假阳性，`status()` 按 `fe80::/10` 过滤。
