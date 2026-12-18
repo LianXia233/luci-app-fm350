@@ -7,8 +7,8 @@
 
 /* 短信中心专用样式层：在 mt5700.css / global.css / vantage-compat.css 之后注入，
  * 用来收口主题（尤其 vantage 橄榄绿主按钮）对短信页的覆盖，并统一空态/输入区/移动端观感。 */
-var SMS_CSS_VERSION = '1.0.1';
-var MOBILE_CSS_VERSION = '1.0.2';
+var SMS_CSS_VERSION = '1.0.2';
+var MOBILE_CSS_VERSION = '1.0.3';
 function injectSmsCssLink(id, href) {
 	var link = document.getElementById(id);
 	if (!link) {
@@ -651,7 +651,18 @@ return L.view.extend({
 			if (!timeStr) {
 				return '时间未知的消息';
 			}
-			var day = String(timeStr).split(',')[0];
+			/*
+			 * 兼容两种后端时间形态：
+			 *   - AT/PDU：`20YY-MM-DD HH:MM:SS`
+			 *   - 归档/旧接口：`YY/MM/DD,HH:MM:SS`
+			 * 分隔条只留日期，时刻已经在气泡元信息里；否则每条时刻不同的
+			 * 消息都会各自插一条「日期」分隔，同一聊天里重复闪出整行时间。
+			 */
+			var raw = String(timeStr);
+			var day = raw.indexOf(',') >= 0 ? raw.split(',')[0] : raw.split(' ')[0];
+			if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+				return day;
+			}
 			var seg = day.split('/');
 			if (seg.length === 3) {
 				return '20' + seg[0] + '-' + seg[1] + '-' + seg[2];

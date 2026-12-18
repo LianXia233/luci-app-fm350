@@ -41,7 +41,7 @@ var OBJ_SMS = 'luci.fm350.sms';
 /* 静态样式缓存版本戳：uhttpd 对静态资源长期缓存，改样式必须同步递增。 */
 var FM350_CSS_VERSION = '1.0.0';
 var DIALOG_CSS_VERSION = '1.0.0';
-var MOBILE_CSS_VERSION = '1.0.2';
+var MOBILE_CSS_VERSION = '1.0.3';
 
 /* 移动端修订层注入：重复调用会把已有 link 移到 <head> 末尾，
  * 保证晚于各页面内联 <style> 生效（改完页面主题样式后调用一次）。 */
