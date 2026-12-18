@@ -16,7 +16,7 @@
   - 静态检查与发布脚本：`scripts/`；CI：`.github/workflows/ci.yml`、`.github/workflows/release.yml`。
 - **行尾强制 LF**：`.gitattributes` 已声明 `* text=auto eol=lf`，禁止提交 CRLF（CI 会逐文件检查 CR 计数）。
 - **更新日志同步**：任何进入 `main` 的功能、修复、样式或行为改动必须同步更新 `CHANGELOG.md`，并在需要时提升 `Makefile` 的 `PKG_RELEASE`。纯注释拼写、仅维护规则文档等不改运行时与渲染结果的改动可豁免，但提交说明仍要写清原因。
-- **版本一致性**：发版或提升版本时，以下引用必须一致：`Makefile` 的 `PKG_VERSION`、`rust/Cargo.toml` 的 `version`、`CHANGELOG.md` 对应小节，以及 `htdocs/luci-static/resources/fm350/compat.js` 的 `MT5700_UI_VERSION`（历史命名，沿用以免破坏缓存 key）。仅在代码注释里改版本号不算同步。
+- **版本一致性**：发版或提升版本时，以下引用必须一致：`Makefile` 的 `PKG_VERSION`、`rust/Cargo.toml` 的 `version`、`CHANGELOG.md` 对应小节，以及 `htdocs/luci-static/resources/fm350/compat.js` 的 `MT5700_UI_VERSION`（历史命名，沿用以免破坏缓存 key；格式为 `<PKG_VERSION>-r<PKG_RELEASE>`，每次构建发布都必须递增，手机浏览器无法硬刷新时靠它失效旧 JS 缓存）。仅在代码注释里改版本号不算同步。
 - **CI 运行时约定**：GitHub Actions 一律使用 Node.js 24 原生版本：`actions/checkout@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8`、`actions/cache/restore@v6` / `actions/cache/save@v6`；禁止回退到任何 Node 20 版本。改动 workflow 后必须通过 `static-checks` 中的行动作运行时检查。
 - **CI 缓存边界**：Release 用 `actions/cache/restore@v6` / `save@v6` 缓存持久化 OpenWrt SDK/feeds（键由两份 SDK `sha256sums` 派生），Rust 编译缓存由 `setup-rust-toolchain@v2` 的 `cache: true` 负责；缓存目录中严禁残留 `private-key.pem` / `key-build*`，`scripts/build-release.sh` 与 workflow 都必须保留清理和保存前校验。
 - **前端静态语法检查**：LuCI 模块允许顶层 `return view.extend(...)`，必须用 `vm.compileFunction` 检查，不能用 `node --check` 直接判脚本语法。
@@ -35,7 +35,7 @@
 | `fm350/css/vantage-compat.css` | `fm350/mt5700.js` | `VANTAGE_COMPAT_CSS_VERSION`（`mt5700.js`） | 修改兼容层时 |
 | `fm350/css/sms.css` | `view/fm350/sms.js` | `SMS_CSS_VERSION`（`sms.js`） | 修改 `sms.css` 时 |
 | `fm350/css/mobile.css` | `view/fm350/*.js` 调 `api.injectMobileCss()`；短信页由 `sms.js` 注入 | `MOBILE_CSS_VERSION`（`api.js` 与 `sms.js` 各一处，必须一致） | 修改 `mobile.css` 时同步递增两处 |
-| 全部 JS 模块 | `compat.js` 把 `MT5700_UI_VERSION` 并入 `L.env.resource_version` | `MT5700_UI_VERSION`（`compat.js`） | 发版与 JS 模块大改时，与 `PKG_VERSION` 保持一致 |
+| 全部 JS 模块 | `compat.js` 把 `MT5700_UI_VERSION` 并入 `L.env.resource_version` | `MT5700_UI_VERSION`（`compat.js`） | 每次发版与 JS 模块改动时递增，格式与 `PKG_VERSION-rPKG_RELEASE` 保持一致 |
 
 样式分层约定：
 
@@ -98,7 +98,7 @@
 
 ### 必须守住的不变量
 
-- **测试全绿**：改动 `rust/` 后执行 `cargo test --locked --manifest-path rust/Cargo.toml`，0 失败。当前基线为 328 项通过；新增逻辑必须补单测，不得只靠手工验证。
+- **测试全绿**：改动 `rust/` 后执行 `cargo test --locked --manifest-path rust/Cargo.toml`，0 失败。当前基线为 331 项通过；新增逻辑必须补单测，不得只靠手工验证。
 - **零告警**：`cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings` 必须通过。确需抑制告警只允许精确到具体规则并写明理由，禁止整模块关闭。
 - **格式化**：本仓库已启用 `cargo fmt --manifest-path rust/Cargo.toml --check` 门禁，提交前必须通过。
 - **async 路径不得阻塞**：`async fn` 内禁止 `std::process::Command`、`std::fs::*`、`std::net::TcpStream`、`std::thread::sleep` 等同步/阻塞 API；确需同步依赖（`uci`、`/sys`、串口枚举等）时必须整段包进 `tokio::task::spawn_blocking` 并注释原因。

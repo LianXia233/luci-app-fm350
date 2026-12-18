@@ -57,6 +57,15 @@ const ESC: u8 = 0x1B;
 /// 等待模组给出 `>` 提示符的超时。
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// 长短信 UDH 拼接信息（3GPP TS 23.040 IEI 0x00 / 0x08）。
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Concat {
+    /// 拼接参考号；8-bit 参考号放进 u16 保存，前端按数值分组。
+    pub reference: u16,
+    pub parts_count: u8,
+    pub part_number: u8,
+}
+
 /// 一条短信（解析结果）。
 #[derive(Debug, Default, Clone, serde::Serialize)]
 pub struct Sms {
@@ -72,6 +81,8 @@ pub struct Sms {
     pub encoding: String,
     /// 原始 PDU。解析有误时这是复盘的唯一证据，必须保留。
     pub raw_pdu: String,
+    /// 长短信拼接信息；单条短信或没有 UDH 拼接 IE 时为 None。
+    pub concat: Option<Concat>,
 }
 
 /// 短信存储用量。

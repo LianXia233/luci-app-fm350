@@ -58,8 +58,9 @@
 'require baseclass';
 
 /* 插件 UI 整体版本：与 Makefile 的 PKG_VERSION 同步 bump，
- * 作为 resource_version 的插件分量驱动所有 JS 模块的缓存失效。 */
-var MT5700_UI_VERSION = '1.2.0';
+ * 作为 resource_version 的插件分量驱动所有 JS 模块的缓存失效；
+ * 每次发版必须连同 -rPKG_RELEASE 一起递增（手机浏览器无法硬刷新）。 */
+var MT5700_UI_VERSION = '1.2.0-r24';
 
 var AtCompat = (function () {
 	var api = {};

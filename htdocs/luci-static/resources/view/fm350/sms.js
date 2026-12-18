@@ -7,8 +7,8 @@
 
 /* 短信中心专用样式层：在 mt5700.css / global.css / vantage-compat.css 之后注入，
  * 用来收口主题（尤其 vantage 橄榄绿主按钮）对短信页的覆盖，并统一空态/输入区/移动端观感。 */
-var SMS_CSS_VERSION = '1.0.0';
-var MOBILE_CSS_VERSION = '1.0.1';
+var SMS_CSS_VERSION = '1.0.1';
+var MOBILE_CSS_VERSION = '1.0.2';
 function injectSmsCssLink(id, href) {
 	var link = document.getElementById(id);
 	if (!link) {
@@ -344,7 +344,8 @@ return L.view.extend({
 		chat.appendChild(composer);
 
 		var hintEl = smsEl('span', {}, '');
-		chat.appendChild(smsEl('div', { 'class': 'mt5700-sms-hint' }, hintEl));
+		var hintBox = smsEl('div', { 'class': 'mt5700-sms-hint is-empty' }, hintEl);
+		chat.appendChild(hintBox);
 
 		/* ================= 渲染 ================= */
 
@@ -380,52 +381,74 @@ return L.view.extend({
 		 * 不再依赖任何本地缓存：缺段就是缺段，界面如实标注「已合并 x/y」。
 		 */
 		function mergeConcatenated(list) {
-			var groups = {};
+			/*
+			 * 8-bit 参考号只有 256 个取值，长时间运行后会回绕；只按
+			 * 号码|参考号 分组会把不同日期、甚至不同短信拼到一起。
+			 * 这里按「号码|参考号|总段数」建桶，同一桶内如果段号重复就
+			 * 视为下一条新长短信（参考号已回绕或续用），另起一组。
+			 */
+			var buckets = {};
 			var result = [];
 			var i;
 			for (i = 0; i < list.length; i++) {
 				var m = list[i];
 				if (m && m.isConcatenated && m.concatenatedRef != null
 					&& m.concatenatedSeq != null) {
-					var key = (m.number || '') + '|' + m.concatenatedRef;
-					if (!groups[key]) {
-						groups[key] = [];
+					var key = (m.number || '') + '|' + m.concatenatedRef
+						+ '|' + (m.concatenatedTotal != null ? m.concatenatedTotal : '');
+					if (!buckets[key]) {
+						buckets[key] = [];
 					}
-					groups[key].push(m);
+					var seq = Number(m.concatenatedSeq);
+					var group = null;
+					for (var g = 0; g < buckets[key].length; g++) {
+						if (!buckets[key][g].used[seq]) {
+							group = buckets[key][g];
+							break;
+						}
+					}
+					if (!group) {
+						group = { parts: [], used: {} };
+						buckets[key].push(group);
+					}
+					group.parts.push(m);
+					group.used[seq] = true;
 				} else {
 					result.push(m);
 				}
 			}
-			for (var k in groups) {
-				var parts = groups[k];
-				parts.sort(function (a, b) {
-					return (a.concatenatedSeq || 0) - (b.concatenatedSeq || 0);
-				});
-				var full = '';
-				for (i = 0; i < parts.length; i++) {
-					full += (parts[i].content || '');
-				}
-				var first = parts[0];
-				var last = parts[parts.length - 1];
-				var idxs = [];
-				for (i = 0; i < parts.length; i++) {
-					if (parts[i].index != null) {
-						idxs.push(parts[i].index);
+			for (var k in buckets) {
+				for (var gi = 0; gi < buckets[k].length; gi++) {
+					var parts = buckets[k][gi].parts;
+					parts.sort(function (a, b) {
+						return (a.concatenatedSeq || 0) - (b.concatenatedSeq || 0);
+					});
+					var full = '';
+					for (i = 0; i < parts.length; i++) {
+						full += (parts[i].content || '');
 					}
+					var first = parts[0];
+					var last = parts[parts.length - 1];
+					var idxs = [];
+					for (i = 0; i < parts.length; i++) {
+						if (parts[i].index != null) {
+							idxs.push(parts[i].index);
+						}
+					}
+					result.push({
+						index: first.index,
+						partIndices: idxs,
+						content: full,
+						number: first.number,
+						time: last.time,
+						timeApprox: last.timeApprox,
+						type: first.type,
+						isConcatenated: false,
+						concatenatedRef: first.concatenatedRef,
+						partsCount: parts.length,
+						partsExpected: first.concatenatedTotal
+					});
 				}
-				result.push({
-					index: first.index,
-					partIndices: idxs,
-					content: full,
-					number: first.number,
-					time: last.time,
-					timeApprox: last.timeApprox,
-					type: first.type,
-					isConcatenated: false,
-					concatenatedRef: first.concatenatedRef,
-					partsCount: parts.length,
-					partsExpected: first.concatenatedTotal
-				});
 			}
 			return result;
 		}
@@ -790,6 +813,7 @@ return L.view.extend({
 
 		function renderHint() {
 			var text = msgInput.value.trim();
+			hintBox.classList.toggle('is-empty', !text);
 			if (!text) {
 				hintEl.textContent = '';
 				return;
@@ -1688,7 +1712,7 @@ return L.view.extend({
 				content: e.content || '',
 				number: normalizeNumber(e.number || ''),
 				time: e.time || null,
-				timeApprox: !!e.timeApprox,
+				timeApprox: !!(e.timeApprox || e.time_approx),
 				type: e.direction === 'sent' ? 'sent' : 'received',
 				isConcatenated: !!e.concat,
 				concatenatedRef: e.concat ? e.concat.reference : null,
@@ -1824,6 +1848,8 @@ return L.view.extend({
 			} else {
 				page.classList.remove('is-mobile-chat');
 			}
+			/* 切换列表/会话后重新贴合视口，保证输入区不被底部导航遮挡。 */
+			scheduleFit();
 		}
 
 		/* ================= 高度贴合视口 ================= */
@@ -1841,10 +1867,44 @@ return L.view.extend({
 		 * 它们越高、聊天窗越矮，手机上直接被压成一条缝。会话区始终占满
 		 * 视口剩余高度，操作条留在首屏之外，需要时整页滚一下就能看到。
 		 */
+		/*
+		 * 底部固定导航（Vantage 的 #vt-rail 等，高约 60px）是 fixed 定位，
+		 * 不占文档流；如果只按 innerHeight 算高度，输入区会被它压住一半。
+		 * 这里实测当前视口里贴底的固定导航高度并扣除，兼容不同主题。
+		 */
+		function bottomOverlayInset() {
+			if (!window.matchMedia || !window.matchMedia('(max-width: 820px)').matches) {
+				return 0;
+			}
+			var inset = 0;
+			var nodes = document.querySelectorAll('body *');
+			for (var i = 0; i < nodes.length; i++) {
+				var el = nodes[i];
+				var cs = window.getComputedStyle(el);
+				if (!cs || cs.position !== 'fixed' || cs.display === 'none'
+					|| cs.visibility === 'hidden' || cs.pointerEvents === 'none') {
+					continue;
+				}
+				var r = el.getBoundingClientRect();
+				if (r.height <= 0 || r.height > 180) {
+					continue;
+				}
+				if (r.width < window.innerWidth * 0.6) {
+					continue;
+				}
+				if (r.bottom < window.innerHeight - 4 || r.top < window.innerHeight * 0.45) {
+					continue;
+				}
+				inset = Math.max(inset, Math.round(window.innerHeight - r.top));
+			}
+			return inset;
+		}
+
 		function fitHeight() {
 			var top = layout.getBoundingClientRect().top + window.pageYOffset;
-			/* 8px 底部留白，避免卡片贴着屏幕边缘 */
-			var avail = window.innerHeight - top - 8;
+			var navInset = bottomOverlayInset();
+			/* 8px 底部留白，避免卡片贴着导航/屏幕边缘 */
+			var avail = window.innerHeight - top - navInset - 8;
 			if (avail < 320) {
 				avail = 320;      /* 极端矮屏：宁可整页滚，也不要把会话区压成一条缝 */
 			}

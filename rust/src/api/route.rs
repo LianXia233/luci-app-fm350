@@ -583,7 +583,14 @@ fn sms_entry(m: &crate::sms::Sms) -> Json {
         "time": if m.timestamp.is_empty() { Json::Null } else { Json::String(m.timestamp.clone()) },
         "timeApprox": false,
         "direction": direction,
-        "concat": Json::Null,
+        "concat": match &m.concat {
+            Some(c) => serde_json::json!({
+                "reference": c.reference,
+                "partsCount": c.parts_count,
+                "partNumber": c.part_number,
+            }),
+            None => Json::Null,
+        },
         "error": Json::Null,
     })
 }

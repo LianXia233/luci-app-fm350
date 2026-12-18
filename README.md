@@ -846,7 +846,7 @@ FM350_PREBUILT_BIN="$PWD/rust/target/aarch64-unknown-linux-musl/release/fm350d" 
 ### CI 与发布流水线
 
 - **Action 运行时**：全部使用 Node.js 24 版本（`checkout@v7`、`upload-artifact@v7`、`download-artifact@v8`、`cache/restore@v6`、`cache/save@v6`；Rust 使用 `actions-rust-lang/setup-rust-toolchain@v2`，内部 `Swatinem/rust-cache` 为 Node24）；`ci.yml` 静态门禁会拦截回退旧主版本的引用。
-- **`ci.yml`**（推送 / PR / 手动）：静态门禁检查 LF 行尾、JSON 元数据、LuCI JS 语法（`vm.compileFunction`）、前端解析回归 `scripts/test_network.js`、随包脚本语法与 `100755` 可执行位、Makefile/CHANGELOG 版本一致性、IMEI 安全不变式；随后运行 `cargo fmt --check`、`clippy --all-targets -D warnings`、328 项 Rust 单元测试，并以 `aarch64-unknown-linux-musl` + sysroot `rust-lld` 做发布档交叉编译（OpenWrt SDK 不参与编译）。
+- **`ci.yml`**（推送 / PR / 手动）：静态门禁检查 LF 行尾、JSON 元数据、LuCI JS 语法（`vm.compileFunction`）、前端解析回归 `scripts/test_network.js`、随包脚本语法与 `100755` 可执行位、Makefile/CHANGELOG 版本一致性、IMEI 安全不变式；随后运行 `cargo fmt --check`、`clippy --all-targets -D warnings`、331 项 Rust 单元测试，并以 `aarch64-unknown-linux-musl` + sysroot `rust-lld` 做发布档交叉编译（OpenWrt SDK 不参与编译）。
 - **`release.yml`**（`v*` tag 或 `workflow_dispatch`）：解析并校验版本与 CHANGELOG；以 Rust 工具链 + `rust-lld` 交叉编译 `fm350d` 一次，再由 ImmortalWrt SNAPSHOT 与 24.10.3 两个 SDK 分别打包 `apk` / `ipk`（`FM350_PREBUILT_BIN` 传入，SDK 只打包安装）。
 - **SDK 持久缓存**：以两份 SDK `sha256sums` 对应 archive 行的联合哈希作为动态 key，通过 `actions/cache/restore@v6` / `save@v6` 缓存 `~/.cache/fm350/sdk`；命中时跳过下载解压与 feeds update/install，大幅减少重复编译耗时；保存缓存前硬性断言不含 `private-key.pem` / `key-build*`。
 - **apk 固定签名密钥**：私钥存于 GitHub Actions Secret `FM350_APK_SIGNING_KEY`，公钥为仓库 `keys/fm350-package-signing.pem`；`build-release.sh` 在编译前把固定私钥注入 SDK，使其跳过自动密钥生成，从而所有版本用同一密钥签名。构建时会校验 Secret 私钥派生的公钥与仓库公钥逐字节一致，不一致即失败。设备只需导入一次 `openwrt-sdk-build.pem`，后续升级无需重复导入。

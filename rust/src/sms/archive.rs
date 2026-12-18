@@ -148,13 +148,17 @@ pub fn record_sent(number: &str, content: &str) {
     // 已同步时是精确时间；未同步时仍标记 approximate，前端如实显示「近似」。
     let time = crate::nettime::now_local_string();
     let time_approx = !crate::nettime::is_synced();
+    let time_opt = if time.is_empty() { None } else { Some(time) };
     let rec = Record {
         direction: "sent".into(),
         number: number.to_string(),
         content: content.to_string(),
-        time: if time.is_empty() { None } else { Some(time) },
+        time: time_opt.clone(),
         time_approx,
-        fingerprint: fingerprint("sent", number, None, content),
+        // 指纹必须带时间：同一号码重复发送相同正文（例如多次发送「108」）
+        // 是不同消息，不能按正文去重，否则第二次发送成功后界面因没有再归档
+        // 而看不到新气泡，看起来像「发送失败」。
+        fingerprint: fingerprint("sent", number, time_opt.as_deref(), content),
     };
     let path = resolve_path(number);
     if let Some(parent) = path.parent() {
@@ -165,9 +169,9 @@ pub fn record_sent(number: &str, content: &str) {
         .append(true)
         .open(&path)
     {
-        // 同指纹不重复追加（连点/重试保护的后端侧兜底）。
-        // 同时比对旧版 DefaultHasher 指纹，避免升级后把旧记录再写一遍。
-        let legacy_fp = legacy_fingerprint("sent", number, None, content);
+        // 仅拦截同一条记录的重复写入（同秒同正文/重试）；旧版无时间指纹
+        // 只用于升级兼容，不能拿来吞掉新的发送记录。
+        let legacy_fp = legacy_fingerprint("sent", number, time_opt.as_deref(), content);
         if read_records(number)
             .iter()
             .any(|r| r.fingerprint == rec.fingerprint || r.fingerprint == legacy_fp)
@@ -253,6 +257,11 @@ pub fn drop(number: &str, fingerprints: &[String], all: bool) -> usize {
                 if f == &r.fingerprint {
                     return true;
                 }
+                // 旧版发出记录指纹未带时间：前端回传 time 后按新口径算出的
+                // 指纹与旧记录存盘值不同，这里按记录字段重算一次新指纹兜底。
+                if f == &fingerprint(&r.direction, &r.number, r.time.as_deref(), &r.content) {
+                    return true;
+                }
                 *f == legacy_fingerprint(&r.direction, &r.number, r.time.as_deref(), &r.content)
             })
         })
@@ -279,8 +288,11 @@ mod tests {
         let a = fingerprint("sent", "10001", Some("t"), "108");
         let b = fingerprint("sent", "10001", Some("t"), "108");
         let c = fingerprint("sent", "10001", Some("t"), "109");
+        let d = fingerprint("sent", "10001", Some("2026-12-19 01:46:19"), "108");
+        let e = fingerprint("sent", "10001", Some("2026-12-19 01:56:03"), "108");
         assert_eq!(a, b);
         assert_ne!(a, c);
+        assert_ne!(d, e, "同一正文不同发送时刻必须是两条独立记录");
     }
 
     #[test]

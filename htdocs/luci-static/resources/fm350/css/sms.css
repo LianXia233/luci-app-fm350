@@ -661,8 +661,9 @@ body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-row.incoming {
 	justify-content: flex-start;
 }
 body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-row.outgoing {
-	flex-direction: row-reverse;
-	justify-content: flex-start;
+	/* DOM 顺序是 [气泡, 头像]：普通 row + 靠右对齐，头像才会落在最右侧 */
+	flex-direction: row;
+	justify-content: flex-end;
 }
 body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-row.incoming .mt5700-sms-bubble {
 	border-top-left-radius: 4px;
@@ -842,10 +843,11 @@ html.at-dark body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-empty-btn {
 		width: 100%;
 		height: auto;
 		min-height: 0;
-		border: 0;
-		border-radius: 0;
-		background: var(--sms-chat-bg);
-		box-shadow: none;
+		border: 1px solid var(--sms-line);
+		border-radius: 16px;
+		background: var(--sms-surface);
+		box-shadow: 0 6px 20px rgba(38, 66, 104, .08);
+		overflow: hidden;
 	}
 	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-side {
 		flex: 1 1 auto;
@@ -939,6 +941,134 @@ html.at-dark body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-empty-btn {
 	}
 	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-msgs > .mt5700-sms-empty .mt5700-sms-empty-title {
 		font-size: 16px;
+	}
+
+	/* 会话区：紧凑头部 + 圆形返回键 + 气泡贴边 */
+	body.fm350-sms-page #view .mt5700-sms-shell.is-mobile-chat .mt5700-sms-chat {
+		border-radius: 16px;
+		overflow: hidden;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-chat-head {
+		min-height: 52px;
+		padding: 7px 8px;
+		gap: 7px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-chat-head .mt5700-sms-back {
+		display: inline-flex !important;
+		align-items: center;
+		justify-content: center;
+		flex: 0 0 36px;
+		width: 36px !important;
+		height: 36px !important;
+		min-width: 36px !important;
+		min-height: 36px !important;
+		padding: 0 !important;
+		border: 1px solid var(--sms-line) !important;
+		border-radius: 50% !important;
+		background: var(--sms-side-bg) !important;
+		box-shadow: none !important;
+		color: var(--sms-text-soft) !important;
+		font-size: 25px !important;
+		font-weight: 400 !important;
+		line-height: 1 !important;
+		transform: none !important;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-chat-head .mt5700-sms-back:active {
+		background: var(--sms-accent-soft) !important;
+		border-color: var(--sms-accent) !important;
+		color: var(--sms-accent-deep) !important;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-chat-copy {
+		gap: 1px;
+		min-width: 0;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-chat-copy h2 {
+		font-size: 16px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-channel {
+		font-size: 10.5px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell.is-mobile-chat .mt5700-sms-channel-status {
+		display: none !important;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-chat-actions {
+		gap: 2px;
+		margin-left: auto;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-chat-actions .mt5700-btn {
+		min-height: 32px !important;
+		padding: 4px 8px !important;
+		border-radius: 8px !important;
+		font-size: 12.5px !important;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-msgs {
+		padding: 12px 10px 14px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-date {
+		margin-bottom: 12px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-row {
+		gap: 7px;
+		margin-bottom: 12px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-row .mt5700-sms-avatar-sm {
+		width: 30px;
+		height: 30px;
+		flex: 0 0 30px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-bubble {
+		max-width: min(78%, calc(100% - 44px));
+		padding: 9px 11px 6px;
+		border-radius: 14px;
+		font-size: 14px;
+		line-height: 1.5;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-row.incoming .mt5700-sms-bubble {
+		border-top-left-radius: 5px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-row.outgoing .mt5700-sms-bubble {
+		border-top-right-radius: 5px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-meta {
+		gap: 6px;
+		margin-top: 2px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-del {
+		min-height: 18px !important;
+		padding: 0 5px !important;
+		font-size: 10.5px !important;
+		line-height: 18px !important;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-composer {
+		flex-direction: row;
+		align-items: flex-end;
+		gap: 8px;
+		padding: 8px 10px 8px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-composer textarea {
+		min-height: 44px !important;
+		max-height: 110px;
+		padding: 10px 12px !important;
+		border-radius: 12px !important;
+		font-size: 16px !important;
+		line-height: 20px !important;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-composer .mt5700-sms-send {
+		min-width: 64px !important;
+		width: auto !important;
+		height: 44px !important;
+		min-height: 44px !important;
+		padding: 0 14px !important;
+		border-radius: 12px !important;
+		font-size: 14px !important;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-hint {
+		min-height: 0;
+		padding: 0 12px 6px;
+		font-size: 10.5px;
+	}
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-hint.is-empty {
+		display: none;
 	}
 }
 

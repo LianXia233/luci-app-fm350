@@ -16,7 +16,7 @@
 //! 编码（UCS2 / 8bit / 7bit）由 **TP-DCS 的 bit3-2** 决定，不由字符集命令决定。
 
 use super::gsm7;
-use super::{Sms, Storage};
+use super::{Concat, Sms, Storage};
 
 // ---------------------------------------------------------------- 十六进制
 
@@ -108,6 +108,52 @@ fn pack_count(ud: &[u8], udl: usize) -> usize {
     udl.min(cap)
 }
 
+/// 从 UDH（首字节为 UDHL）提取长短信拼接信息。
+///
+/// 只看 3GPP 标准 IE：
+/// - IEI 0x00：8-bit 参考号（[ref, total, seq]，共 3 字节）
+/// - IEI 0x08：16-bit 参考号（[ref_hi, ref_lo, total, seq]，共 4 字节）
+///
+/// 其它 IE（端口寻址、SC 时间戳等）按长度跳过，避免把非拼接 UDH 误判为长短信。
+fn decode_udh_concat(udh: &[u8]) -> Option<Concat> {
+    let udhl = *udh.first()? as usize;
+    if udh.len() < 1 + udhl || udhl == 0 {
+        return None;
+    }
+    let end = 1 + udhl;
+    let mut p = 1usize;
+    while p + 2 <= end {
+        let iei = udh[p];
+        let len = udh[p + 1] as usize;
+        p += 2;
+        if p + len > end {
+            break;
+        }
+        let val = &udh[p..p + len];
+        let concat = match iei {
+            0x00 if len == 3 => Some(Concat {
+                reference: u16::from(val[0]),
+                parts_count: val[1],
+                part_number: val[2],
+            }),
+            0x08 if len == 4 => Some(Concat {
+                reference: u16::from_be_bytes([val[0], val[1]]),
+                parts_count: val[2],
+                part_number: val[3],
+            }),
+            _ => None,
+        };
+        if let Some(c) = concat {
+            // 段数/段号非法（0 或段号大于段数）时不透传，避免前端拼出错误气泡。
+            if c.parts_count >= 1 && c.part_number >= 1 && c.part_number <= c.parts_count {
+                return Some(c);
+            }
+        }
+        p += len;
+    }
+    None
+}
+
 /// 解析一条 SMS-DELIVER PDU。
 pub fn decode_pdu(index: i64, status: i64, pdu: &str) -> Result<Sms, String> {
     let b = hex_decode(pdu)?;
@@ -150,21 +196,30 @@ pub fn decode_pdu(index: i64, status: i64, pdu: &str) -> Result<Sms, String> {
 
     // UDH：仅当 PDU-Type 的 UDHI 位（bit6）置位时存在
     let mut udh_octets = 0usize;
+    let mut concat = None;
     if pdu_type & 0x40 != 0 && i < b.len() {
         let udhl = b[i] as usize;
-        udh_octets = 1 + udhl;
-        i += udh_octets;
+        udh_octets = (1 + udhl).min(b.len() - i);
+        let udh_end = (i + udh_octets).min(b.len());
+        concat = decode_udh_concat(&b[i..udh_end]);
+        i = udh_end;
     }
 
     let ud = &b[i..];
 
-    // 编码由 TP-DCS 的 bit3-2 决定：0x08=UCS2，0x04=8bit，其余=7bit
+    // 编码由 TP-DCS 的 bit3-2 决定：0x08=UCS2，0x04=8bit，其余=7bit。
+    // 注意 TP-UDL 是含 UDH 的总长度（UCS2/8BIT 按字节计），正文必须扣掉
+    // UDH 字节，否则会把后面的字节（或下一段残留）当正文多解出乱码。
+    let body_octets = udl.saturating_sub(udh_octets);
     let (text, encoding) = match tp_dcs & 0x0C {
         0x08 => (
-            gsm7::ucs2_to_string(&ud[..ud.len().min(udl)]),
+            gsm7::ucs2_to_string(&ud[..ud.len().min(body_octets)]),
             "UCS2".to_string(),
         ),
-        0x04 => (String::from_utf8_lossy(ud).to_string(), "8BIT".to_string()),
+        0x04 => (
+            String::from_utf8_lossy(&ud[..ud.len().min(body_octets)]).to_string(),
+            "8BIT".to_string(),
+        ),
         _ => {
             let skip_bits = (udh_octets * 8).div_ceil(7);
             let septets = pack_count(ud, udl);
@@ -186,6 +241,7 @@ pub fn decode_pdu(index: i64, status: i64, pdu: &str) -> Result<Sms, String> {
         text,
         encoding,
         raw_pdu: pdu.to_string(),
+        concat,
     })
 }
 
@@ -423,6 +479,59 @@ mod tests {
         let sms = decode_pdu(2, 1, &hex_encode(&pdu)).unwrap();
         assert_eq!(sms.encoding, "UCS2");
         assert_eq!(sms.text, "你好");
+    }
+
+    /// 长短信 UDH：8-bit 参考号（IEI 0x00）必须解出 ref/总数/段号，
+    /// 且 UCS2 正文不能把 UDH 字节算进内容。
+    #[test]
+    fn decode_ucs2_concatenated_deliver_8bit_ref() {
+        let body = gsm7::utf8_to_ucs2("你好");
+        let mut pdu: Vec<u8> = vec![0x00, 0x44, 5, 0x81, 0x01, 0x00, 0xF1];
+        pdu.push(0x00); // PID
+        pdu.push(0x08); // DCS UCS2
+        pdu.extend_from_slice(&[0x21, 0x40, 0x13, 0x06, 0x91, 0x80, 0x30]);
+        // UDH: UDHL=5, IEI=00, IEDL=3, ref=0x68, total=4, seq=1
+        let udh = [0x05u8, 0x00, 0x03, 0x68, 0x04, 0x01];
+        pdu.push((udh.len() + body.len()) as u8);
+        pdu.extend_from_slice(&udh);
+        pdu.extend_from_slice(&body);
+        let sms = decode_pdu(1, 0, &hex_encode(&pdu)).unwrap();
+        assert_eq!(sms.text, "你好");
+        assert_eq!(sms.encoding, "UCS2");
+        let c = sms.concat.expect("应解析出长短信拼接信息");
+        assert_eq!(c.reference, 0x68);
+        assert_eq!(c.parts_count, 4);
+        assert_eq!(c.part_number, 1);
+    }
+
+    #[test]
+    fn decode_ucs2_concatenated_deliver_16bit_ref() {
+        let body = gsm7::utf8_to_ucs2("好");
+        let mut pdu: Vec<u8> = vec![0x00, 0x44, 5, 0x81, 0x01, 0x00, 0xF1];
+        pdu.push(0x00);
+        pdu.push(0x08);
+        pdu.extend_from_slice(&[0x21, 0x40, 0x13, 0x06, 0x91, 0x80, 0x30]);
+        // UDH: UDHL=6, IEI=08, IEDL=4, ref=0x1234, total=2, seq=2
+        let udh = [0x06u8, 0x08, 0x04, 0x12, 0x34, 0x02, 0x02];
+        pdu.push((udh.len() + body.len()) as u8);
+        pdu.extend_from_slice(&udh);
+        pdu.extend_from_slice(&body);
+        let sms = decode_pdu(2, 0, &hex_encode(&pdu)).unwrap();
+        assert_eq!(sms.text, "好");
+        let c = sms.concat.expect("16-bit 参考号应被解析");
+        assert_eq!(c.reference, 0x1234);
+        assert_eq!(c.parts_count, 2);
+        assert_eq!(c.part_number, 2);
+    }
+
+    #[test]
+    fn concat_rejects_invalid_sequence() {
+        // seq=5 > total=4 的非法 IE 不应被当成可拼接长短信
+        let udh = [0x05u8, 0x00, 0x03, 0x68, 0x04, 0x05];
+        assert!(decode_udh_concat(&udh).is_none());
+        // 非拼接 UDH（仅端口寻址 IE）也不应误判
+        let port = [0x06u8, 0x05, 0x04, 0x0B, 0x84, 0x23, 0xF0];
+        assert!(decode_udh_concat(&port).is_none());
     }
 
     #[test]
