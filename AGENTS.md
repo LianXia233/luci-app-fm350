@@ -98,7 +98,7 @@
 
 ### 必须守住的不变量
 
-- **测试全绿**：改动 `rust/` 后执行 `cargo test --locked --manifest-path rust/Cargo.toml`，0 失败。当前基线为 326 项通过；新增逻辑必须补单测，不得只靠手工验证。
+- **测试全绿**：改动 `rust/` 后执行 `cargo test --locked --manifest-path rust/Cargo.toml`，0 失败。当前基线为 328 项通过；新增逻辑必须补单测，不得只靠手工验证。
 - **零告警**：`cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings` 必须通过。确需抑制告警只允许精确到具体规则并写明理由，禁止整模块关闭。
 - **格式化**：本仓库已启用 `cargo fmt --manifest-path rust/Cargo.toml --check` 门禁，提交前必须通过。
 - **async 路径不得阻塞**：`async fn` 内禁止 `std::process::Command`、`std::fs::*`、`std::net::TcpStream`、`std::thread::sleep` 等同步/阻塞 API；确需同步依赖（`uci`、`/sys`、串口枚举等）时必须整段包进 `tokio::task::spawn_blocking` 并注释原因。
@@ -138,5 +138,6 @@ node scripts/test_network.js
 - **配置**：UCI `ntp_enable`（默认 1）、`ntp_servers`（默认 `ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com`）、`ntp_sync_interval`（60-86400 秒，默认 1800）；daemon 启动后台 task 立即同步一次并按周期校准，通过 shutdown watch 退出，不占 AT 口、不阻塞巡检。
 - **回退语义**：从未同步/同步失败时 `source="device"`、`synced=false`，业务时间回退设备时钟；曾成功后保留上次偏移量，失败只记录 `lastError`，超过两个周期标 `stale`。短信发件归档在已同步时写 `time_approx=false`，未同步或历史记录仍为 `true`。
 - **间隔与超时**：超时、节流、速率、租约、AT 看门狗等耗时测量一律用 `Instant` / `tokio::time::Instant` / 前端 `performance.now()`，禁止用墙上时间相减（NTP 校时会跳变）。
-- **前端展示**：只格式化后端返回的 epoch/原始时间文本；无法解析时显示占位（如「时间未知」），**禁止无参 `new Date()` 兜底伪造当前时间**（见 `fm350/parse.js` 与设置页 `fmtBackendTime(ms)`）。
+- **展示时区**：插件默认显示北京时间（`Asia/Shanghai`，UTC+8）；后端读取系统 `system.@system[0].zonename` / `timezone`，非 UTC 时优先系统时区，未配置或仍为 OpenWrt 默认 UTC 时回退北京时间。`/api/time` 暴露 `timezone`、`timezoneSource`、`utcOffsetMinutes`、`nowLocal`；设置页用 `Intl` 按该 IANA 时区格式化并以后端偏移兜底，状态中标注「系统时区 / 默认北京时间」。后端 `now_local_string()` 同样遵循该时区口径。
+- **前端展示**：只格式化后端返回的 epoch/原始时间文本；无法解析时显示占位（如「时间未知」），**禁止无参 `new Date()` 兜底伪造当前时间**（见 `fm350/parse.js` 与设置页 `fmtBackendTime(ms, t)`）。
 - 修改时间解析、NTP 配置或展示链路后，复跑 `cargo test`、`node scripts/test_network.js` 与相关前端语法检查；测试覆盖回退、坏包拒收、偏移计算与本地 UDP 端到端，不要在代码或日志里泄露设备时间以外的隐私信息。

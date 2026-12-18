@@ -983,6 +983,10 @@ mod tests {
         assert_eq!(j["ok"], Json::Bool(true));
         let t = &j["time"];
         assert!(t["nowMs"].as_u64().unwrap_or(0) > 1_700_000_000_000);
+        assert_eq!(t["nowLocal"].as_str().unwrap_or("").len(), 19);
+        assert!(t["timezone"].as_str().is_some_and(|v| !v.is_empty()));
+        assert!(t["timezoneSource"] == "system" || t["timezoneSource"] == "default");
+        assert!(t["utcOffsetMinutes"].as_i64().is_some());
         assert_eq!(t["enabled"], Json::Bool(true));
         assert!(t["source"] == "ntp" || t["source"] == "device");
         let servers = t["servers"].as_array().expect("servers 应为数组");

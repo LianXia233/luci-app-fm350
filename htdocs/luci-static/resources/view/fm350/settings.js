@@ -32,16 +32,42 @@ function notify(res, okMsg) {
 	api.notify(res, okMsg);
 }
 
-/* 权威时间展示：只格式化后端 epoch（/api/time 返回），不拿浏览器时钟当时间源。 */
-function fmtBackendTime(ms) {
+/* 权威时间展示：只格式化后端 epoch（/api/time 返回），不拿浏览器时钟当时间源。
+ * 时区由后端解析：系统时区优先，未配置/UTC 时默认北京时间（Asia/Shanghai）。
+ * 优先用 Intl 按 IANA 时区格式化（支持夏令时），失败再按后端偏移兜底。 */
+function fmtBackendTime(ms, t) {
 	if (typeof ms !== 'number' || !isFinite(ms) || ms <= 0)
 		return '-';
-	var d = new Date(ms);
-	if (isNaN(d.getTime()))
-		return '-';
+	t = t || {};
+	var zone = (typeof t.timezone === 'string' && t.timezone) ? t.timezone : 'Asia/Shanghai';
+	var offset = (typeof t.utcOffsetMinutes === 'number' && isFinite(t.utcOffsetMinutes))
+		? t.utcOffsetMinutes : 480;
 	function p2(n) { return n < 10 ? '0' + n : '' + n; }
-	return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' '
-		+ p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+	function fromOffset() {
+		var d = new Date(ms + offset * 60000);
+		if (isNaN(d.getTime()))
+			return '-';
+		return d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate()) + ' '
+			+ p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + ':' + p2(d.getUTCSeconds());
+	}
+	try {
+		if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+			var fmt = new Intl.DateTimeFormat('en-CA', {
+				timeZone: zone,
+				year: 'numeric', month: '2-digit', day: '2-digit',
+				hour: '2-digit', minute: '2-digit', second: '2-digit',
+				hourCycle: 'h23'
+			});
+			var parts = {};
+			fmt.formatToParts(new Date(ms)).forEach(function(p) { parts[p.type] = p.value; });
+			if (parts.year && parts.month && parts.day && parts.hour && parts.minute && parts.second) {
+				var hh = parts.hour === '24' ? '00' : parts.hour;
+				return parts.year + '-' + parts.month + '-' + parts.day + ' '
+					+ hh + ':' + parts.minute + ':' + parts.second;
+			}
+		}
+	} catch (e) { /* 非 IANA 时区串等场景回退固定偏移 */ }
+	return fromOffset();
 }
 
 function fmtOffsetMs(v) {
@@ -60,8 +86,11 @@ function ntpStatusNode(t) {
 		: (enabled ? _('尚未同步（当前回退设备时钟）') : _('NTP 同步已关闭（当前使用设备时钟）'));
 	if (enabled && t.syncing && !synced)
 		title = _('正在同步 NTP 时间…');
+	var tz = t.timezone || 'Asia/Shanghai';
+	var tzSource = (t.timezoneSource === 'system') ? _('系统时区') : _('默认北京时间');
 	var parts = [
-		_('当前时间：') + fmtBackendTime(t.nowMs),
+		_('当前时间：') + fmtBackendTime(t.nowMs, t),
+		_('时区：') + tz + '（' + tzSource + '）',
 		_('时间来源：') + (t.source === 'ntp' ? 'NTP' : _('设备时钟'))
 	];
 	if (synced) {
@@ -69,7 +98,7 @@ function ntpStatusNode(t) {
 		parts.push(_('偏差：') + fmtOffsetMs(t.offsetMs));
 		parts.push(_('往返：') + (typeof t.rttMs === 'number' ? t.rttMs.toFixed(1) + ' ms' : '-'));
 		parts.push(_('层级：') + (t.stratum || '-'));
-		parts.push(_('最近同步：') + fmtBackendTime(t.lastSyncAtMs));
+		parts.push(_('最近同步：') + fmtBackendTime(t.lastSyncAtMs, t));
 	}
 	if (t.lastError)
 		parts.push(_('最近错误：') + t.lastError);

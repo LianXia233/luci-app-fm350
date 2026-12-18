@@ -17,6 +17,9 @@
 //!   （单调时钟），不得走本模块 —— NTP 校时会跳变，拿墙上时间算耗时会误判。
 //! * NTP 失败**不清空**上一次成功的偏移量：设备时钟仍然错，保留上次校准值
 //!   通常远好于直接退回原始错误时间；状态里用 `stale` 提示超过两个周期。
+//! * **展示时区**默认北京时间（`Asia/Shanghai` / UTC+8），若系统配置了非 UTC
+//!   时区（`system.@system[0].zonename` / `timezone`）则优先使用系统时区；
+//!   展示只格式化后端权威 epoch，不依赖浏览器或进程自身时区。
 //!
 //! ## 报文安全与健壮性
 //!
@@ -28,9 +31,10 @@
 //!   全部失败只记录 `lastError`，不影响现有偏移量与主业务。
 
 use std::net::SocketAddr;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tokio::net::UdpSocket;
@@ -53,6 +57,12 @@ pub const MAX_SYNC_INTERVAL: u64 = 86_400;
 const MAX_SERVERS: usize = 8;
 /// 合理偏差上限：设备时钟从 1970 起算到当前约 56 年，放宽到 100 年。
 const MAX_OFFSET_SECS: f64 = 100.0 * 365.0 * 86_400.0;
+/// 插件默认展示时区（北京时间）。
+pub const DEFAULT_TIMEZONE: &str = "Asia/Shanghai";
+/// 北京时间固定 UTC 偏移（分钟）。
+pub const DEFAULT_UTC_OFFSET_MINUTES: i32 = 8 * 60;
+/// 系统时区配置读取缓存：时区修改不频繁，避免每次状态轮询都 fork `uci`。
+const TIMEZONE_CACHE_TTL: Duration = Duration::from_secs(5);
 
 /// 一次成功 NTP 交换得到的样本。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -151,32 +161,273 @@ pub fn is_synced() -> bool {
     snapshot_state().synced
 }
 
-/// 当前权威本地时间，格式 `YYYY-MM-DD HH:MM:SS`（失败返回空串）。
-#[cfg(unix)]
-#[allow(deprecated)] // libc::time_t 在 musl 目标上的弃用提示只涉及未来别名迁移，
-                     // 这里显式按平台真实 time_t 宽度传参，兼容 32/64 位用户态
+/// 当前权威本地时间，格式 `YYYY-MM-DD HH:MM:SS`。
+///
+/// 默认按北京时间（UTC+8）展示；系统配置了非 UTC 时区时优先系统时区。
 pub fn now_local_string() -> String {
-    let t = now_ts() as libc::time_t;
+    let now = now_ms();
+    let tz = current_timezone();
+    let offset = tz
+        .offset_minutes_at(now)
+        .unwrap_or(DEFAULT_UTC_OFFSET_MINUTES);
+    format_epoch_with_offset(now, offset)
+}
+
+/// 解析出的展示时区。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimezoneInfo {
+    /// IANA 时区名或系统 POSIX TZ 串（默认 `Asia/Shanghai`）。
+    pub name: String,
+    /// `system` 表示来自系统配置，`default` 表示插件默认北京时间。
+    pub source: &'static str,
+    /// 固定偏移（分钟）；带夏令时的系统时区为 `None`，按 libc 本地时区计算。
+    pub fixed_offset_minutes: Option<i32>,
+}
+
+impl TimezoneInfo {
+    /// 指定时刻该时区的 UTC 偏移（分钟）。
+    pub fn offset_minutes_at(&self, ms: u64) -> Option<i32> {
+        self.fixed_offset_minutes
+            .or_else(|| system_offset_minutes(ms))
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct SystemTimezoneRaw {
+    zonename: Option<String>,
+    timezone: Option<String>,
+}
+
+static TZ_CACHE: Mutex<Option<(Instant, SystemTimezoneRaw)>> = Mutex::new(None);
+
+/// POSIX TZ 字符串（如 `CST-8`、`EST5`、`UTC0`）的固定偏移；带 DST 规则返回 `None`。
+fn parse_posix_fixed_offset(raw: &str) -> Option<i32> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    if bytes[0] == b'<' {
+        let end = s.find('>')?;
+        i = end + 1;
+    } else {
+        while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+    }
+    if i == 0 || i >= bytes.len() {
+        return None;
+    }
+    let rest = &s[i..];
+    // POSIX TZ 的偏移是「本地时间 + offset = UTC」，所以 UTC 偏移要取反。
+    let (sign, rest) = if let Some(r) = rest.strip_prefix('-') {
+        (-1i32, r)
+    } else if let Some(r) = rest.strip_prefix('+') {
+        (1i32, r)
+    } else {
+        (1i32, rest)
+    };
+    let mut parts = rest.split(':');
+    let h: i32 = parts.next()?.parse().ok()?;
+    if !(0..=23).contains(&h) {
+        return None;
+    }
+    let m: i32 = match parts.next() {
+        Some(v) => {
+            let n: i32 = v.parse().ok()?;
+            if !(0..=59).contains(&n) {
+                return None;
+            }
+            n
+        }
+        None => 0,
+    };
+    let sec: i32 = match parts.next() {
+        Some(v) => {
+            let n: i32 = v.parse().ok()?;
+            if !(0..=59).contains(&n) {
+                return None;
+            }
+            n
+        }
+        None => 0,
+    };
+    if parts.next().is_some() || sec != 0 {
+        return None;
+    }
+    Some(-sign * (h * 60 + m))
+}
+
+fn is_utc_zone(name: &str) -> bool {
+    matches!(
+        name,
+        "UTC"
+            | "Etc/UTC"
+            | "GMT"
+            | "Etc/GMT"
+            | "Etc/GMT0"
+            | "Etc/GMT+0"
+            | "Etc/GMT-0"
+            | "GMT0"
+            | "UCT"
+            | "Etc/UCT"
+            | "Zulu"
+            | "Etc/Zulu"
+            | "Universal"
+            | "Etc/Universal"
+    )
+}
+
+fn fixed_zone_offset(name: &str) -> Option<i32> {
+    match name {
+        "Asia/Shanghai" | "Asia/Chongqing" | "Asia/Harbin" | "Asia/Hong_Kong" | "Asia/Macau"
+        | "Asia/Taipei" | "Asia/Singapore" | "PRC" => Some(DEFAULT_UTC_OFFSET_MINUTES),
+        "Asia/Tokyo" | "Asia/Seoul" => Some(9 * 60),
+        _ => None,
+    }
+}
+
+/// 纯函数：按「系统时区优先，否则默认北京时间」解析时区。
+fn resolve_timezone_parts(zone: Option<&str>, posix: Option<&str>) -> TimezoneInfo {
+    let zone = zone.map(str::trim).filter(|s| !s.is_empty());
+    let posix = posix.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(z) = zone {
+        if !is_utc_zone(z) {
+            let fixed = fixed_zone_offset(z).or_else(|| parse_posix_fixed_offset(z));
+            return TimezoneInfo {
+                name: z.to_string(),
+                source: "system",
+                fixed_offset_minutes: fixed,
+            };
+        }
+    }
+    if let Some(p) = posix {
+        if let Some(off) = parse_posix_fixed_offset(p) {
+            if off != 0 {
+                return TimezoneInfo {
+                    name: p.to_string(),
+                    source: "system",
+                    fixed_offset_minutes: Some(off),
+                };
+            }
+        } else if !is_utc_zone(p) && !p.starts_with("UTC") && !p.starts_with("GMT") {
+            // 带 DST 规则的复杂 POSIX TZ：交给 libc 本地时区计算当前偏移。
+            return TimezoneInfo {
+                name: p.to_string(),
+                source: "system",
+                fixed_offset_minutes: None,
+            };
+        }
+    }
+    TimezoneInfo {
+        name: DEFAULT_TIMEZONE.to_string(),
+        source: "default",
+        fixed_offset_minutes: Some(DEFAULT_UTC_OFFSET_MINUTES),
+    }
+}
+
+fn parse_uci_quoted(raw: &str) -> String {
+    let t = raw.trim();
+    if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
+        t[1..t.len() - 1].replace("'\\''", "'")
+    } else {
+        t.to_string()
+    }
+}
+
+fn read_system_timezone_raw() -> SystemTimezoneRaw {
+    let mut raw = SystemTimezoneRaw::default();
+    let Ok(out) = Command::new("uci")
+        .args(["-q", "show", "system.@system[0]"])
+        .output()
+    else {
+        return raw;
+    };
+    if !out.status.success() {
+        return raw;
+    }
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Some((lhs, rhs)) = line.trim().split_once('=') else {
+            continue;
+        };
+        let key = lhs.trim().rsplit('.').next().unwrap_or("");
+        let val = parse_uci_quoted(rhs);
+        if val.is_empty() {
+            continue;
+        }
+        match key {
+            "zonename" => raw.zonename = Some(val),
+            "timezone" => raw.timezone = Some(val),
+            _ => {}
+        }
+    }
+    raw
+}
+
+fn cached_system_timezone() -> SystemTimezoneRaw {
+    let mut guard = TZ_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((at, raw)) = guard.as_ref() {
+        if at.elapsed() < TIMEZONE_CACHE_TTL {
+            return raw.clone();
+        }
+    }
+    let raw = read_system_timezone_raw();
+    *guard = Some((Instant::now(), raw.clone()));
+    raw
+}
+
+fn current_timezone() -> TimezoneInfo {
+    let raw = cached_system_timezone();
+    resolve_timezone_parts(raw.zonename.as_deref(), raw.timezone.as_deref())
+}
+
+#[cfg(unix)]
+#[allow(deprecated)] // musl 目标上 libc::time_t 的弃用提示只涉及未来别名迁移，
+                     // 这里按平台真实 time_t 宽度传参，兼容 32/64 位用户态
+fn system_offset_minutes(ms: u64) -> Option<i32> {
+    let t = (ms / 1000) as libc::time_t;
     unsafe {
         let mut tm: libc::tm = std::mem::zeroed();
         if libc::localtime_r(&t, &mut tm).is_null() {
-            return String::new();
+            return None;
         }
-        format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-            tm.tm_year + 1900,
-            tm.tm_mon + 1,
-            tm.tm_mday,
-            tm.tm_hour,
-            tm.tm_min,
-            tm.tm_sec
-        )
+        Some((tm.tm_gmtoff / 60) as i32)
     }
 }
 
 #[cfg(not(unix))]
-pub fn now_local_string() -> String {
-    String::new()
+fn system_offset_minutes(_ms: u64) -> Option<i32> {
+    None
+}
+
+/// 1970-01-01 起的天数 → 公历 (年, 月, 日)，无时区依赖。
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// 把权威 epoch 毫秒按固定 UTC 偏移格式化为 `YYYY-MM-DD HH:MM:SS`。
+pub fn format_epoch_with_offset(ms: u64, offset_minutes: i32) -> String {
+    let secs = (ms / 1000) as i64 + i64::from(offset_minutes) * 60;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = rem / 3600;
+    let minute = (rem % 3600) / 60;
+    let second = rem % 60;
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        year, month, day, hour, minute, second
+    )
 }
 
 /// 触发一次尽快同步（供 API 手动同步使用；后台任务在 1 秒内响应）。
@@ -193,9 +444,17 @@ pub fn status(cfg: &Config) -> Value {
         .clamp(MIN_SYNC_INTERVAL, MAX_SYNC_INTERVAL)
         * 1000;
     let stale = st.synced && now.saturating_sub(st.last_sync_at_ms) > interval_ms.saturating_mul(2);
+    let timezone = current_timezone();
+    let utc_offset_minutes = timezone
+        .offset_minutes_at(now)
+        .unwrap_or(DEFAULT_UTC_OFFSET_MINUTES);
     json!({
         "nowMs": now,
         "nowTs": now / 1000,
+        "nowLocal": format_epoch_with_offset(now, utc_offset_minutes),
+        "timezone": timezone.name,
+        "timezoneSource": timezone.source,
+        "utcOffsetMinutes": utc_offset_minutes,
         "synced": st.synced,
         "source": if st.synced { "ntp" } else { "device" },
         "server": st.server,
@@ -665,6 +924,49 @@ mod tests {
         assert_eq!(
             split_server("127.0.0.1:12345").unwrap(),
             ("127.0.0.1".into(), 12345)
+        );
+    }
+
+    #[test]
+    fn timezone_defaults_to_beijing_and_system_takes_priority() {
+        let def = resolve_timezone_parts(None, None);
+        assert_eq!(def.name, DEFAULT_TIMEZONE);
+        assert_eq!(def.source, "default");
+        assert_eq!(def.fixed_offset_minutes, Some(480));
+
+        let utc = resolve_timezone_parts(Some("UTC"), Some("UTC0"));
+        assert_eq!(utc.name, DEFAULT_TIMEZONE);
+        assert_eq!(utc.source, "default");
+
+        let cn = resolve_timezone_parts(Some("Asia/Shanghai"), Some("CST-8"));
+        assert_eq!(cn.name, "Asia/Shanghai");
+        assert_eq!(cn.source, "system");
+        assert_eq!(cn.fixed_offset_minutes, Some(480));
+
+        let ny = resolve_timezone_parts(Some("America/New_York"), Some("EST5EDT,M3.2.0,M11.1.0"));
+        assert_eq!(ny.name, "America/New_York");
+        assert_eq!(ny.source, "system");
+        assert_eq!(ny.fixed_offset_minutes, None);
+
+        let posix = resolve_timezone_parts(None, Some("CST-8"));
+        assert_eq!(posix.source, "system");
+        assert_eq!(posix.fixed_offset_minutes, Some(480));
+        assert_eq!(parse_posix_fixed_offset("EST5"), Some(-300));
+        assert_eq!(parse_posix_fixed_offset("IST-5:30"), Some(330));
+        assert_eq!(parse_posix_fixed_offset("UTC0"), Some(0));
+        assert_eq!(parse_posix_fixed_offset("CST-8DST"), None);
+    }
+
+    #[test]
+    fn format_epoch_uses_selected_offset() {
+        assert_eq!(format_epoch_with_offset(0, 0), "1970-01-01 00:00:00");
+        assert_eq!(
+            format_epoch_with_offset(1_700_000_000_000, 0),
+            "2023-11-14 22:13:20"
+        );
+        assert_eq!(
+            format_epoch_with_offset(1_700_000_000_000, 480),
+            "2023-11-15 06:13:20"
         );
     }
 
