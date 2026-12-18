@@ -7,8 +7,8 @@
 
 /* 短信中心专用样式层：在 mt5700.css / global.css / vantage-compat.css 之后注入，
  * 用来收口主题（尤其 vantage 橄榄绿主按钮）对短信页的覆盖，并统一空态/输入区/移动端观感。 */
-var SMS_CSS_VERSION = '1.0.2';
-var MOBILE_CSS_VERSION = '1.0.3';
+var SMS_CSS_VERSION = '1.0.3';
+var MOBILE_CSS_VERSION = '1.0.4';
 function injectSmsCssLink(id, href) {
 	var link = document.getElementById(id);
 	if (!link) {
@@ -1829,8 +1829,14 @@ return L.view.extend({
 		var onVisibility = function () {
 			if (document.hidden) {
 				closeSession();
-			} else if (!sessionId) {
-				openSession();
+			} else {
+				if (!sessionId) {
+					openSession();
+				}
+				/* 回到前台时如果事件通道断开/未连，重新建连以恢复新短信轮询 */
+				if (AtWs.client.state !== 'connected') {
+					AtWs.client.connect();
+				}
 			}
 		};
 		document.addEventListener('visibilitychange', onVisibility);
@@ -1942,6 +1948,12 @@ return L.view.extend({
 		/* ================= 初始化 ================= */
 
 		Ui.startup(body, function () {
+			/*
+			 * 事件总线必须先 connect() 才会进入 connected 并启动新短信轮询：
+			 * 此前只 subscribe 未 connect，新短信事件永远不会拉取，对方回复
+			 * 到了界面也不会自动刷新（用户只能手动点「刷新」）。
+			 */
+			AtWs.client.connect();
 			openSession();
 			refreshAll();
 			scheduleFit();

@@ -140,7 +140,7 @@ var ATClient = (function () {
 	api.backendKnownDown = false;
 	api.backendDownError = null;
 	api.circuitOpenUntil = 0;
-	api.pollInterval = 20000;
+	api.pollInterval = 3000;
 	api.healthTimeout = 12000;
 	api.commandTimeout = 45000;
 
@@ -201,6 +201,7 @@ var ATClient = (function () {
 		if (typeof document !== 'undefined' && document.hidden) return;
 		pollTimer = setInterval(function () {
 			if (api.state !== 'connected') return;
+			if (typeof document !== 'undefined' && document.hidden) return;
 			Promise.resolve(rpcEvents(eventSeq)).then(function (resp) {
 				var events = (resp && resp.events) || [];
 				var seq = (resp && resp.seq) || 0;
