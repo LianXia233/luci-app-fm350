@@ -45,6 +45,10 @@ tokio = { version = "1", default-features = false, features = [
 ] }
 
 [profile.release]
-opt-level = "s"
+# 路由器 flash 紧张：实测 opt-level="z" + thin LTO + 单 codegen 单元
+# 比原本的 opt-level="s" 再小约 12%（1.49 MB → 1.32 MB）。
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
 panic = "abort"
 strip = true

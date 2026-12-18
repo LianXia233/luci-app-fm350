@@ -86,9 +86,7 @@ impl AtHandle {
             prio,
             Arc::clone(&ticket),
         );
-        if let Err(e) = pushed {
-            return Err(e);
-        }
+        pushed?;
         // 排队 + 执行的等待上限：到时置取消标记。若任务已开始执行
         // （worker 已取件），取消标记无效 —— 任务照常跑完，本次调用
         // 只是放弃等待（响应侧超时，与 api::budget 同一语义）。
@@ -141,13 +139,12 @@ impl AtHandle {
     pub fn stats(&self, cfg: &Config) -> AtStats {
         // 展示用路径：配置原值（用户认得出自己填的是什么）
         let path = cfg.at_port.clone();
-        // 扫描用路径：解析后的真实节点（/proc/*/fd 里只会出现真节点）
-        let scan_path = super::resolve_stable(cfg, &cfg.at_port);
         let v = self.lock_view();
-        let other_pids = if v.current.is_some() {
-            super::other_openers(&scan_path)
-        } else {
-            Vec::new()
+        // 扫描用路径直接用实际持有的节点：/proc/*/fd 里只会出现真节点，
+        // 也省掉每次 stats 都做一次稳定端口解析（配置为 usb-…… 时的 sysfs 全扫）。
+        let other_pids = match v.current.as_deref() {
+            Some(cur) => super::other_openers(cur),
+            None => Vec::new(),
         };
         AtStats {
             path,
@@ -161,10 +158,7 @@ impl AtHandle {
     }
 
     fn lock_view(&self) -> SlotView {
-        self.view
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        self.view.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 }
 
@@ -192,8 +186,9 @@ mod tests {
         let r1: AtResult<()> = h.run(AtPriority::Normal, &cfg, |_, _| panic!("沙箱不应打开成功"));
         let e1 = r1.expect_err("无设备必须失败");
         assert!(e1.contains("打开") || e1.contains("端口"), "错误: {}", e1);
-        let r2: AtResult<()> =
-            h.run(AtPriority::Normal, &cfg, |_, _| panic!("熔断期内不应重试打开"));
+        let r2: AtResult<()> = h.run(AtPriority::Normal, &cfg, |_, _| {
+            panic!("熔断期内不应重试打开")
+        });
         let e2 = r2.expect_err("冷却期内必须复述错误");
         assert_eq!(e1, e2, "熔断必须复述上次错误");
     }

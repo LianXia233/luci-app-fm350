@@ -21,8 +21,11 @@
 use super::gateway::{in_same_subnet, plan_gateway};
 use super::probe::{detect_dev, uci_list_contains, wan_zone_index};
 use super::shell::{failed, real, sq, uci, uci_batch};
-use super::v6::{trigger_rs, v6_dhcp_mode, v6_managed, v6_ra_mode, usable_global_v6_from_addr_line};
+use super::v6::{
+    trigger_rs, usable_global_v6_from_addr_line, v6_dhcp_mode, v6_managed, v6_ra_mode,
+};
 use crate::config::Config;
+use std::process::Command;
 
 /// 网络运行状态（供前端与守护判据使用）。
 #[derive(Debug, Default, serde::Serialize)]
@@ -45,6 +48,9 @@ pub struct NetStatus {
 }
 
 /// 读取当前网络状态。
+///
+/// 原先 5 条命令各自 `real()`（每条 `sh -c` + 工具进程 = 10 个进程），
+/// 这里合并进**同一个 shell 脚本**，输出按分隔符切片解析。
 pub fn status(cfg: &Config) -> NetStatus {
     let dev = detect_dev(cfg);
     let mut st = NetStatus {
@@ -53,9 +59,48 @@ pub fn status(cfg: &Config) -> NetStatus {
         dev: dev.clone(),
         ..Default::default()
     };
+
+    const SEP: &str = "@@FM350-NET-SEP@@";
+    let mut cmds: Vec<String> = Vec::with_capacity(5);
+    match &dev {
+        Some(d) => {
+            let dq = sq(d);
+            cmds.push(format!("ip -o addr show dev {dq} 2>/dev/null"));
+            cmds.push(format!("ip route show dev {dq} 2>/dev/null"));
+            cmds.push("ip -6 route show default 2>/dev/null".to_string());
+        }
+        None => {
+            cmds.push(String::new());
+            cmds.push(String::new());
+            cmds.push(String::new());
+        }
+    }
+    cmds.push(format!(
+        "uci -q get {} 2>/dev/null",
+        sq(&format!("network.{}.dns", cfg.iface))
+    ));
+    if cfg.iface_v6.is_empty() {
+        cmds.push(String::new());
+    } else {
+        cmds.push(format!(
+            "uci -q get {} 2>/dev/null",
+            sq(&format!("network.{}.dns", cfg.iface_v6))
+        ));
+    }
+
+    let mut script = String::new();
+    for c in &cmds {
+        script.push_str(c);
+        script.push_str("\nprintf '\\n");
+        script.push_str(SEP);
+        script.push_str("\\n'\n");
+    }
+    let (_, out) = real(&script);
+    let parts: Vec<&str> = out.split(SEP).collect();
+    let part = |i: usize| -> &str { parts.get(i).map(|s| s.trim()).unwrap_or("") };
+
     if let Some(d) = &dev {
-        let (_, out) = real(&format!("ip -o addr show dev {} 2>/dev/null", d));
-        for line in out.lines() {
+        for line in part(0).lines() {
             // 形如: 2: eth2    inet 10.5.243.239/32 brd ...
             if let Some(p) = line.find("inet ") {
                 let rest = &line[p + 5..];
@@ -70,27 +115,30 @@ pub fn status(cfg: &Config) -> NetStatus {
                 st.ipv6.push(ip);
             }
         }
-        let (_, routes) = real(&format!("ip route show dev {} 2>/dev/null", d));
-        st.routes = routes.lines().map(|l| l.trim().to_string()).collect();
+        st.routes = part(1)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
         st.default4 = st.routes.iter().any(|l| l.starts_with("default"));
         // v6 默认路由可能安装在别的网卡（或根本不存在），做跨设备全局查询；
         // 必须按 dev 词法匹配，`dev eth2` 不能命中 `dev eth22`。
-        let (_, routes6) = real("ip -6 route show default 2>/dev/null");
-        st.default6 = routes6.lines().any(|l| {
-            let t: Vec<&str> = l.split_whitespace().collect();
-            t.first() == Some(&"default") && t.windows(2).any(|w| w[0] == "dev" && w[1] == d.as_str())
+        st.default6 = part(2).lines().any(|line| {
+            let t: Vec<&str> = line.split_whitespace().collect();
+            t.first() == Some(&"default")
+                && t.windows(2).any(|w| w[0] == "dev" && w[1] == d.as_str())
         });
         st.up = !st.ipv4.is_empty() || !st.ipv6.is_empty();
     }
     // UCI 里的 DNS（供前端核对下发结果）
-    let (dns_ok, dns_out) = real(&format!("uci -q get network.{}.dns", cfg.iface));
-    if dns_ok {
-        st.dns = dns_out.split_whitespace().map(|s| s.to_string()).collect();
+    let dns_out = part(3);
+    if !dns_out.is_empty() {
+        st.dns = dns_out.split_whitespace().map(str::to_string).collect();
     }
     if !cfg.iface_v6.is_empty() {
-        let (dns6_ok, dns6_out) = real(&format!("uci -q get network.{}.dns", cfg.iface_v6));
-        if dns6_ok {
-            st.dns6 = dns6_out.split_whitespace().map(|s| s.to_string()).collect();
+        let dns6_out = part(4);
+        if !dns6_out.is_empty() {
+            st.dns6 = dns6_out.split_whitespace().map(str::to_string).collect();
         }
     }
     st
@@ -252,7 +300,11 @@ pub fn ensure_iface(
     if !dns_main.is_empty() {
         // 必须整体加引号：多值 dns 含空格，裸写会被 `sh -c` 拆成两个参数，
         // uci 直接 rc=255，整批写入判失败，ifup 被短路 —— 接口从此起不来。
-        cmds.push(format!("set network.{}.dns={}", iface, sq(&dns_main.join(" "))));
+        cmds.push(format!(
+            "set network.{}.dns={}",
+            iface,
+            sq(&dns_main.join(" "))
+        ));
     } else {
         shell_cmds.push(format!(
             "uci -q delete network.{}.dns 2>/dev/null || true",
@@ -410,8 +462,9 @@ pub fn ensure_iface(
     }
 
     // 删除类命令先跑：避免 `set` 之后再 `delete` 把刚写的值清掉。
-    for c in &shell_cmds {
-        let _ = real(c);
+    // 合并进同一个 shell 脚本，避免每条命令各起一个 `sh -c`。
+    if !shell_cmds.is_empty() {
+        let _ = real(&shell_cmds.join("\n"));
     }
 
     let results = uci_batch(&cmds);
@@ -422,11 +475,11 @@ pub fn ensure_iface(
         return Err(format!("UCI 写入失败: {:?}", bad));
     }
 
-    let _ = real("uci commit network");
-    let _ = real("uci commit firewall");
+    let mut post = String::from("uci commit network\nuci commit firewall\n");
     if fw_changed {
-        let _ = real("/etc/init.d/firewall reload >/dev/null 2>&1");
+        post.push_str("/etc/init.d/firewall reload >/dev/null 2>&1\n");
     }
+    let _ = real(&post);
 
     // 应用：先 up 接口，再按模式补齐路由。
     let (up_ok, up_out) = real(&format!("ifup {}", iface));
@@ -546,9 +599,7 @@ pub fn enforce_forced_dns(cfg: &Config) -> Result<bool, String> {
         if !uci(&cmd).0 {
             return Err(format!("写入 network.{}.dns 失败", cfg.iface_v6));
         }
-        if !want_v6.is_empty()
-            && !uci(&format!("set network.{}.peerdns=0", cfg.iface_v6)).0
-        {
+        if !want_v6.is_empty() && !uci(&format!("set network.{}.peerdns=0", cfg.iface_v6)).0 {
             return Err(format!("写入 network.{}.peerdns 失败", cfg.iface_v6));
         }
         changed_v6 = true;
@@ -568,26 +619,29 @@ pub fn enforce_forced_dns(cfg: &Config) -> Result<bool, String> {
     Ok(true)
 }
 
+/// 直接调用 `uci`（不经过 `sh -c`，省掉每读一次就多起的 shell 进程）。
+fn uci_read(path: &str) -> Option<String> {
+    let out = Command::new("uci")
+        .args(["-q", "get", path])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 /// 读取 UCI 里的 DNS 列表（空格分隔）。
 fn uci_list(path: &str) -> Vec<String> {
-    let (ok, out) = real(&format!("uci -q get {}", path));
-    if ok {
-        out.split_whitespace().map(str::to_string).collect()
-    } else {
-        Vec::new()
+    match uci_read(path) {
+        Some(out) => out.split_whitespace().map(str::to_string).collect(),
+        None => Vec::new(),
     }
 }
 
 /// 读取单个 UCI 值；不存在或为空返回 `None`。
 fn uci_get(path: &str) -> Option<String> {
-    let (ok, out) = real(&format!("uci -q get {}", path));
-    if ok {
-        let v = out.trim().to_string();
-        if !v.is_empty() {
-            return Some(v);
-        }
-    }
-    None
+    uci_read(path).filter(|v| !v.is_empty())
 }
 
 /// 把模组上报的 IPv4 MTU 应用到主接口（UCI 持久化 + 运行态即时生效）。
@@ -723,10 +777,22 @@ mod tests {
             ..Default::default()
         };
         // 主接口：静态、绑设备、关 peerdns、显式 auto、带 metric 与 defaultroute
-        assert_eq!(format!("set network.{}=interface", cfg.iface), "set network.fm350=interface");
-        assert_eq!(format!("set network.{}.proto=static", cfg.iface), "set network.fm350.proto=static");
-        assert_eq!(format!("set network.{}.peerdns=0", cfg.iface), "set network.fm350.peerdns=0");
-        assert_eq!(format!("set network.{}.auto=1", cfg.iface), "set network.fm350.auto=1");
+        assert_eq!(
+            format!("set network.{}=interface", cfg.iface),
+            "set network.fm350=interface"
+        );
+        assert_eq!(
+            format!("set network.{}.proto=static", cfg.iface),
+            "set network.fm350.proto=static"
+        );
+        assert_eq!(
+            format!("set network.{}.peerdns=0", cfg.iface),
+            "set network.fm350.peerdns=0"
+        );
+        assert_eq!(
+            format!("set network.{}.auto=1", cfg.iface),
+            "set network.fm350.auto=1"
+        );
         assert_eq!(
             format!("set network.{}.metric={}", cfg.iface, cfg.metric),
             "set network.fm350.metric=30"

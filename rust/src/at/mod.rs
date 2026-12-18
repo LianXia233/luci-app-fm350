@@ -47,8 +47,8 @@ pub mod guard;
 pub mod handle;
 pub mod parse;
 pub mod port;
-pub mod urc;
 pub mod queue;
+pub mod urc;
 pub mod worker;
 
 use std::io::{Read, Write};
@@ -354,7 +354,12 @@ impl AtPort {
                     // 提示符（如 "> "）不带换行，会被 LineGate 留在残余缓冲
                     // 而不是进 raw —— 除 raw 外必须探测 pending；命中后取走
                     // 残余并并入 raw，防止它混入后续 PDU 阶段的应答。
-                    if self.gate.pending().windows(prompt.len()).any(|w| w == prompt.as_bytes()) {
+                    if self
+                        .gate
+                        .pending()
+                        .windows(prompt.len())
+                        .any(|w| w == prompt.as_bytes())
+                    {
                         raw.push_str(&String::from_utf8_lossy(&self.gate.take_pending()));
                     }
                     if raw.contains(prompt) {
@@ -445,14 +450,16 @@ impl AtPort {
 
 /// 判断响应是否已收敛：末尾非空行必须是结果码。
 fn finished(text: &str) -> bool {
-    for line in text.replace('\r', "\n").lines().rev() {
+    // 不复制整段响应、不逐终止符 format!：读循环每收到一个 chunk 都会调用
+    // 这里，大响应（CMGL 列表等）按块到达时旧写法是 O(n²) 拷贝。
+    for line in text.rsplit(['\r', '\n']) {
         let l = line.trim();
         if l.is_empty() {
             continue;
         }
         return TERMINATORS
             .iter()
-            .any(|t| l == *t || l.starts_with(&format!("{}:", t)));
+            .any(|t| l == *t || (l.starts_with(t) && l.as_bytes().get(t.len()) == Some(&b':')));
     }
     false
 }
@@ -471,7 +478,11 @@ fn normalize(raw: &str, cmd: &str) -> String {
 
 /// 取规范化响应的最后一行（结果码所在行）。
 fn last_line(text: &str) -> &str {
-    text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
 }
 
 /// 扫描 `/proc/*/fd`，找出**除本进程外**打开了 `path` 的进程号。
@@ -551,7 +562,10 @@ mod tests {
 
     #[test]
     fn open_errors_are_translated_to_chinese() {
-        let s = friendly_open_err("/dev/ttyUSB1", "Unable to acquire exclusive lock on serial port");
+        let s = friendly_open_err(
+            "/dev/ttyUSB1",
+            "Unable to acquire exclusive lock on serial port",
+        );
         assert!(s.contains("已被其他程序独占"));
         assert!(s.contains("/dev/ttyUSB1"));
         assert!(friendly_open_err("/dev/ttyX", "Permission denied").contains("权限不足"));
@@ -568,7 +582,7 @@ mod tests {
     /// 远小于一轮巡检的总耗时，否则改选永远轮不到。
     #[test]
     fn silent_threshold_is_small() {
-        assert!(SILENT_RESELECT_THRESHOLD <= 5);
+        const { assert!(SILENT_RESELECT_THRESHOLD <= 5) };
     }
 
     /// 熔断冷却必须显著小于请求侧预算（api::budget READ = 10 s），

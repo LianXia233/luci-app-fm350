@@ -98,10 +98,7 @@ fn is_plausible_ipv4(s: &str) -> bool {
 
 /// V6 形态校验（宽松）：至少一个冒号，字符全在十六进制/冒号集合，长度上限 45。
 fn is_plausible_ipv6(s: &str) -> bool {
-    s.len() <= 45
-        && s.contains(':')
-        && s.chars()
-            .all(|c| c.is_ascii_hexdigit() || c == ':')
+    s.len() <= 45 && s.contains(':') && s.chars().all(|c| c.is_ascii_hexdigit() || c == ':')
 }
 
 /// `+GTIFADDR: <reason>,cause=<i>,v4cnt=<n>,v6cnt=<n>`
@@ -148,13 +145,11 @@ pub fn parse_line(line: &str) -> Option<GtEvent> {
     }
     if let Some(rest) = l.strip_prefix("+GTIFADDR4: ") {
         let a = rest.trim();
-        return is_plausible_ipv4(a)
-            .then(|| GtEvent::Addr4(a.to_string()));
+        return is_plausible_ipv4(a).then(|| GtEvent::Addr4(a.to_string()));
     }
     if let Some(rest) = l.strip_prefix("+GTIFADDR6: ") {
         let a = rest.trim();
-        return is_plausible_ipv6(a)
-            .then(|| GtEvent::Addr6(a.to_string()));
+        return is_plausible_ipv6(a).then(|| GtEvent::Addr6(a.to_string()));
     }
     if let Some(rest) = l.strip_prefix("+GTIFEVT: ") {
         // 兜底：`<reason>,cause=<i>`；reason 兜住全部残余，保证不丢事件
@@ -162,11 +157,10 @@ pub fn parse_line(line: &str) -> Option<GtEvent> {
             Some((r, c)) => (r, c.trim().parse::<i64>().unwrap_or(-1)),
             None => (rest, -1i64),
         };
-        return is_plausible_verb(reason)
-            .then(|| GtEvent::Evt {
-                reason: reason.to_string(),
-                cause,
-            });
+        return is_plausible_verb(reason).then(|| GtEvent::Evt {
+            reason: reason.to_string(),
+            cause,
+        });
     }
     None
 }
@@ -290,9 +284,7 @@ fn push_event(ev: GtEvent) {
 /// `AT+GTDNS` **查询的响应行**同样以 `+GTDNS:` 开头 —— 宽匹配会把
 /// 查询响应一并吞掉，导致巡检的 DNS 解析永远为空。
 pub fn capture_line(line: &str) -> bool {
-    const GT_URC_PREFIXES: &[&str] = &[
-        "+GTNORA", "+GTIFMTU", "+GTIFST", "+GTIFADDR", "+GTIFEVT",
-    ];
+    const GT_URC_PREFIXES: &[&str] = &["+GTNORA", "+GTIFMTU", "+GTIFST", "+GTIFADDR", "+GTIFEVT"];
     if !GT_URC_PREFIXES.iter().any(|p| line.starts_with(p)) {
         return false;
     }
@@ -359,21 +351,25 @@ pub struct LineGate {
 impl LineGate {
     pub fn feed(&mut self, chunk: &[u8], out: &mut Vec<u8>) {
         self.buf.extend_from_slice(chunk);
-        while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = self.buf.drain(..=pos).collect();
-            // 剥行尾 \n（与可选的 \r）
-            let mut end = line.len() - 1;
-            if end > 0 && line[end - 1] == b'\r' {
+        let mut start = 0;
+        while let Some(rel) = self.buf[start..].iter().position(|&b| b == b'\n') {
+            let nl = start + rel;
+            // 剥行尾 \n（与可选的 \r）；按切片判断，不为每一行单独分配 Vec。
+            let mut end = nl;
+            if end > start && self.buf[end - 1] == b'\r' {
                 end -= 1;
             }
-            let text = String::from_utf8_lossy(&line[..end]);
+            let text = String::from_utf8_lossy(&self.buf[start..end]);
             let trimmed = text.trim();
-            if trimmed.is_empty() {
-                // 空行保持原样穿过（normalize 依赖行结构）
-                out.extend_from_slice(&line);
-            } else if !capture_line(trimmed) {
-                out.extend_from_slice(&line);
+            // 空行保持原样穿过（normalize 依赖行结构）
+            let keep = trimmed.is_empty() || !capture_line(trimmed);
+            if keep {
+                out.extend_from_slice(&self.buf[start..=nl]);
             }
+            start = nl + 1;
+        }
+        if start > 0 {
+            self.buf.drain(..start);
         }
     }
 
@@ -459,7 +455,10 @@ mod tests {
         assert_eq!(parse_line("+GTIFADDR4: 1.2.3"), None);
         assert_eq!(parse_line("+GTIFADDR4: a.b.c.d"), None);
         assert_eq!(parse_line("+GTIFADDR6: nocolon"), None);
-        assert_eq!(parse_line("+GTIFADDR: BadVerb,cause=0,v4cnt=0,v6cnt=0"), None);
+        assert_eq!(
+            parse_line("+GTIFADDR: BadVerb,cause=0,v4cnt=0,v6cnt=0"),
+            None
+        );
         assert_eq!(parse_line("+GTIFMTU: 15x0"), None);
         // 普通 AT 响应绝不能被误吞
         assert_eq!(parse_line("+CSQ: 99,99"), None);

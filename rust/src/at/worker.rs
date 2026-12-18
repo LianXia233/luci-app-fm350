@@ -29,10 +29,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use super::SILENT_RESELECT_THRESHOLD;
 use super::{
     resolve_stable, AtPort, AtResult, OPEN_RETRY_COOLDOWN, RESELECT_COOLDOWN, RESELECT_HOLD,
 };
-use super::SILENT_RESELECT_THRESHOLD;
 use crate::config::Config;
 
 /// 单个任务的时间硬上限（毫秒）。
@@ -67,6 +67,12 @@ pub struct Slot {
     /// 上一次独占打开失败的时刻与错误（冷却期内熔断，直接复述错误）。
     open_failed_at: Option<Instant>,
     open_failed_err: Option<String>,
+    /// 稳定端口解析缓存：`cfg.at_port` 原文 → 解析后的实际节点。
+    ///
+    /// 稳定标识（`usb-…`）的解析要全量扫描 sysfs；端口已打开且配置原文
+    /// 未变时结果必然一致，直接复用，避免每条 AT 命令都做一次全量扫描。
+    resolved_cfg: Option<String>,
+    resolved_path: Option<String>,
 }
 
 impl Slot {
@@ -80,6 +86,8 @@ impl Slot {
             last_reselect: None,
             open_failed_at: None,
             open_failed_err: None,
+            resolved_cfg: None,
+            resolved_path: None,
         }
     }
 
@@ -117,7 +125,19 @@ impl Slot {
             }
         }
 
-        let want = resolve_stable(cfg, &cfg.at_port);
+        let cached_hit = self.port.is_some()
+            && self.resolved_cfg.as_deref() == Some(cfg.at_port.as_str())
+            && self.port.as_ref().map(|p| p.path()) == self.resolved_path.as_deref();
+        let want = if cached_hit {
+            self.resolved_path
+                .clone()
+                .unwrap_or_else(|| resolve_stable(cfg, &cfg.at_port))
+        } else {
+            let w = resolve_stable(cfg, &cfg.at_port);
+            self.resolved_cfg = Some(cfg.at_port.clone());
+            self.resolved_path = Some(w.clone());
+            w
+        };
         if self.port.is_some() && self.port.as_ref().map(|p| p.path()) != Some(want.as_str()) {
             self.port = None;
             self.opened_at = None;
@@ -243,6 +263,8 @@ impl Slot {
 
     /// 强制关闭端口（换口 / 停服 / 串口异常后的重建）。
     fn close_port(&mut self) {
+        self.resolved_cfg = None;
+        self.resolved_path = None;
         if self.port.is_some() {
             self.port = None;
             self.opened_at = None;
@@ -389,7 +411,10 @@ fn spawn_watchdog() {
                     crate::warnf!(format_args!("已复位模组 USB 设备 {}，进程退出", dev));
                 }
                 None => {
-                    crate::warnf!(format_args!("USB 复位失败（{} 非 USB 拓扑），进程退出", node));
+                    crate::warnf!(format_args!(
+                        "USB 复位失败（{} 非 USB 拓扑），进程退出",
+                        node
+                    ));
                 }
             }
             std::process::exit(1);
@@ -491,7 +516,8 @@ mod tests {
             .unwrap();
 
         // High 的快任务必须先返回，且此刻 Low 还没写日志
-        rh.recv_timeout(Duration::from_secs(5)).expect("High 应先完成");
+        rh.recv_timeout(Duration::from_secs(5))
+            .expect("High 应先完成");
         assert!(
             log.lock().unwrap().is_empty(),
             "Low 尚在执行，High 必须已先完成"
@@ -519,7 +545,11 @@ mod tests {
             )
             .unwrap();
         let _ = rx.recv().ok();
-        assert_eq!(w.view.lock().unwrap().opens, 0, "Mark 不触碰端口，opens 不变");
+        assert_eq!(
+            w.view.lock().unwrap().opens,
+            0,
+            "Mark 不触碰端口，opens 不变"
+        );
         // 快照通路本身必须可读且无 panic
         let _ = w.view.lock().unwrap().held_secs;
     }

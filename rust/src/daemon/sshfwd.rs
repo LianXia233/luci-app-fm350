@@ -187,7 +187,10 @@ impl SshFwdWatch {
         // 4) forward 幂等重建。
         let (_, list) = real("adb forward --list 2>/dev/null");
         let want = format!("tcp:{}", fwd);
-        if list.lines().any(|l| l.contains(&want) && l.contains(" tcp:22")) {
+        if list
+            .lines()
+            .any(|l| l.contains(&want) && l.contains(" tcp:22"))
+        {
             s.forward_ok = true;
         } else {
             let (ok, out) = real(&format!("adb forward tcp:{} tcp:22 2>&1", fwd));
@@ -268,6 +271,11 @@ impl SshFwdWatch {
 
     /// 关闭态：只停自己拉起的 socat（pid 文件之外的进程绝不碰）。
     fn stop(&self) {
+        // 关闭态（默认）每轮巡检都会调到这里：pid 文件不存在时直接返回，
+        // 不为了跑一条必然空转的 kill 命令去 fork 一个 shell。
+        if !std::path::Path::new(PID_FILE).exists() {
+            return;
+        }
         real(&format!(
             "[ -s {f} ] && kill $(cat {f}) 2>/dev/null; rm -f {f}",
             f = PID_FILE
@@ -296,6 +304,12 @@ impl SshFwdWatch {
                 serde_json::to_string(&snapshot()).unwrap_or_default()
             ));
         }
+    }
+}
+
+impl Default for SshFwdWatch {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -400,10 +414,7 @@ pub fn ssh_exec(cfg: &crate::config::Config, cmd: &str) -> Result<String, String
     ));
     if !ok {
         return Err(if out.is_empty() {
-            format!(
-                "SSH 执行失败（超时 {}s；请确认转发链已就绪）",
-                EXEC_TIMEOUT
-            )
+            format!("SSH 执行失败（超时 {}s；请确认转发链已就绪）", EXEC_TIMEOUT)
         } else {
             out
         });

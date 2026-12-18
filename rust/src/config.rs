@@ -14,8 +14,9 @@
 //! 行为与旧实现**逐字段一致**：包括 `username` / `password` / `gateway` /
 //! `netmask` 缺省为空串，以及各 bool 的缺省值。
 
-use std::process::Command;
-use std::str::FromStr;
+use std::collections::HashMap;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -182,74 +183,78 @@ impl Default for Config {
 
 // ---------------------------------------------------------------- UCI 原语
 
-fn uci_get(opt: &str) -> Option<String> {
-    uci_get_present(opt).filter(|s| !s.is_empty())
+const PREFIX: &str = "fm350.main.";
+
+/// 解析 `uci show` 输出里的单个值（单引号包裹；值内单引号转义为 `'\''`）。
+fn parse_uci_value(raw: &str) -> String {
+    let t = raw.trim();
+    if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
+        t[1..t.len() - 1].replace("'\\''", "'")
+    } else {
+        t.to_string()
+    }
 }
 
-/// 读取 UCI 值，**保留空值**：选项存在但为空时返回 `Some("")`。
-///
-/// DNS 这类「空 = 不启用该项」的可选项必须用它，否则空值会被 `opt_str`
-/// 当成缺失而回落到默认值，用户永远清不掉某一项。
-fn uci_get_present(opt: &str) -> Option<String> {
-    let out = Command::new("uci")
-        .args(["-q", "get", &format!("{}.{}.{}", PACKAGE, SECTION, opt)])
+/// 一次 `uci show fm350.main` 读回整节配置（一个 `uci` 进程，替代 42 次 `uci get`）。
+fn uci_show_section() -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Ok(out) = Command::new("uci")
+        .args(["-q", "show", &format!("{}.{}", PACKAGE, SECTION)])
         .output()
-        .ok()?;
+    else {
+        return map;
+    };
     if !out.status.success() {
-        return None;
+        return map;
     }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-fn uci_set(opt: &str, val: &str) -> Result<(), String> {
-    let st = Command::new("uci")
-        .args(["set", &format!("{}.{}.{}={}", PACKAGE, SECTION, opt, val)])
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !st.success() {
-        return Err(format!("uci set {} 失败", opt));
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Some((lhs, rhs)) = line.trim().split_once('=') else {
+            continue;
+        };
+        let Some(key) = lhs.trim().strip_prefix(PREFIX) else {
+            continue;
+        };
+        // section 本身的声明行（fm350.main=fm350）键为空，跳过；嵌套键也不属于平铺配置。
+        if key.is_empty() || key.contains('.') {
+            continue;
+        }
+        map.insert(key.to_string(), parse_uci_value(rhs));
     }
-    Ok(())
+    map
 }
 
-/// 读取字符串型选项，缺失或空值回落到默认值。
-fn opt_str(key: &str, dflt: &str) -> String {
-    uci_get(key).unwrap_or_else(|| dflt.to_string())
-}
-
-/// 读取字符串型选项，**空值保持为空**（仅缺失时回落默认值）。
-fn opt_str_keep_empty(key: &str, dflt: &str) -> String {
-    uci_get_present(key).unwrap_or_else(|| dflt.to_string())
-}
-
-/// 读取数值型选项：解析失败（含非数字）回落到默认值。
-fn opt_num<T: FromStr>(key: &str, dflt: T) -> T {
-    uci_get(key).and_then(|v| v.parse().ok()).unwrap_or(dflt)
-}
-
-/// 读取布尔型选项：UCI 里用 `1` / `0` 表示，其余值一律按缺省处理。
-fn opt_bool(key: &str, dflt: bool) -> bool {
-    uci_get(key).map(|v| v == "1").unwrap_or(dflt)
+/// 按 `uci batch` 的行语法引用参数值。
+fn uci_quote(val: &str) -> String {
+    format!("'{}'", val.replace('\'', "'\\''"))
 }
 
 // ---------------------------------------------------------------- 读取
 
 pub fn load() -> Config {
     let d = Config::default();
+    let map = uci_show_section();
+    // 旧实现的 uci_get 会过滤空值（空值=缺失→回落默认），保留这一语义。
+    let get = |k: &str| map.get(k).map(String::as_str).filter(|s| !s.is_empty());
+    let get_present = |k: &str| map.get(k).map(String::as_str);
+    let opt_str = |k: &str, dflt: &str| get(k).unwrap_or(dflt).to_string();
+    let opt_str_keep_empty = |k: &str, dflt: &str| get_present(k).unwrap_or(dflt).to_string();
+    let opt_num = |k: &str, dflt: u64| get(k).and_then(|v| v.parse().ok()).unwrap_or(dflt);
+    let opt_bool = |k: &str, dflt: bool| get(k).map(|v| v == "1").unwrap_or(dflt);
+
     Config {
         at_port: opt_str("at_port", &d.at_port),
-        baudrate: opt_num("baudrate", d.baudrate),
+        baudrate: opt_num("baudrate", u64::from(d.baudrate)) as u32,
         at_timeout: opt_num("at_timeout", d.at_timeout),
         apn: opt_str("apn", &d.apn),
         username: opt_str("username", &d.username),
         password: opt_str("password", &d.password),
         auth: opt_str("auth", &d.auth),
         pdp_type: opt_str("pdp_type", &d.pdp_type),
-        cid: opt_num("cid", d.cid),
+        cid: opt_num("cid", u64::from(d.cid)) as u32,
         iface: opt_str("iface", &d.iface),
         iface_v6: opt_str("iface_v6", &d.iface_v6),
         data_dev: opt_str("data_dev", &d.data_dev),
-        metric: opt_num("metric", d.metric),
+        metric: opt_num("metric", u64::from(d.metric)) as u32,
         ipv6: opt_bool("ipv6", d.ipv6),
         dns_force: opt_bool("dns_force", d.dns_force),
         dns4_primary: opt_str_keep_empty("dns4_primary", &d.dns4_primary),
@@ -263,9 +268,9 @@ pub fn load() -> Config {
         gateway: opt_str("gateway", &d.gateway),
         netmask: opt_str("netmask", &d.netmask),
         data_guard: opt_bool("data_guard", d.data_guard),
-        data_guard_rounds: opt_num("data_guard_rounds", d.data_guard_rounds),
+        data_guard_rounds: opt_num("data_guard_rounds", u64::from(d.data_guard_rounds)) as u32,
         net_guard: opt_bool("net_guard", d.net_guard),
-        net_guard_rounds: opt_num("net_guard_rounds", d.net_guard_rounds),
+        net_guard_rounds: opt_num("net_guard_rounds", u64::from(d.net_guard_rounds)) as u32,
         unbound_policy: opt_str("unbound_policy", &d.unbound_policy),
         unbound_fallback_secs: opt_num("unbound_fallback_secs", d.unbound_fallback_secs),
         v6_mode: opt_str("v6_mode", &d.v6_mode),
@@ -273,16 +278,16 @@ pub fn load() -> Config {
         poll_interval: opt_num("poll_interval", d.poll_interval),
         v6_poll_interval: opt_num("v6_poll_interval", d.v6_poll_interval),
         v6_refresh_interval: opt_num("v6_refresh_interval", d.v6_refresh_interval),
-        api_port: opt_num("api_port", d.api_port),
+        api_port: opt_num("api_port", u64::from(d.api_port)) as u16,
         imei_write: opt_bool("imei_write", d.imei_write),
         enabled: opt_bool("enabled", d.enabled),
         sshfwd_enable: opt_bool("sshfwd_enable", d.sshfwd_enable),
-        sshfwd_lan_port: opt_num("sshfwd_lan_port", d.sshfwd_lan_port),
-        sshfwd_fwd_port: opt_num("sshfwd_fwd_port", d.sshfwd_fwd_port),
+        sshfwd_lan_port: opt_num("sshfwd_lan_port", u64::from(d.sshfwd_lan_port)) as u16,
+        sshfwd_fwd_port: opt_num("sshfwd_fwd_port", u64::from(d.sshfwd_fwd_port)) as u16,
     }
 }
 
-/// 配置缓存：`load()` 每次要 fork 二十余次 `uci`，逐请求调用代价过高。
+/// 配置缓存：即便 `load()` 已合并为单次 `uci show`，逐请求 fork 仍无必要。
 /// 这里做 2 秒 TTL 的进程内缓存，兼顾「改完即生效」与「不拖慢 API」。
 ///
 /// daemon 巡检不走这里（每轮直接 `load()`），保证长时间无 API 访问时
@@ -322,11 +327,6 @@ pub fn save(patch: &serde_json::Value) -> Result<(), String> {
         .as_object()
         .ok_or_else(|| "配置体必须为 JSON 对象".to_string())?;
 
-    // 首次写入时确保 section 存在
-    let _ = Command::new("uci")
-        .args(["set", &format!("{}.{}={}", PACKAGE, SECTION, PACKAGE)])
-        .status();
-
     // 先整体校验再落盘：若边写边校验，后面的字段非法时前面的 `uci set`
     // 已经进入 delta 目录，可能被下一次无关的 commit 顺带生效，留下半套配置。
     let mut updates: Vec<(String, String)> = Vec::with_capacity(obj.len());
@@ -342,15 +342,36 @@ pub fn save(patch: &serde_json::Value) -> Result<(), String> {
         updates.push((k.clone(), val));
     }
 
-    for (k, val) in updates {
-        uci_set(&k, &val)?;
+    // 一次 `uci batch` 完成「确保 section 存在 + 全部 set + commit」，
+    // 替代原先每个字段一个 `uci set` 进程、最后一次 `uci commit` 进程。
+    let mut script = format!("set {}.{}={}\n", PACKAGE, SECTION, PACKAGE);
+    for (k, val) in &updates {
+        script.push_str(&format!(
+            "set {}.{}.{}={}\n",
+            PACKAGE,
+            SECTION,
+            k,
+            uci_quote(val)
+        ));
     }
-    let st = Command::new("uci")
-        .args(["commit", PACKAGE])
-        .status()
+    script.push_str(&format!("commit {}\n", PACKAGE));
+
+    let mut child = Command::new("uci")
+        .arg("batch")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| e.to_string())?;
-    if !st.success() {
-        return Err("uci commit 失败".to_string());
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(script.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() || !stderr.trim().is_empty() {
+        return Err(format!("uci batch 失败: {}", stderr.trim()));
     }
     invalidate_cache();
     Ok(())
@@ -364,6 +385,54 @@ pub fn save(patch: &serde_json::Value) -> Result<(), String> {
 /// 通过，等同于把 root shell 交给前端。因此网卡名只允许最小的字符集，
 /// 网关/掩码必须是纯地址。
 fn validate_value(key: &str, val: &str) -> Result<(), String> {
+    // 只允许写入已知配置项：未知键直接拒绝，避免任意 UCI 选项污染 fm350.main。
+    const KNOWN_KEYS: &[&str] = &[
+        "api_port",
+        "apn",
+        "at_port",
+        "at_timeout",
+        "auth",
+        "auto_dial",
+        "baudrate",
+        "cid",
+        "data_dev",
+        "data_guard",
+        "data_guard_rounds",
+        "dns4_primary",
+        "dns4_secondary",
+        "dns6_primary",
+        "dns6_secondary",
+        "dns_force",
+        "eif_guard",
+        "enabled",
+        "extendprefix",
+        "gateway",
+        "gateway_mode",
+        "iface",
+        "iface_v6",
+        "imei_write",
+        "ipv6",
+        "metric",
+        "net_guard",
+        "net_guard_rounds",
+        "netmask",
+        "password",
+        "pdp_type",
+        "poll_interval",
+        "route_guard",
+        "sshfwd_enable",
+        "sshfwd_fwd_port",
+        "sshfwd_lan_port",
+        "unbound_fallback_secs",
+        "unbound_policy",
+        "username",
+        "v6_mode",
+        "v6_poll_interval",
+        "v6_refresh_interval",
+    ];
+    if !KNOWN_KEYS.contains(&key) {
+        return Err(format!("未知配置项: {}", key));
+    }
     match key {
         // AT 端口两种合法形态：
         //   1. 绝对设备路径 / by-id 链接（以 `/` 开头，如 /dev/ttyUSB1）；
@@ -374,14 +443,10 @@ fn validate_value(key: &str, val: &str) -> Result<(), String> {
         //      探测一次、失败一次，实机上表现为「永远读不到模块」+ rpcd
         //      被反复的重试探测拖死 LuCI（2026-11 实验固件复现）。
         //      仍拒绝 "ttyUSB1" 这类裸相对名：open() 会在 cwd 下静默失败。
-        "at_port"
-            if !val.starts_with('/') && !val.starts_with("usb-") =>
-        {
-            Err(format!(
-                "AT 端口必须是绝对路径（如 /dev/ttyUSB1）或 usb- 拓扑稳定标识，当前为『{}』",
-                val
-            ))
-        }
+        "at_port" if !val.starts_with('/') && !val.starts_with("usb-") => Err(format!(
+            "AT 端口必须是绝对路径（如 /dev/ttyUSB1）或 usb- 拓扑稳定标识，当前为『{}』",
+            val
+        )),
         // SSH 转发端口：必须为 1-65535 的合法端口号。
         "sshfwd_lan_port" | "sshfwd_fwd_port"
             if val.parse::<u16>().map(|n| n == 0).unwrap_or(true) =>
@@ -393,7 +458,9 @@ fn validate_value(key: &str, val: &str) -> Result<(), String> {
         }
         // 强制 DNS：空值表示跳过该项；非空必须是合法地址。
         // 写入非法值会让 dnsmasq 启动失败或静默丢弃该上游，必须在入口拦下。
-        "dns4_primary" | "dns4_secondary" if !val.is_empty() && !crate::addr::is_valid_ipv4(val) => {
+        "dns4_primary" | "dns4_secondary"
+            if !val.is_empty() && !crate::addr::is_valid_ipv4(val) =>
+        {
             Err(format!("{} 不是合法的 DNS 地址：『{}』", key, val))
         }
         "dns6_primary" | "dns6_secondary"
@@ -412,9 +479,9 @@ fn validate_value(key: &str, val: &str) -> Result<(), String> {
             val
         )),
         // 空串与 auto 同义（自动探测）。
-        "data_dev" if !val.is_empty() && val != "auto" && !is_valid_iface_name(val) => {
-            Err(format!("数据网卡名『{}』非法（应为 auto 或合法网卡名）", val))
-        }
+        "data_dev" if !val.is_empty() && val != "auto" && !is_valid_iface_name(val) => Err(
+            format!("数据网卡名『{}』非法（应为 auto 或合法网卡名）", val),
+        ),
         "gateway" if !val.is_empty() && !crate::addr::is_valid_ipv4(val) => Err(format!(
             "网关『{}』不是合法的 IPv4 地址（留空表示自动）",
             val
@@ -444,17 +511,16 @@ fn validate_value(key: &str, val: &str) -> Result<(), String> {
             "用户名『{}』非法：最多 64 个可打印 ASCII 字符，且不能含双引号或反斜杠",
             val
         )),
-        "password" if !is_safe_at_quoted(val, 128) => Err(format!(
-            "密码非法：最多 128 个可打印 ASCII 字符，且不能含双引号或反斜杠"
-        )),
+        "password" if !is_safe_at_quoted(val, 128) => {
+            Err("密码非法：最多 128 个可打印 ASCII 字符，且不能含双引号或反斜杠".to_string())
+        }
         "auth" if !matches!(val, "none" | "pap" | "chap" | "both") => Err(format!(
             "鉴权方式『{}』非法：可选 none / pap / chap / both",
             val
         )),
-        "gateway_mode" if !matches!(val, "auto" | "static" | "off") => Err(format!(
-            "网关模式『{}』非法：可选 auto / static / off",
-            val
-        )),
+        "gateway_mode" if !matches!(val, "auto" | "static" | "off") => {
+            Err(format!("网关模式『{}』非法：可选 auto / static / off", val))
+        }
         "v6_mode" if !matches!(val, "dhcpv6" | "ra" | "static" | "off") => Err(format!(
             "IPv6 模式『{}』非法：可选 dhcpv6 / ra / static / off",
             val
@@ -464,7 +530,8 @@ fn validate_value(key: &str, val: &str) -> Result<(), String> {
             val
         )),
         "unbound_fallback_secs"
-            if val.parse::<u64>()
+            if val
+                .parse::<u64>()
                 .map(|n| !(30..=3600).contains(&n))
                 .unwrap_or(true) =>
         {
@@ -542,14 +609,39 @@ mod tests {
         // opt_num / opt_bool 走 uci，单测只覆盖「解析失败回落」这一层语义
         assert_eq!("abc".parse::<u32>().ok(), None);
         assert_eq!("42".parse::<u32>().ok(), Some(42));
-        assert_eq!(("1" == "1"), true);
+        assert!("1" == "1");
+    }
+
+    #[test]
+    fn uci_show_value_parsing_and_batch_quoting_roundtrip() {
+        assert_eq!(parse_uci_value("'cmnet'"), "cmnet");
+        assert_eq!(parse_uci_value("'a b c'"), "a b c");
+        assert_eq!(parse_uci_value("''"), "");
+        assert_eq!(parse_uci_value("'p@ss word'"), "p@ss word");
+        // uci show 对单引号的转义形式：'a'\''b' → a'b
+        assert_eq!(parse_uci_value("'a'\\''b'"), "a'b");
+        // batch 引用后经同一解析器还原，保证写读一致
+        let q = uci_quote("a'b c");
+        assert_eq!(parse_uci_value(&q), "a'b c");
+    }
+
+    #[test]
+    fn unknown_config_key_is_rejected() {
+        assert!(validate_value("not_a_real_key", "1").is_err());
+        assert!(validate_value("task_submit", "1").is_err());
+        // 白名单内的常见项仍放行
+        assert!(validate_value("apn", "cmnet").is_ok());
+        assert!(validate_value("auto_dial", "1").is_ok());
     }
 
     #[test]
     fn valid_values_pass_validation() {
         for (k, v) in [
             ("at_port", "/dev/ttyUSB1"),
-            ("at_port", "/dev/serial/by-id/usb-Fibocom_FM350_123-if01-port0"),
+            (
+                "at_port",
+                "/dev/serial/by-id/usb-Fibocom_FM350_123-if01-port0",
+            ),
             // 拓扑稳定标识（无 udev 固件上 stable_path 的产物）必须放行：
             // 哑口自动改选要靠它落盘（实机踩坑：被拒后改选死循环）
             ("at_port", "usb-usb2-2-1:1.6"),
@@ -635,12 +727,7 @@ mod tests {
             ("gateway_mode", "auto;reboot"),
             ("v6_mode", "ra;reboot"),
         ] {
-            assert!(
-                validate_value(k, v).is_err(),
-                "{}={:?} 必须被拒绝",
-                k,
-                v
-            );
+            assert!(validate_value(k, v).is_err(), "{}={:?} 必须被拒绝", k, v);
         }
     }
 
@@ -663,13 +750,25 @@ mod tests {
             assert!(validate_value("unbound_policy", v).is_ok(), "{} 应通过", v);
         }
         for v in ["AUTO", "bogus", "auto;reboot", ""] {
-            assert!(validate_value("unbound_policy", v).is_err(), "{} 必须被拒", v);
+            assert!(
+                validate_value("unbound_policy", v).is_err(),
+                "{} 必须被拒",
+                v
+            );
         }
         for v in ["30", "600", "3600"] {
-            assert!(validate_value("unbound_fallback_secs", v).is_ok(), "{} 应通过", v);
+            assert!(
+                validate_value("unbound_fallback_secs", v).is_ok(),
+                "{} 应通过",
+                v
+            );
         }
         for v in ["0", "29", "3601", "-1", "abc", "600;reboot"] {
-            assert!(validate_value("unbound_fallback_secs", v).is_err(), "{} 必须被拒", v);
+            assert!(
+                validate_value("unbound_fallback_secs", v).is_err(),
+                "{} 必须被拒",
+                v
+            );
         }
     }
 }

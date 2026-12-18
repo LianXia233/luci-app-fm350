@@ -25,6 +25,10 @@ use crate::{infof, warnf};
 /// 枚举完成前就改选，把一个正在恢复的口判死。
 const AT_RESELECT_DOWN_ROUNDS: u32 = 3;
 
+/// 独占事实巡检的最小间隔：`/proc/*/fd` 全进程扫描成本不低，每轮做一次
+/// 在稳态下纯属浪费；降到 60 秒一次仍足以发现第三方进程插话。
+const EXCLUSIVITY_SCAN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// AT 口看护的跨轮状态。
 #[derive(Debug, Default)]
 pub struct PortWatch {
@@ -32,6 +36,10 @@ pub struct PortWatch {
     down_rounds: u32,
     /// 上一轮观测到的「其他占用者」。只在集合变化时打印，避免每轮刷日志。
     last_intruders: Vec<u64>,
+    /// 上次独占事实扫描的时刻。
+    last_scan_at: Option<std::time::Instant>,
+    /// 上次扫描结果（节流窗口内直接返回）。
+    last_stats: AtStats,
 }
 
 impl PortWatch {
@@ -101,7 +109,14 @@ impl PortWatch {
 
     /// 独占事实巡检：占用者集合变化时打印一次。
     pub fn observe_exclusivity(&mut self, at: &AtHandle, cfg: &Config) -> AtStats {
+        if let Some(t) = self.last_scan_at {
+            if t.elapsed() < EXCLUSIVITY_SCAN_INTERVAL {
+                return self.last_stats.clone();
+            }
+        }
         let st = at.stats(cfg);
+        self.last_scan_at = Some(std::time::Instant::now());
+        self.last_stats = st.clone();
         if !st.open || st.other_pids == self.last_intruders {
             return st;
         }
@@ -130,7 +145,7 @@ mod tests {
     /// 阈值必须 ≥ 2：单轮判定会在 USB 重枚举完成前误判。
     #[test]
     fn reselect_threshold_tolerates_transient_disappearance() {
-        assert!(AT_RESELECT_DOWN_ROUNDS >= 2);
+        const { assert!(AT_RESELECT_DOWN_ROUNDS >= 2) };
     }
 
     /// 看护状态初值：未观察到任何占用者、未累计消失轮数。

@@ -53,10 +53,36 @@ pub fn uci(script: &str) -> (bool, String) {
 ///
 /// 供调用方判断整批是否成功：任何一条非零都意味着这一轮配置没写全，
 /// 必须 `uci revert` 回滚 delta，否则残留半套配置会污染下一次 commit。
+///
+/// 全部命令放进**同一个 `sh -c` 脚本**顺序执行并用序号记录失败项：
+/// 原先每条命令各起一次 `sh -c`（2 个进程/条），20+ 条命令就是 40+ 个
+/// 进程；现在固定 1 个 `sh` + 每条 1 个 `uci` 子进程。
 pub fn uci_batch(lines: &[String]) -> Vec<(String, bool, String)> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let mut script = String::from("__fm_fail=''\n");
+    for (i, l) in lines.iter().enumerate() {
+        script.push_str(&format!(
+            "uci -q {l} >/dev/null 2>&1 || __fm_fail=\"${{__fm_fail}} {i}\"\n"
+        ));
+    }
+    script.push_str("printf '%s' \"$__fm_fail\"\n");
+    let (ran, out) = real(&script);
+    if !ran {
+        return lines
+            .iter()
+            .map(|l| (l.clone(), false, String::new()))
+            .collect();
+    }
+    let bad: std::collections::HashSet<usize> = out
+        .split_whitespace()
+        .filter_map(|s| s.parse().ok())
+        .collect();
     lines
         .iter()
-        .map(|l| (l.clone(), uci(l).0, String::new()))
+        .enumerate()
+        .map(|(i, l)| (l.clone(), !bad.contains(&i), String::new()))
         .collect()
 }
 

@@ -20,7 +20,6 @@
 //!   的消费契约一致（entries / count,totalBytes,maxBytes,conversations），
 //!   这样移植过来的短信中心页不用为两套后端写两套解析。
 
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -43,7 +42,10 @@ pub struct Record {
     /// 前端以 `time_approx` 标注「近似」。
     pub time: Option<String>,
     pub time_approx: bool,
-    /// `方向|号码|时间|内容` 的 SHA-256 截断（去重与定向删除的依据）。
+    /// `方向|号码|时间|内容` 的 FNV-1a 64 位哈希（去重与定向删除的依据）。
+    ///
+    /// 不用 `std::collections::hash_map::DefaultHasher`：标准库不保证其
+    /// 算法跨 Rust 版本稳定，升级工具链重编译后旧记录会对不上指纹/文件名。
     pub fingerprint: String,
 }
 
@@ -65,30 +67,105 @@ pub struct ArchiveStats {
     pub conversations: Vec<ConversationMeta>,
 }
 
+/// FNV-1a 64 位：实现固定、跨 Rust 版本稳定，适合落盘后再读回比对的标识。
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
 /// 记录指纹：与前端约定的「方向|号码|时间|内容」哈希。
 /// 前端删除时回传原始字段，后端算指纹，两端口径单一。
 pub fn fingerprint(direction: &str, number: &str, time: Option<&str>, content: &str) -> String {
-    let mut h = DefaultHasher::new();
+    let mut buf = Vec::with_capacity(direction.len() + number.len() + content.len() + 32);
+    for field in [direction, number, time.unwrap_or(""), content] {
+        buf.extend_from_slice(field.as_bytes());
+        buf.push(0x1f); // 字段分隔符，避免拼接歧义
+    }
+    format!("{:016x}", fnv1a64(&buf))
+}
+
+/// 旧版 `DefaultHasher` 指纹：仅用于兼容升级前已落盘的归档记录
+/// （旧记录 `fingerprint` 字段与文件名都是这个算法算的）。新写记录不再使用。
+fn legacy_fingerprint(direction: &str, number: &str, time: Option<&str>, content: &str) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
     (direction, number, time.unwrap_or(""), content).hash(&mut h);
     format!("{:016x}", h.finish())
 }
 
-/// 会话文件名：号码哈希（避免把号码明文铺满 /usr/share）。
-fn path_for(number: &str) -> PathBuf {
-    let mut h = DefaultHasher::new();
+/// 旧版会话文件名（兼容升级前已存在的归档文件）。
+fn legacy_path_for(number: &str) -> PathBuf {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
     number.hash(&mut h);
     archive_dir().join(format!("{:016x}.jsonl", h.finish()))
 }
 
-fn now_local() -> String {
-    // busybox date 即可；解析失败的代价只是时间显示为空
-    let out = std::process::Command::new("date")
-        .arg("+%Y-%m-%d %H:%M:%S")
-        .output();
-    match out {
-        Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        Err(_) => String::new(),
+/// 会话文件名：号码哈希（避免把号码明文铺满 /usr/share）。
+fn path_for(number: &str) -> PathBuf {
+    archive_dir().join(format!("{:016x}.jsonl", fnv1a64(number.as_bytes())))
+}
+
+/// 定位某号码的归档文件：优先新 FNV 文件名；若升级前已有旧哈希文件
+/// 或其它历史命名文件，则通过首条记录里的号码反查并继续沿用，避免升级后
+/// 旧归档「消失」或无法删除。
+fn resolve_path(number: &str) -> PathBuf {
+    let canonical = path_for(number);
+    if canonical.exists() {
+        return canonical;
     }
+    let legacy = legacy_path_for(number);
+    if legacy.exists() {
+        return legacy;
+    }
+    if let Ok(entries) = std::fs::read_dir(archive_dir()) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Ok(f) = std::fs::File::open(&p) else {
+                continue;
+            };
+            let first = std::io::BufReader::new(f).lines().next();
+            if let Some(Ok(line)) = first {
+                if let Ok(rec) = serde_json::from_str::<Record>(&line) {
+                    if rec.number == number {
+                        return p;
+                    }
+                }
+            }
+        }
+    }
+    canonical
+}
+
+#[cfg(unix)]
+fn now_local() -> String {
+    // 直接 libc localtime_r：不再为每条发出的短信 fork 一次 busybox date。
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() {
+            return String::new();
+        }
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec
+        )
+    }
+}
+
+#[cfg(not(unix))]
+fn now_local() -> String {
+    String::new()
 }
 
 /// 追加一条发出记录。失败不影响调用方主流程（发送结论已由模组确认）。
@@ -108,13 +185,22 @@ pub fn record_sent(number: &str, content: &str) {
         time_approx: true,
         fingerprint: fingerprint("sent", number, None, content),
     };
-    let path = path_for(number);
+    let path = resolve_path(number);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        // 同指纹不重复追加（连点/重试保护的后端侧兜底）
-        if read_records(number).iter().any(|r| r.fingerprint == rec.fingerprint) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        // 同指纹不重复追加（连点/重试保护的后端侧兜底）。
+        // 同时比对旧版 DefaultHasher 指纹，避免升级后把旧记录再写一遍。
+        let legacy_fp = legacy_fingerprint("sent", number, None, content);
+        if read_records(number)
+            .iter()
+            .any(|r| r.fingerprint == rec.fingerprint || r.fingerprint == legacy_fp)
+        {
             return;
         }
         if let Ok(line) = serde_json::to_string(&rec) {
@@ -125,7 +211,7 @@ pub fn record_sent(number: &str, content: &str) {
 
 /// 读某号码的全部归档记录（文件不存在 = 空会话）。
 pub fn read_records(number: &str) -> Vec<Record> {
-    let Ok(f) = std::fs::File::open(path_for(number)) else {
+    let Ok(f) = std::fs::File::open(resolve_path(number)) else {
         return Vec::new();
     };
     std::io::BufReader::new(f)
@@ -179,7 +265,7 @@ pub fn stats() -> ArchiveStats {
 
 /// 删除条件（store_drop）：号码必带；指纹列表 / 全部 二选一。
 pub fn drop(number: &str, fingerprints: &[String], all: bool) -> usize {
-    let path = path_for(number);
+    let path = resolve_path(number);
     if all {
         return std::fs::remove_file(&path).map(|_| usize::MAX).unwrap_or(0);
     }
@@ -187,9 +273,18 @@ pub fn drop(number: &str, fingerprints: &[String], all: bool) -> usize {
         return 0;
     }
     let recs = read_records(number);
+    // 旧记录按旧哈希匹配：前端回传原始字段后由后端算成新指纹，
+    // 这里再按记录字段算一遍旧指纹，保证升级前归档仍可逐条删除。
     let keep: Vec<&Record> = recs
         .iter()
-        .filter(|r| !fingerprints.iter().any(|f| f == &r.fingerprint))
+        .filter(|r| {
+            !fingerprints.iter().any(|f| {
+                if f == &r.fingerprint {
+                    return true;
+                }
+                *f == legacy_fingerprint(&r.direction, &r.number, r.time.as_deref(), &r.content)
+            })
+        })
         .collect();
     let removed = recs.len() - keep.len();
     if removed > 0 {

@@ -43,8 +43,7 @@ fn modem_absent(cfg: &Config) -> Option<String> {
     }
 
     let cands = crate::at::list_ports(cfg, false);
-    let fm350: Vec<&crate::at::PortCandidate> =
-        cands.iter().filter(|p| p.likely_fm350).collect();
+    let fm350: Vec<&crate::at::PortCandidate> = cands.iter().filter(|p| p.likely_fm350).collect();
 
     if fm350.is_empty() {
         return Some(format!(
@@ -87,7 +86,9 @@ pub fn dispatch(
     payload: &Json,
 ) -> Json {
     match path {
-        "/api/ping" => ok(serde_json::json!({ "pong": true, "version": env!("CARGO_PKG_VERSION") })),
+        "/api/ping" => {
+            ok(serde_json::json!({ "pong": true, "version": env!("CARGO_PKG_VERSION") }))
+        }
 
         "/api/config" => {
             if *method == Method::Post {
@@ -238,17 +239,29 @@ pub fn dispatch(
             if let Some(e) = modem_absent(cfg) {
                 return err(&e);
             }
-            at_err(at.run(crate::at::queue::AtPriority::High, cfg, move |p, _| p.command(&cmd)))
+            at_err(
+                at.run(crate::at::queue::AtPriority::High, cfg, move |p, _| {
+                    p.command(&cmd)
+                }),
+            )
         }
 
         // ---- 锁频 / 锁小区 ----
         "/api/lock/band" => match modem_absent(cfg) {
             Some(e) => err(&e),
-            None => at_err(crate::modem::lock_band(at, cfg, &arg_list(payload, q, "args"))),
+            None => at_err(crate::modem::lock_band(
+                at,
+                cfg,
+                &arg_list(payload, q, "args"),
+            )),
         },
         "/api/lock/cell" => match modem_absent(cfg) {
             Some(e) => err(&e),
-            None => at_err(crate::modem::lock_cell(at, cfg, &arg_list(payload, q, "args"))),
+            None => at_err(crate::modem::lock_cell(
+                at,
+                cfg,
+                &arg_list(payload, q, "args"),
+            )),
         },
 
         // ---- 制式 / SIM / 功能等级 ----
@@ -260,7 +273,11 @@ pub fn dispatch(
                 let order: Vec<String> = payload
                     .get("order")
                     .and_then(|v| v.as_array())
-                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 at_err(crate::modem::set_rat_order(at, cfg, &order))
             } else {
@@ -373,7 +390,21 @@ pub fn dispatch(
             match kind.as_str() {
                 "dial" => {
                     let at2 = at.clone();
-                    let cfg2 = cfg.clone();
+                    let mut cfg2 = cfg.clone();
+                    if let Some(apn) = arg_str(payload, q, "apn") {
+                        cfg2.apn = apn;
+                    }
+                    if let Some(pdp) = arg_str(payload, q, "pdp_type") {
+                        cfg2.pdp_type = pdp;
+                    }
+                    // 与同步 /api/dial 一致：本次覆盖值与配置不同时先落盘，
+                    // 避免任务成功后下一轮守护巡检又用回旧 APN/PDP。
+                    if cfg2.apn != cfg.apn || cfg2.pdp_type != cfg.pdp_type {
+                        let _ = crate::config::save(&serde_json::json!({
+                            "apn": cfg2.apn,
+                            "pdp_type": cfg2.pdp_type,
+                        }));
+                    }
                     match crate::async_runtime::global().spawn("dial", move |_cancel| {
                         // 与同步 /api/dial 完全一致的业务体（含 MTU 与网络应用）
                         match crate::modem::dial(&at2, &cfg2) {
@@ -387,10 +418,9 @@ pub fn dispatch(
                                     &st.gw4,
                                     &st.netmask4,
                                 ) {
-                                    Ok(_) => Ok(format!(
-                                        "拨号成功 IPv4={} IPv6={}",
-                                        st.ipv4, st.ipv6
-                                    )),
+                                    Ok(_) => {
+                                        Ok(format!("拨号成功 IPv4={} IPv6={}", st.ipv4, st.ipv6))
+                                    }
                                     Err(e) => Err(format!("拨号成功但网络配置失败: {}", e)),
                                 }
                             }
@@ -440,7 +470,9 @@ pub fn dispatch(
             }
             let first = key.chars().next().unwrap_or(' ');
             if !(first.is_ascii_lowercase() || first == '_')
-                || !key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                || !key
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
             {
                 return err("键名不合法");
             }
@@ -485,15 +517,17 @@ pub fn dispatch(
 /// FM350 的整个发送/列表是**单个邮箱任务**，天然原子，不存在被插队的问题。
 /// 端点照常提供（移植的页面靠它显示前台徽章与心跳），语义上只是登记。
 fn sms_sessions() -> &'static std::sync::Mutex<std::collections::HashMap<u64, std::time::Instant>> {
-    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, std::time::Instant>>> =
-        std::sync::OnceLock::new();
+    static S: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<u64, std::time::Instant>>,
+    > = std::sync::OnceLock::new();
     S.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 /// 重复提交保护：同一 dedup_key 在窗口内只接受一次。
 fn sms_dedup() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>> {
-    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
-        std::sync::OnceLock::new();
+    static S: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    > = std::sync::OnceLock::new();
     S.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -548,8 +582,8 @@ fn sms_action(at: &AtHandle, cfg: &Config, payload: &Json, q: &HashMap<String, S
             }
             // 重复提交保护：同一号码+正文 10s 内只接受一次（覆盖浏览器重试、
             // 用户连点、按钮置灰前的第三击）。返回明确错误而非静默吞掉。
-            let dedup_key = arg_str(payload, q, "dedup_key")
-                .unwrap_or_else(|| format!("{}|{}", number, text));
+            let dedup_key =
+                arg_str(payload, q, "dedup_key").unwrap_or_else(|| format!("{}|{}", number, text));
             {
                 let mut m = sms_dedup().lock().unwrap_or_else(|p| p.into_inner());
                 let now = Instant::now();
@@ -695,7 +729,10 @@ fn sms_action(at: &AtHandle, cfg: &Config, payload: &Json, q: &HashMap<String, S
             if number.is_empty() {
                 return err("缺少 number");
             }
-            let all = payload.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+            let all = payload
+                .get("all")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             // 前端回传原始字段（direction/content/time），指纹由后端统一计算
             let fps: Vec<String> = payload
                 .get("items")
@@ -925,7 +962,14 @@ mod tests {
     fn ports_endpoint_bypasses_modem_absence_guard() {
         let at = AtHandle::new();
         let cfg = Config::default();
-        let j = dispatch(&at, &cfg, &Method::Get, "/api/ports", &empty_q(), &Json::Null);
+        let j = dispatch(
+            &at,
+            &cfg,
+            &Method::Get,
+            "/api/ports",
+            &empty_q(),
+            &Json::Null,
+        );
         assert_eq!(j["ok"], Json::Bool(true));
     }
 
@@ -933,7 +977,14 @@ mod tests {
     fn unknown_path_is_rejected() {
         let at = AtHandle::new();
         let cfg = Config::default();
-        let j = dispatch(&at, &cfg, &Method::Get, "/api/nope", &empty_q(), &Json::Null);
+        let j = dispatch(
+            &at,
+            &cfg,
+            &Method::Get,
+            "/api/nope",
+            &empty_q(),
+            &Json::Null,
+        );
         assert_eq!(j["ok"], Json::Bool(false));
         assert!(j["error"].as_str().unwrap().contains("未知路径"));
     }

@@ -97,6 +97,12 @@ impl CancellationToken {
     }
 }
 
+impl Default for CancellationToken {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 struct TaskHandle {
     token: CancellationToken,
     info: RwLock<TaskInfo>,
@@ -134,11 +140,11 @@ impl TaskManager {
     where
         F: FnOnce(watch::Receiver<bool>) -> Result<String, String> + Send + 'static,
     {
-        let id = format!(
-            "{}-{}",
-            kind,
-            self.seq.fetch_add(1, Ordering::Relaxed) + 1
-        );
+        // 先确认处于 Tokio 运行时上下文，再占用任务槽位：
+        // 否则插入 Pending 条目后才发现没有运行时，会永久占住 inflight 名额。
+        let spawner = tokio::runtime::Handle::try_current()
+            .map_err(|_| "任务提交必须在 Tokio 运行时上下文内（API 路径）".to_string())?;
+        let id = format!("{}-{}", kind, self.seq.fetch_add(1, Ordering::Relaxed) + 1);
         {
             let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
             let inflight = tasks
@@ -187,12 +193,6 @@ impl TaskManager {
 
         let token = handle.token.clone();
         let wait = token.wait();
-        let spawner = match tokio::runtime::Handle::try_current() {
-            Ok(h) => h,
-            Err(_) => {
-                return Err("任务提交必须在 Tokio 运行时上下文内（API 路径）".into());
-            }
-        };
         spawner.spawn(async move {
             {
                 let mut info = handle.info.write().unwrap_or_else(|p| p.into_inner());
@@ -265,12 +265,9 @@ impl TaskManager {
     /// 查询任务状态。
     pub fn status(&self, id: &str) -> Option<TaskInfo> {
         let tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
-        tasks.get(id).map(|h| {
-            h.info
-                .read()
-                .unwrap_or_else(|p| p.into_inner())
-                .clone()
-        })
+        tasks
+            .get(id)
+            .map(|h| h.info.read().unwrap_or_else(|p| p.into_inner()).clone())
     }
 
     /// 列举全部任务（按创建时间）。
@@ -317,10 +314,7 @@ impl TaskManager {
         let before = tasks.len();
         tasks.retain(|_, h| {
             let i = h.info.read().unwrap_or_else(|p| p.into_inner());
-            match i.finished_at {
-                Some(f) if now.saturating_sub(f) > older.as_millis() as i64 => false,
-                _ => true,
-            }
+            !matches!(i.finished_at, Some(f) if now.saturating_sub(f) > older.as_millis() as i64)
         });
         before - tasks.len()
     }
