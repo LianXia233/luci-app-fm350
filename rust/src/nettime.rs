@@ -153,6 +153,8 @@ pub fn is_synced() -> bool {
 
 /// 当前权威本地时间，格式 `YYYY-MM-DD HH:MM:SS`（失败返回空串）。
 #[cfg(unix)]
+#[allow(deprecated)] // libc::time_t 在 musl 目标上的弃用提示只涉及未来别名迁移，
+                     // 这里显式按平台真实 time_t 宽度传参，兼容 32/64 位用户态
 pub fn now_local_string() -> String {
     let t = now_ts() as libc::time_t;
     unsafe {
