@@ -52,6 +52,17 @@ const PID_FILE = '/var/run/fm350d.pid';
 const CACHE_TTL = 6;
 const CACHE_DIR = '/tmp';
 
+/* 临时文件/缓存文件收紧到 0600：请求里有短信正文、PPP 密码、AT 指令，
+ * 缓存里有 IMEI/ICCID 等；/tmp 全局可读，默认 umask 下会是 0644。
+ *
+ * 注意：必须定义在 rpcCall / cache_put 等调用点之前。ucode 在 rpcd 的
+ * 严格模块模式下不提升函数声明，若定义在后面，调用时会抛
+ * "access to undeclared variable chmod_private"，status 等所有走临时
+ * 文件的接口全部失败，前端报「后端请求失败」且 /tmp 残留 rpc 请求文件。 */
+function chmod_private(path) {
+	try { if (fs.chmod) fs.chmod(path, 0x180); } catch (e) { /* 旧固件无 chmod 则忽略 */ }
+}
+
 /* 兜底超时（秒）：读类必须大于后端 daemon 的读类预算（api::budget READ=10s）、
  * 小于前端护栏（api.js 30s）；写类（拨号全流程、短信发送等）给足余量
  * （后端写类上限 85s）。 */
@@ -358,12 +369,6 @@ function clear_read_caches() {
 	for (let i = 0; i < length(keys); i++) {
 		try { fs.unlink(CACHE_DIR + '/fm350.cache.' + keys[i]); } catch (e) { /* 不存在即忽略 */ }
 	}
-}
-
-/* 临时文件/缓存文件收紧到 0600：请求里有短信正文、PPP 密码、AT 指令，
- * 缓存里有 IMEI/ICCID 等；/tmp 全局可读，默认 umask 下会是 0644。 */
-function chmod_private(path) {
-	try { if (fs.chmod) fs.chmod(path, 0x180); } catch (e) { /* 旧固件无 chmod 则忽略 */ }
 }
 
 /* 写操作成功后统一清读缓存。 */
