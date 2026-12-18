@@ -4,14 +4,16 @@
 
 **适用于 Fibocom FM350-GL 5G 模组的高性能、现代化 OpenWrt / ImmortalWrt LuCI 管理插件**
 
+[![CI](https://github.com/LianXia233/luci-app-fm350/actions/workflows/ci.yml/badge.svg)](https://github.com/LianXia233/luci-app-fm350/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/LianXia233/luci-app-fm350?style=flat-square&logo=github)](https://github.com/LianXia233/luci-app-fm350/releases)
+[![Version](https://img.shields.io/badge/version-1.2.0--r22-0ea5e9.svg?style=flat-square)](CHANGELOG.md)
 [![OpenWrt](https://img.shields.io/badge/OpenWrt-24.10%2B-0099e5.svg?style=flat-square&logo=openwrt)](https://openwrt.org/)
 [![ImmortalWrt](https://img.shields.io/badge/ImmortalWrt-24.x%20%7C%2025.x-ff6600.svg?style=flat-square)](https://immortalwrt.org/)
-[![Rust](https://img.shields.io/badge/Backend-Rust%202021-dea584.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Backend-Rust%202021%20%2B%20Tokio-dea584.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![LuCI JS](https://img.shields.io/badge/Frontend-LuCI%20JS%20(No%20Lua)-brightgreen.svg?style=flat-square)](https://github.com/openwrt/luci)
-[![Status](https://img.shields.io/badge/Status-Under%20Development-orange.svg?style=flat-square)](#)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blueviolet.svg?style=flat-square)](LICENSE)
 
-**Rust 单静态二进制** • **无 Python / Lua 后端依赖** • **串口排他持久持有** • **纯原生 LuCI JS**
+**Rust 单静态二进制** • **Tokio 异步守护** • **无 Python / Lua 后端依赖** • **串口排他持久持有** • **纯原生 LuCI JS** • **独立 NTP 时间同步**
 
 ---
 
@@ -27,6 +29,18 @@
 
 ---
 
+## 近期版本亮点
+
+| 版本 | 关键更新 |
+| :--- | :--- |
+| **1.2.0-r22** | 时间展示默认北京时间（`Asia/Shanghai`），系统时区优先；`/api/time` 暴露时区与本地时间字段 |
+| **1.2.0-r21** | 新增独立权威 NTP/时间同步模块；Release CI 增加 OpenWrt SDK 持久缓存与签名密钥清理保护 |
+| **1.2.0-r20** | 全站移动端适配与 `mobile.css` 修订层；补充项目维护规范 `AGENTS.md` |
+| **1.2.0-r19** | 无模组自动待机，LuCI/rpcd 快速失败不拖死路由与 Web 管理界面 |
+| 更早 | RPC newline-JSON 迁移、AT 优先级调度、TaskManager、会话式短信与本地归档、RNDIS 自愈等 |
+
+完整变更记录见 **[CHANGELOG.md](CHANGELOG.md)**。
+
 ## 目录
 
 - [快速开始](#快速开始)
@@ -38,6 +52,7 @@
 - [菜单路由与仓库结构](#菜单路由与仓库结构)
 - [系统架构与数据流](#系统架构与数据流)
 - [EIF 兜底加速（可选增强）](#eif-兜底加速可选增强)
+- [时间同步与展示时区](#时间同步与展示时区)
 - [IMEI / 串号安全体系](#imei--串号安全体系)
 - [UCI 配置全景参考](#uci-配置全景参考)
 - [CLI 命令行运维速查](#cli-命令行运维速查)
@@ -56,7 +71,7 @@
 | :--- | :--- |
 | 目标模组 | Fibocom FM350-GL |
 | 目标系统 | OpenWrt 24.10+、ImmortalWrt 24.x / 25.x 及相近 LuCI JS 环境 |
-| 前端入口 | `网络 -> Mobile Network -> FM350-GL` |
+| 前端入口 | `网络 -> 移动网络 -> FM350-GL` |
 | 后端服务 | `/etc/init.d/fm350d`，二进制位于 `/usr/sbin/fm350d` |
 | 配置文件 | `/etc/config/fm350` |
 | 默认 AT 口 | `/dev/ttyUSB1`，可在服务设置页重新探测和修改 |
@@ -226,6 +241,9 @@ rm -rf /tmp/luci-modulecache/
 
 截图取自真实设备（ImmortalWrt SNAPSHOT + FM350-GL，Aurora 主题），每页自上而下整页分段截取。涉及身份、链路与基站位置的字段在截图**之前**替换为 `[已脱敏]`：IMEI、序列号、IMSI、ICCID、短信中心、蜂窝 IPv4/IPv6 与 DNS、小区 ID（ECI/NCI）、LAC/TAC、PCI、频点 ARFCN。保留公开的频谱与信号质量指标（接入制式、频段、带宽、RSRP/RSRQ/SINR、模组温度）与设备节点，它们不含位置信息。
 
+> [!NOTE]
+> 部分截图为早期版本实拍；当前版本服务设置页已新增「时间同步（NTP）」区块，并为全站页面加入移动端适配与响应式排版，实际界面以设备安装版本为准。
+
 ### 模组状态
 
 ![模组状态 · 1/4](docs/preview/status-1.png)
@@ -290,7 +308,7 @@ RNDIS 绑定标志位，但**仅作观测**——实机证实主机侧下发 `AT
 
 ![短信](docs/preview/sms-1.png)
 
-存储位置与容量、发送短信（收件人、正文、超长短信自动拆分）、收件箱列表与刷新。
+会话式短信界面：存储位置与容量、搜索与筛选（全部/未读/已发）、新建与发送短信（超限发送前拒绝，接收侧支持长短信拼接）、批量删除、草稿管理，以及带权威时间戳的本地发件归档。
 
 ### AT 终端
 
@@ -302,7 +320,7 @@ RNDIS 绑定标志位，但**仅作观测**——实机证实主机侧下发 `AT
 
 ![服务设置 · 1/3](docs/preview/settings-1.png)
 
-守护进程设置、IPv6 接口、AT 串口管理与占用探测。
+守护进程设置、蜂窝接口与网关、强制 DNS、IPv6 接口、AT 串口管理与占用探测；当前版本另含独立的「时间同步（NTP）」配置与状态区块。
 
 ![服务设置 · 2/3](docs/preview/settings-2.png)
 
@@ -314,11 +332,12 @@ IMEI / 设备识别码维护（默认锁定，需二次确认后方可写入）�
 
 ## 核心定位与架构概览
 
-- **Rust 单二进制后端 (`fm350d`)**：单一可执行文件运行于 `/usr/sbin/fm350d`，无 Python / Lua 运行时依赖，不引入额外 Web 守护进程。
-- **原生 LuCI JS 前端**：全基于 `view/form` 与独立 CSS 样式表，不使用内联样式，不使用已废弃的 Lua 页面与控制器。
-- **严格串口独占持有**：持久持有 + 排他文件锁，杜绝频繁开关串口的握手开销；辅以进程级 `/proc/*/fd` 扫描，独占状态真实可观测。
-- **精简系统集成**：经标准 `/usr/share/rpcd/ucode/fm350.uc` 提供 ubus 代理，无额外 HTTP 守护进程，不占用独立网络端口。
-- **规范配置管理**：统一纳入 OpenWrt 原生 UCI 体系（`/etc/config/fm350`，section `main`）。
+- **Rust 单二进制后端 (`fm350d`)**：单一可执行文件运行于 `/usr/sbin/fm350d`，基于 Tokio 事件循环 + 阻塞池；无 Python / Lua 运行时依赖，不引入额外 Web 守护进程。
+- **原生 LuCI JS 前端**：基于 `view/form` 与统一 `fm350/api.js` RPC 层，样式集中在独立 CSS 与主题修订层（含移动端 `mobile.css`），不使用已废弃的 Lua 页面与控制器。
+- **严格串口独占持有**：持久持有 + `TIOCEXCL` / 排他 `flock`，辅以进程级 `/proc/*/fd` 扫描，独占状态真实可观测；AT 命令经优先级队列串行调度。
+- **本地回环 RPC**：经 `/usr/share/rpcd/ucode/fm350.uc` 薄代理调用 `127.0.0.1:8766` 的 newline-JSON RPC，仅监听回环地址，不对外暴露端口；无独立 HTTP 守护进程。
+- **独立权威时间源**：内置 NTP v4 后台任务，不占用 AT 口；展示默认北京时间并优先系统时区。
+- **规范配置管理**：统一纳入 OpenWrt 原生 UCI 体系（`/etc/config/fm350`，section `main`），写入前整批校验、原子落盘。
 
 ## 功能特性清单
 
@@ -328,14 +347,17 @@ IMEI / 设备识别码维护（默认锁定，需二次确认后方可写入）�
 | 网络状态 | 注册状态、运营商名称与代号、接入制式 (NR/LTE)、RSRP / RSRQ / SINR、频段 / PCI / ARFCN / TAC / 小区 ID、载波聚合 (CA) |
 | 温控监测 | 5G 基带核心温度 (`md_5g`)、SoC 峰值温度、全量 23 路独立硬件传感器明细（读数为 0 视为未装配，不计入活跃列表） |
 | 蜂窝拨号 | APN 配置、PDP 协议 (IPv4/IPv6/IPv4v6)、CID、认证协议、状态侦测、实时 IPv4/IPv6 地址与 DNS 提取；拨号成功后按配置强制下发公共 DNS（默认 119.29.29.29 / 223.5.5.5 / 2402:4e00:: / 2400:3200::1） |
-| 路由守护 | 自动配置 IPv4 `/32` 静态接口与 IPv6 `/128` 静态子接口（地址取自模组侧 AT+CGPADDR，不依赖 RA/DHCPv6），自愈补齐缺失的默认路由 (`onlink`)，支持 Metric 跃点微调 |
+| 路由守护 | 自动维护 `fm350` / `fm350v6` 接口与默认路由：`gateway_mode=auto` 推导并实测 ARP 网关成功则用 `/24 + gateway`，否则回退 `/32 + onlink`；IPv6 支持 `dhcpv6`（默认）/ `ra` / `static` / `off`，双栈独立巡检与自愈，支持 Metric 微调 |
 | 锁网锁频 | `AT+GTACT` 频段与制式锁定、`AT+EMMCHLCK` 物理小区 (PCI) 锁定、指定网络搜索优先级 |
-| 短信中心 | 规范 PDU 编解码（中文 UCS2、英文 GSM 7-bit 自动适配）、收件箱列表、按序号删除、存储容量查询；单条上限 GSM-7 160 字符 / UCS2 70 字，超限在发送前拒绝 |
+| 短信中心 | 规范 PDU 编解码（中文 UCS2、英文 GSM 7-bit 自动适配）、会话式列表与搜索筛选、批量删除、存储容量查询、发件本地归档；单条上限 GSM-7 160 字符 / UCS2 70 字，超限在发送前拒绝；接收侧支持长短信拼接 |
+| 权威时间同步 | 独立 NTP v4 客户端（默认 `ntp.tencent.com`、`time.cloudflare.com`、`ntp.aliyun.com`），周期校准并可手动同步；失败保留上次偏移并如实标注回退设备时钟；展示默认北京时间、系统时区优先 |
 | 硬件控制 | 软件重启模组、飞行模式与在线模式切换、实体双 SIM 卡槽软件倒换、USB 复合模式调整 |
 | IMEI 管理 | 串号读取、出厂原始数据镜像备份、受控安全写入（15 位格式校验与双重确认锁，Luhn 仅提示） |
 | 交互终端 | 网页端内置交互式 AT 透传终端，安全半双工通信，拦截越权破坏性指令 |
 | 智能串口 | 三源合并枚举（`/sys/class/tty` 内核注册表 + `/dev` + `/dev/serial/by-id|by-path`）探测 `/dev/ttyUSB*` 与 `/dev/ttyACM*`，呈现驱动内核信息、VID:PID，高亮识别 Fibocom 候选口；节点暂缺时如实标注「等待重枚举」 |
 | 模组 SSH 转发 | 经 USB ADB 通道把模组内 dropbear:22 转发到 LAN（socat + adb forward，默认关闭）：15 秒全幂等自愈、ADB 离线自动等待、LAN 端口被外部占用时只上报不抢占、无 ADB 通道的模组上零副作用；状态卡片在 AT 调试页异步加载，不阻塞前端 |
+| 响应式界面 | 全站移动端修订层（`css/mobile.css`）统一安全区、触控命中高度、防输入缩放与窄屏排版；宽屏保留毛玻璃卡片与多栏仪表盘 |
+| 无模组待机 | 未发现 Fibocom 串口时守护跳过拨号/路由/自愈/SSH 转发巡检，rpcd 对状态/网络请求合成只读快照、其余 AT 请求毫秒级失败，避免拖死路由与 LuCI |
 
 ## 状态仪表盘与派生算法
 
@@ -391,74 +413,90 @@ SIGNAL = 0.40 x SINR_norm + 0.35 x RSRP_norm + 0.25 x RSRQ_norm
 | 状态 | `/cgi-bin/luci/admin/modem/fm350/status` | 8 张仪表盘卡片、频段详情、温度传感器明细 |
 | 拨号与 APN | `/cgi-bin/luci/admin/modem/fm350/dial` | PDP 协议、APN、CID 及拨号控制表单 |
 | 网络与锁频 | `/cgi-bin/luci/admin/modem/fm350/network` | 邻区扫描、频段锁定、小区/PCI 锁定、制式选择 |
-| 短信 | `/cgi-bin/luci/admin/modem/fm350/sms` | PDU 短信收发、草稿与存储清理 |
+| 短信 | `/cgi-bin/luci/admin/modem/fm350/sms` | 会话式短信收发、搜索筛选、归档与存储清理 |
 | AT 终端 | `/cgi-bin/luci/admin/modem/fm350/at` | 交互式命令行，内置危险指令拦截 |
-| 服务设置 | `/cgi-bin/luci/admin/modem/fm350/settings` | 守护参数、串口重新探测、IMEI 权限控制 |
+| 服务设置 | `/cgi-bin/luci/admin/modem/fm350/settings` | 守护参数、接口与 DNS、IPv6、NTP 时间同步、串口重新探测、IMEI 权限控制 |
 
 ### 仓库目录结构
 
 ```text
 luci-app-fm350/
-├── Makefile                                 # 打包与 Rust 交叉编译集成配方
-├── README.md / CHANGELOG.md / LICENSE       # 项目文档、版本日志与许可
-├── .gitattributes / .gitignore              # LF 行尾强制、忽略规则
+├── Makefile                                 # 打包配方；常规 SDK 构建或 FM350_PREBUILT_BIN 预编译打包
+├── README.md / CHANGELOG.md / AGENTS.md     # 项目说明、版本日志与维护规范
+├── LICENSE                                  # GPL-3.0-only
 ├── .github/workflows/
-│   ├── ci.yml                               # 静态门禁 + Rust 单测（推送 / PR 触发）
-│   └── release.yml                          # 自动化发布流水线（tag 或手动触发）
+│   ├── ci.yml                               # 静态门禁 + Rust 单测 + aarch64 发布档交叉编译
+│   └── release.yml                          # tag / 手动触发的 apk + ipk 双格式发布
 ├── docs/
-│   ├── preview/                             # 各页面实机截图（README 界面预览引用）
-│   └── REFACTOR.md                          # 1.0.11 后端模块化重构说明（模块职责图）
-├── f22-atproxy/                             # 可选增强：F22 语义代理（随修改 rootfs 提供）
-│   ├── Makefile / README.md                 # 构建与 URC 输出协议说明
-│   ├── src/atproxy.c                        # 订阅 EIF_IND、降维输出 +GT* URC 的守护
-│   └── files/atproxy.init                   # procd init 脚本
+│   ├── preview/                             # 各页面实机截图
+│   ├── ARCHITECTURE_MIGRATION.md            # RPC/调度/TaskManager 迁移记录（历史）
+│   ├── REFACTOR.md                          # 1.0.11 模块化重构记录（历史）
+│   ├── RELEASE_NOTES_F27.md / F32.md        # 修改版固件发布说明
+│   └── RNDIS-Analysis-Report.md             # 固件逆向与 RNDIS 分析
+├── f22-atproxy/                             # 可选增强：EIF 语义代理（随修改版 rootfs 提供）
+├── keys/fm350-package-signing.pem           # apk 固定签名公钥（私钥只在 CI Secret）
 ├── scripts/
-│   ├── build-release.sh                     # 基于官方 SDK 的发布构建脚本
-│   └── clean-release-assets.sh              # 发布前清理同 Release 内旧版本安装包
+│   ├── build-release.sh                     # Rust 交叉编译 + 双 SDK 打包 + 缓存
+│   ├── clean-release-assets.sh              # 清理同 Release 内旧版本安装包
+│   ├── test_network.js                      # 前端网络解析回归测试
+│   └── ...                                  # 部署/诊断辅助脚本
 ├── htdocs/luci-static/resources/
-│   ├── fm350/api.js                         # 前端统一 RPC 客户端
-│   ├── fm350/css/fm350.css                  # 独立样式表（严禁内联 CSS）
-│   └── view/fm350/                          # LuCI JS 页面视图
+│   ├── fm350/
+│   │   ├── api.js / rpc.js                  # 前端统一 RPC 调用层
+│   │   ├── parse.js / compat.js / theme.js  # 解析回退、主题兼容与移动端壳
+│   │   ├── ui.js / tabmenu.js / mt5700.js   # 通用 UI 组件与页面壳
+│   │   ├── css/{fm350,mobile,sms,dialog,vantage-compat}.css
+│   │   ├── global.css / at.css / mt5700.css # 页面样式与修订层
+│   │   └── bg/ · avatar-*.png · mascot.png  # 主题背景与视觉素材
+│   └── view/fm350/
 │       ├── status.js / dial.js / network.js # 状态 / 拨号 / 邻区与锁频
-│       └── sms.js / at.js / settings.js     # 短信 / AT 终端 / 设置
+│       └── sms.js / at.js / settings.js     # 短信 / AT 终端 / 服务设置
 ├── root/
 │   ├── etc/
-│   │   ├── config/fm350                     # 默认 UCI 配置
+│   │   ├── config/fm350                     # 默认 UCI 配置（含 NTP 默认值）
 │   │   ├── init.d/fm350d                    # procd 自启脚本
 │   │   └── uci-defaults/99-fm350-network    # 首次启动网络骨架注入
 │   └── usr/share/
 │       ├── luci/menu.d/luci-app-fm350.json  # 菜单节点注册
 │       └── rpcd/
 │           ├── acl.d/luci-app-fm350.json    # RPCD 鉴权 ACL
-│           └── ucode/fm350.uc               # ucode 代理层（UBUS 桥接 fm350d CLI）
-└── rust/                                    # fm350d 核心后端 (Rust 2021)
+│           └── ucode/fm350.uc               # ucode 薄代理（timeout+nc → 本地 RPC）
+└── rust/                                    # fm350d 核心后端（Rust 2021 + Tokio）
     ├── Cargo.toml / Cargo.lock              # 依赖声明与锁文件
     ├── .cargo/config.toml                   # musl 交叉链接器配置
-    └── src/                                 # 模块树（职责划分详见 docs/REFACTOR.md）
-        ├── main.rs / lib.rs                 # 二进制入口 / crate 根（分层图与硬约束）
-        ├── cli.rs / config.rs / log.rs      # 命令行派发 / UCI 读写（2s 缓存）/ 日志
-        ├── addr.rs / imei.rs                # 地址解析工具 / IMEI 读写备份防护
-        ├── api/                             # 本地 JSON API（仅 127.0.0.1）
-        │   ├── mod.rs / http.rs / route.rs  # serve 主循环 / 报文与信封 / 路由表
-        ├── daemon/                          # 守护：一轮巡检的编排与各巡检器
-        │   ├── mod.rs / singleton.rs        # 编排 / flock 单实例守卫
-        │   ├── dial.rs / v6.rs / sig.rs     # PDP 状态机 / IPv6 维护 / 参数签名
-        │   ├── guard.rs / port.rs           # 数据面自愈+连通保活 / AT 口看护
-        │   └── gt.rs                        # EIF 兜底加速巡检（1.0.12 起）
-        ├── at/                              # AT 层：独占持有 + 协议 + 命令字面量
-        │   ├── mod.rs / port.rs / parse.rs  # AtPort/AtHandle / 端口探测识别 / 解析原语
-        │   ├── cmd.rs / guard.rs            # AT 命令唯一出处 / IMEI 写入拦截
-        │   └── urc.rs                       # URC 行门与事件队列（+GT*，1.0.12 起）
-        ├── modem/                           # 模组状态与动作（AT 的业务语义）
-        │   ├── mod.rs / info.rs / signal.rs # 公共入口 / 模组信息 / 信号解析
-        │   ├── pdp.rs / bind.rs / lock.rs   # PDP 状态机 / EMBIND 体检 / 锁频锁小区
-        │   ├── band.rs / temp.rs            # 频段换算 / 传感器温度
-        ├── net/                             # 主机侧网络：把模组地址变成能上网的接口
-        │   ├── mod.rs / shell.rs / iface.rs # 边界说明 / 外部命令出口 / UCI 接口骨架
-        │   ├── gateway.rs / v6.rs           # 网关规划与 ARP 实测 / IPv6 取址
-        │   ├── heal.rs / probe.rs           # 路由自愈 / 网卡与连通性探测
+    └── src/
+        ├── main.rs / lib.rs                 # 二进制入口 / crate 根与分层约束
+        ├── cli.rs / config.rs / log.rs      # CLI 派发 / UCI 读写缓存 / 日志
+        ├── addr.rs / imei.rs                # 地址解析 / IMEI 读取、备份与受控写入
+        ├── nettime.rs / events.rs           # 独立 NTP 时间源 / 事件总线
+        ├── async_runtime.rs / state_cache.rs# TaskManager / 读接口缓存
+        ├── sms_mode.rs                      # 短信事务模式辅助
+        ├── api/                             # 本地 JSON API 路由与预算
+        │   ├── mod.rs / http.rs             # 服务装配 / 信封与 JSON 工具
+        │   ├── route.rs / budget.rs         # 路由表 / 读写超时预算
+        ├── rpc/mod.rs                       # 回环 newline-JSON RPC 传输
+        ├── rt/mod.rs                        # Tokio 运行时与阻塞池
+        ├── daemon/                          # 守护巡检与后台任务
+        │   ├── mod.rs / singleton.rs        # 编排 / flock 单实例
+        │   ├── dial.rs / v6.rs / sig.rs     # PDP / IPv6 / 配置签名热生效
+        │   ├── guard.rs / port.rs           # 数据面自愈与保活 / AT 口看护
+        │   └── gt.rs / hotplug.rs / sshfwd.rs # EIF 加速 / 热插拔 / ADB SSH 转发
+        ├── at/                              # AT 层：独占持有 + 调度 + 解析
+        │   ├── mod.rs / port.rs / parse.rs  # 入口 / 三源端口探测 / 解析原语
+        │   ├── handle.rs / queue.rs         # 句柄 / 优先级队列
+        │   ├── worker.rs / cmd.rs           # 唯一串口工作线程 / AT 命令字面量
+        │   ├── guard.rs / urc.rs            # IMEI 写入拦截 / URC 行门与事件
+        ├── modem/                           # 模组状态与动作
+        │   ├── mod.rs / info.rs / signal.rs # 入口 / 识别信息 / 信号解析
+        │   ├── pdp.rs / bind.rs / lock.rs   # PDP / EMBIND 体检 / 锁网锁频
+        │   └── band.rs / temp.rs            # 频段换算 / 传感器温度
+        ├── net/                             # 主机侧网络
+        │   ├── mod.rs / shell.rs / iface.rs # 边界 / 命令出口 / UCI 接口
+        │   ├── gateway.rs / v6.rs / dns.rs  # 网关与 ARP / IPv6 / 强制 DNS
+        │   └── heal.rs / probe.rs           # 路由自愈 / 探测与停滞判定
         └── sms/                             # 短信（PDU 模式）
             ├── mod.rs / pdu.rs / gsm7.rs    # AT 交互 / PDU 编解码 / GSM 03.38
+            └── archive.rs                   # 本地发件归档（权威时间戳）
 ```
 
 > [!IMPORTANT]
@@ -473,29 +511,26 @@ luci-app-fm350/
 ```text
 ┌─────────────────────────────────────────────────────────────┐
 │                      Web 浏览器 (LuCI)                       │
-│              resources/fm350/api.js (统一 RPC 调度)          │
+│          view/fm350/*.js  →  fm350/api.js（RPC 封装）        │
 └──────────────────────────────┬──────────────────────────────┘
-                               │  uhttpd / ubus JSON-RPC（rpcd 已注册方法）
+                               │ ubus JSON-RPC
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
-│           rpcd 代理插件 (/usr/share/rpcd/ucode/fm350.uc)    │
-│            - 参数校验 + 单引号指令转义                       │
-│            - 以绝对路径 /usr/sbin/fm350d <cmd> 桥接后端      │
+│        rpcd 插件 (/usr/share/rpcd/ucode/fm350.uc)           │
+│  读缓存 6s · 存活/端口预检 · 熔断 15s · rid 白名单           │
+│  busybox timeout + nc → 127.0.0.1:8766（newline-JSON）       │
 └──────────────────────────────┬──────────────────────────────┘
-                               │  exec
+                               │ 一行请求 / 一行响应
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
-│            fm350d —— Rust 单二进制（CLI 与 daemon 同体）     │
-│  ┌────────────────────────────────────────────────────────┐ │
-│  │ 本地 JSON API（api/，仅 127.0.0.1:8766）                │ │
-│  │  /api/ports · /api/at · /api/eif · /api/status …        │ │
-│  │  CLI 命令 daemon 转发优先；daemon 未运行/无响应时        │ │
-│  │  本地直连 AT 口（见下方虚线分支）                        │ │
-│  └────────────────────────────────────────────────────────┘ │
-│  - AT 口持久独占：exclusive(true) + ioctl(TIOCEXCL) + flock  │
-│  - 半双工 AT 互斥队列调度；URC 行门截流（+GT* → 事件队列）   │
-│  - 网络守护：netifd/UCI 接口骨架、默认路由自愈、连通性保活   │
-│  - /proc/*/fd 巡检：发现外部进程绕过锁打开 AT 口即告警       │
+│           fm350d —— Rust 单二进制（Tokio，CLI/daemon 同体）  │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │ rpc/ + api/route + state_cache（读缓存/预算/防回填）   │  │
+│  │ daemon 巡检 + async_runtime TaskManager + events       │  │
+│  │ nettime 独立 NTP 任务 ── UDP/123 ──► NTP 服务器        │  │
+│  └───────────────────────────────────────────────────────┘  │
+│  AT 通道：优先级队列 → 唯一串口工作线程（URC 行门 + 看门狗） │
+│  主机网络：UCI/netifd 接口骨架、路由自愈、连通性保活         │
 └──────────────┬──────────────────────────────────┬───────────┘
                │ 控制面：/dev/ttyUSBx               │ 数据面：RNDIS 网卡
                │ （独占持有，全运行期不释放）        │ （netifd 接口 fm350 / fm350v6）
@@ -503,10 +538,10 @@ luci-app-fm350/
 ┌─────────────────────────────────────────────────────────────┐
 │                   Fibocom FM350-GL 硬件模组                  │
 │   AT 命令 / URC / +GT* 事件：USB 串口（ttyUSB*）             │
-│   蜂窝数据：RNDIS 通道（无 DHCP，IPv4/6 由守护从             │
-│   AT+CGPADDR 提取并下发到接口）                              │
+│   蜂窝数据：RNDIS 通道（不提供 DHCP，由守护从                 │
+│   AT+CGPADDR / AT+CGCONTRDP 提取并应用到主机接口）            │
 └─────────────────────────────────────────────────────────────┘
-        ▲  可选：+GT* URC 注入 AT 读取路径（1.0.12 起，虚线）
+        ▲  可选：+GT* URC 注入 AT 读取路径（EIF 加速）
 ┌─────────────────────────────────────────────────────────────┐
 │   f22-atproxy（可选增强，随修改版 rootfs 提供，订阅模组       │
 │   EIF_IND 并降维输出 +GT* URC；未刷入则本分支不存在）        │
@@ -514,14 +549,15 @@ luci-app-fm350/
 ```
 
 > [!NOTE]
-> **控制面与数据面分离**：AT 口（`/dev/ttyUSB*`）只承载 AT 命令、URC 与 EIF 事件，
-> 蜂窝数据全部走 RNDIS 网卡。守护通过 UCI 接口骨架（`fm350` / `fm350v6`）把模组侧
-> 地址（`AT+CGPADDR`）应用到主机侧，并周期性巡检默认路由与连通性（详见
-> 「AT 串口独占与主动可观测机制」与「拨号链路判据」章节）。
+> **控制面与数据面分离**：AT 口只承载 AT 命令、URC 与 EIF 事件，蜂窝数据全部走 RNDIS 网卡。
+> 守护通过 UCI 接口骨架（`fm350` / `fm350v6`）应用模组地址，并周期性巡检默认路由、DNS 与双栈连通性。
+> 独立 NTP 任务只使用 UDP/123，与 AT 口、拨号和 LuCI 完全解耦；设备无模组时由 `/tmp/fm350-modem-absent`
+> 触发待机快路径，LuCI 不会因后端反复尝试 AT 而卡死。
 >
-> **CLI 双路径**：`fm350d <cmd>` 优先经 `127.0.0.1:8766` 转发给常驻 daemon 执行；
-> daemon 未运行或无响应时（如 `ports` 命令 2 秒短超时后），CLI 在自身进程内
-> 独占打开 AT 口、执行后释放 —— 这是「daemon 拉不起来也能排障」的兜底路径。
+> **RPC 与 CLI 双路径**：前端与 `fm350d <cmd>` 均通过 `127.0.0.1:8766` 的 newline-JSON RPC 访问常驻
+> daemon；CLI 在 daemon 未运行或超时（读类 15 s / 写类 60-85 s）时，可在自身进程内独占打开 AT 口执行后释放，
+> 用于 daemon 异常时的应急排障。rpcd 侧读超时 12 s、写超时 90 s，另有未监听预检与 15 s 熔断标记，
+> 任何后端故障都不会拖死整个 LuCI ubus 通道。
 
 ### AT 串口独占与主动可观测机制
 
@@ -530,24 +566,24 @@ luci-app-fm350/
    - 主动观测：系统通过 `other_openers()` 扫描 `/proc/*/fd`，检查除自身外还打开该 TTY 的外部进程，并在 Web 界面实时告警。
 2. **持有生命周期**：首次操作懒加载打开，此后持有到进程退出，消除反复开关串口的握手开销；仅在串口读写破损异常或配置修改 `at_port` 时释放。
 3. **配置热重载（零重启）**：每次 AT 操作先比对持有路径与配置项，不一致当场切换端口；守护内置 2 秒配置原子缓存，改 APN 或开关免重启生效。
-4. **拨号与路由守护**：FM350 的 RNDIS 通道不提供 DHCP，IPv4 必须静态 `/32`；netifd 不会为无网关接口下发设备路由，守护周期补齐 `default dev <dev> metric <metric> onlink`。
+4. **拨号与路由守护**：FM350 的 RNDIS 通道不提供 DHCP，IPv4 由守护静态配置（`gateway_mode=auto` 实测 ARP 网关后优先 `/24 + gateway`，失败回退 `/32 + onlink`）；netifd 不会为无网关接口下发设备路由，守护周期补齐缺失的默认路由与双栈连通性检查。
 
-### AT 口自动改选（哑口自愈）与 LuCI 卡死四层防御
+### AT 口自动改选（哑口自愈）与 LuCI 卡死五层防御
 
 FM350 在 RNDIS+AT 模式下导出 7 个 ttyUSB（DIAG / GNSS / AT / MODEM / log 等），
 **只有真正的 AT 口才应答命令**。USB 重枚举或模组重启后 tty 编号会漂移，配置里的
 `at_port` 可能变成一个「节点存在但永不说话」的哑口——每条 AT 命令等满
-`at_timeout`，一轮巡检数分钟，后端表现为完全瘫痪。1.0.13 起内置四层防御：
+`at_timeout`，一轮巡检数分钟，后端表现为完全瘫痪。1.0.13 起内置五层防御（含无模组待机快路径）：
 
 | 层 | 机制 | 效果 |
 | :--- | :--- | :--- |
 | 1 | 哑口自动改选（`AtHandle`） | 连续 3 条 AT 命令零字节应答即判定端口失联，自动探测仍应答 `AT` 的 Fibocom 候选口并写回 UCI（与「路径消失改选」同一机制）；探测失败冷却 60 s |
 | 2 | 锁获取上限 3 s（`AtHandle::with`） | API 请求限时拿锁，超时返回「AT 会话忙」明确错误，不再无限排队 |
 | 3 | CLI 读类转发超时 15 s（`cli.rs`） | daemon 无响应时快速回落本地直连，给出明确错误 |
-| 4 | rpcd 兜底 `timeout`（`fm350.uc`，读 20 s / 写 90 s） | 后端无论怎么卡，rpcd 单次调用最多占用该时长，Web 管理界面绝不被拖死 |
+| 4 | rpcd 兜底 `timeout` + 预检 + 熔断（`fm350.uc`，读 12 s / 写 90 s） | 未监听端口直接写 15 s 熔断标记，窗口内毫秒级快速失败；单次调用最多占用设定时长，Web 管理界面绝不被拖死 |
 | 5 | 无模组待机（`/tmp/fm350-modem-absent` + 守护门禁） | 无 Fibocom 串口时守护跳过拨号/路由守卫/自愈与 SSH 转发巡检；状态与网络接口由 rpcd 直接合成只读快照，其余 AT 依赖请求毫秒级失败，不 fork `timeout + nc`；热插拔或修改 AT 口后自动恢复 |
 
-rpcd 的 ucode 插件在 rpcd 主循环内同步执行 CLI——后端堵多久，LuCI 登录、
+rpcd 的 ucode 插件在 rpcd 主循环内同步执行代理调用——后端堵多久，LuCI 登录、
 session、uci 等全部 ubus 调用就堵多久（表现为整个 Web 界面瘫痪）。第 4 层是
 最终兜底：任何后端故障都只表现为插件页面短暂显示错误，管理界面本体永远可用。
 
@@ -580,6 +616,39 @@ session、uci 等全部 ubus 调用就堵多久（表现为整个 Web 界面瘫�
   刷了 rootfs 事件驱动让复核从最长一个 `poll_interval` 缩短到秒级。
 - 可用 `eif_guard=0` 关闭；`/api/eif` 暴露事件计数、最近事件、模组侧地址快照。
 - atproxy 的构建、注入与 URC 输出协议详见仓库内 `f22-atproxy/README.md`。
+
+## 时间同步与展示时区
+
+> 模块入口：`rust/src/nettime.rs`；配置项：`ntp_enable` / `ntp_servers` / `ntp_sync_interval`；前端入口：服务设置页「时间同步（NTP）」。
+
+插件内置**独立的权威时间源**，不依赖模组 RTC，也不占用 AT 口：
+
+| 能力 | 实现 |
+| :--- | :--- |
+| 协议 | NTP v4 客户端（RFC 5905）：48 字节 UDP 请求，按 `T1/T2/T3/T4` 计算时钟偏移与往返时延 |
+| 默认服务器 | `ntp.tencent.com`、`time.cloudflare.com`、`ntp.aliyun.com`，按顺序回退，最多 8 个，支持 `host` / `IP` / `host:port` |
+| 同步周期 | 默认 1800 秒（30 分钟），允许 60-86400 秒；daemon 启动后立即同步一次，随后按周期校准，可手动立即同步 |
+| 报文校验 | 拒绝短包、错误 mode/version、`LI=3`、`stratum 0`（KoD）/大于 15、originate 不回显、零时间戳、负往返时延与超大偏差 |
+| 失败语义 | 从未同步或同步失败时 `source="device"`、`synced=false`，如实回退设备时钟；曾成功后保留上次偏移量，失败只记 `lastError`，超过两个周期标 `stale` |
+| 后台任务 | daemon 内独立 Tokio task，随 shutdown watch 退出；DNS 解析、收发均有超时，不阻塞拨号、巡检与 Web 页面 |
+| 权威时间消费 | 事件时间戳、任务时间戳、URC/SSH 转发更新时间、短信发件归档均通过 `nettime::now_ms()` / `now_ts()` / `now_local_string()`；已同步时归档 `time_approx=false`，未同步如实标 `true` |
+| 耗时判定 | 看门狗、超时、速率、冷却、缓存 TTL 等间隔一律使用单调时钟（`Instant` / `tokio::time::Instant`），不受 NTP 校时跳变影响 |
+
+### API 与界面
+
+- `GET /api/time`（rpcd 方法 `time`）：返回 `nowMs`、`nowTs`、`nowLocal`、`timezone`、`timezoneSource`、`utcOffsetMinutes`、`synced`、`source`、`server`、`offsetMs`、`stratum`、`rttMs`、`lastSyncAtMs`、`lastAttemptAtMs`、`lastError`、`syncing`、`stale`、`enabled`、`servers`。
+- `POST /api/time/sync`（rpcd 方法 `time_sync`）：请求后台 1 秒内启动一轮同步；NTP 关闭时返回明确错误；前端轮询状态直到得出成功或失败结论。
+- 服务设置页提供开关、服务器列表、同步周期、实时状态与「立即同步时间」按钮；状态栏展示当前时间、时区来源、时间来源、服务器、偏差、往返、层级与最近同步时间。
+- 时间展示只格式化后端返回的权威 epoch，不使用浏览器时钟兜底；`/api/time` 只读内存快照，不触碰 AT 串口。
+
+### 展示时区规则
+
+1. **默认北京时间**：插件默认按 `Asia/Shanghai`（UTC+8）展示时间。
+2. **系统时区优先**：后端读取系统 `system.@system[0].zonename` / `timezone`；配置了非 UTC 时区（如 `Asia/Tokyo`、`America/New_York`）时优先使用系统时区并标注「系统时区」。
+3. **未配置或出厂默认 UTC**：视作未设置，回退北京时间并标注「默认北京时间」。
+4. 前端优先使用 `Intl.DateTimeFormat` 按 IANA 时区格式化（支持夏令时），旧浏览器或非 IANA POSIX TZ 串按后端 `utcOffsetMinutes` 兜底；后端 `now_local_string()` 与短信归档时间遵循同一时区规则。
+
+---
 
 ## IMEI / 串号安全体系
 
@@ -645,7 +714,10 @@ session、uci 等全部 ubus 调用就堵多久（表现为整个 Web 界面瘫�
 | `poll_interval` | `30` | 状态轮询与路由守护周期（秒，最低 5） |
 | `v6_poll_interval` | `300` | 从模组 AT/PDP 轮询最新 IPv6 的周期（秒）；`v6_mode=static` 下发现变化时把模组侧地址静态应用到 IPv6 接口，`0` 关闭 |
 | `v6_refresh_interval` | `1800` | IPv6 接口定时校验周期（秒），按需重新应用模组侧地址；`0` 关闭定时刷新，失效兜底仍保留 |
-| `api_port` | `8766` | 本地 JSON API 监听端口（仅 127.0.0.1） |
+| `api_port` | `8766` | 本地 RPC 监听端口（仅 127.0.0.1，newline-JSON） |
+| `ntp_enable` | `1` | 是否启用独立 NTP 时间同步；关闭后业务时间如实回退设备时钟 |
+| `ntp_servers` | `ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com` | 逗号分隔的 NTP 服务器列表（1-8 个，按顺序尝试，支持域名/IP/`host:port`） |
+| `ntp_sync_interval` | `1800` | NTP 同步周期（秒，60-86400）；启动后立即同步一次，之后按周期校准 |
 | `sshfwd_enable` | `0` | 模组 SSH 转发开关：经 ADB 把模组内 dropbear 映射到 LAN，默认关闭 |
 | `sshfwd_lan_port` | `2222` | SSH 转发在路由器侧的监听端口（1-65535） |
 | `sshfwd_fwd_port` | `2223` | ADB 在模组侧使用的转发端口（1-65535） |
@@ -700,9 +772,16 @@ fm350d sim 0               # 切换 SIM 卡槽（仅 0 / 1）
 fm350d cfun 1              # 功能模式：0=最低功能（页面飞行开关）/ 1=在线 / 4=飞行模式
 fm350d usbmode 40          # 切换 USB 复合模式（1-255，会触发 USB 重枚举）
 fm350d at "AT+CESQ"        # 透传任意 AT 指令（IMEI 写入无条件拦截）
+
+# 模组通道与配置
+fm350d sshfwd              # 查看 SSH 转发状态快照
+fm350d modexec adb "id"    # 经 ADB/SSH 通道向模组下发 shell 命令
+fm350d sshbootstrap        # 经 ADB 向模组 dropbear 注入公钥
+fm350d config              # 输出当前配置 JSON
+fm350d set apn ctnet       # 写入单个配置项（走统一校验）
 ```
 
-所有带参子命令都做严格校验：缺少参数或取值非法时直接以退出码 2 结束并打印用法，不再静默取默认值（`sim` / `cfun` / `usbmode` 尤其如此）。CLI 优先把命令转发给守护进程，GET 读超时 15 s、POST 写超时 60-85 s，与 rpcd 的 20 s / 90 s 预算对齐。短信为单条 PDU：GSM-7 最多 160 字符，中文/UCS2 最多 70 字，超限会直接报错而不是截断发送。
+所有带参子命令都做严格校验：缺少参数或取值非法时直接以退出码 2 结束并打印用法，不再静默取默认值（`sim` / `cfun` / `usbmode` 尤其如此）。CLI 优先把命令经 `127.0.0.1:8766` newline-JSON RPC 转发给守护进程，GET 读超时 15 s、POST 写超时 60-85 s；rpcd 侧读类超时 12 s、写类 90 s。短信发送为单条 PDU：GSM-7 最多 160 字符、中文/UCS2 最多 70 字，超限在发送前报错拒绝而不截断。NTP 状态与手动同步可在服务设置页操作，或直接调用 `/api/time`、`/api/time/sync`。
 
 ## 交叉编译与构建指引
 
@@ -729,6 +808,30 @@ make package/luci-app-fm350/compile V=s
 
 产物路径：`bin/packages/aarch64_cortex-a53/base/luci-app-fm350-<版本>.apk`
 
+若希望 **Rust 工具链独立交叉编译、SDK 只负责打包**（CI 发布即采用该路径），先自行构建 `fm350d`，再传入绝对路径：
+
+```bash
+# 使用 Rust 工具链 + sysroot 自带 rust-lld 静态链接（示例为 aarch64）
+rustup target add aarch64-unknown-linux-musl
+SYSROOT="$(rustc --print sysroot)"
+HOST="$(rustc -vV | awk '/^host:/ {print $2}')"
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="${SYSROOT}/lib/rustlib/${HOST}/bin/rust-lld" \
+  cargo build --locked --release --target aarch64-unknown-linux-musl \
+    --manifest-path rust/Cargo.toml
+
+FM350_PREBUILT_BIN="$PWD/rust/target/aarch64-unknown-linux-musl/release/fm350d" \
+  make package/luci-app-fm350/compile V=s
+```
+
+需要同时产出 ImmortalWrt SNAPSHOT（`apk`）与 24.10.3（`ipk`）双格式包时，直接运行发布脚本：
+
+```bash
+# 可选环境变量：FM350_APK_SIGNING_KEY（固定签名私钥）、FM350_CACHE_DIR（SDK/feeds 缓存）
+./scripts/build-release.sh
+```
+
+产物输出到 `dist-release/`：两种格式安装包、`SHA256SUMS` 与 `openwrt-sdk-build.pem`。脚本会按 SDK `sha256sums` 校验并复用持久化 SDK/feeds 缓存，构建结束与退出 trap 自动清理签名私钥及源码副本。
+
 ### 架构映射参考
 
 | OpenWrt ARCH | Rust Target Triple |
@@ -742,8 +845,10 @@ make package/luci-app-fm350/compile V=s
 
 ### CI 与发布流水线
 
-- `ci.yml`：推送与 PR 时触发，拦截 CRLF 行尾、JSON 解析失败、LuCI JS 语法错误、Shell 语法与可执行位缺失，并校验 Makefile / CHANGELOG 版本一致性与 IMEI 安全不变式，最后运行全部 Rust 单元测试与 release 构建。
-- `release.yml`：推送 `v*` 标签或手动触发，基于 ImmortalWrt SDK 自动交叉编译产出安装包，附带 `SHA256SUMS` 与签名公钥；tag 版本必须与 Makefile `PKG_VERSION` 一致，且 CHANGELOG 有对应段落。
+- **Action 运行时**：全部使用 Node.js 24 版本（`checkout@v7`、`upload-artifact@v7`、`download-artifact@v8`、`cache/restore@v6`、`cache/save@v6`；Rust 使用 `actions-rust-lang/setup-rust-toolchain@v2`，内部 `Swatinem/rust-cache` 为 Node24）；`ci.yml` 静态门禁会拦截回退旧主版本的引用。
+- **`ci.yml`**（推送 / PR / 手动）：静态门禁检查 LF 行尾、JSON 元数据、LuCI JS 语法（`vm.compileFunction`）、前端解析回归 `scripts/test_network.js`、随包脚本语法与 `100755` 可执行位、Makefile/CHANGELOG 版本一致性、IMEI 安全不变式；随后运行 `cargo fmt --check`、`clippy --all-targets -D warnings`、328 项 Rust 单元测试，并以 `aarch64-unknown-linux-musl` + sysroot `rust-lld` 做发布档交叉编译（OpenWrt SDK 不参与编译）。
+- **`release.yml`**（`v*` tag 或 `workflow_dispatch`）：解析并校验版本与 CHANGELOG；以 Rust 工具链 + `rust-lld` 交叉编译 `fm350d` 一次，再由 ImmortalWrt SNAPSHOT 与 24.10.3 两个 SDK 分别打包 `apk` / `ipk`（`FM350_PREBUILT_BIN` 传入，SDK 只打包安装）。
+- **SDK 持久缓存**：以两份 SDK `sha256sums` 对应 archive 行的联合哈希作为动态 key，通过 `actions/cache/restore@v6` / `save@v6` 缓存 `~/.cache/fm350/sdk`；命中时跳过下载解压与 feeds update/install，大幅减少重复编译耗时；保存缓存前硬性断言不含 `private-key.pem` / `key-build*`。
 - **apk 固定签名密钥**：私钥存于 GitHub Actions Secret `FM350_APK_SIGNING_KEY`，公钥为仓库 `keys/fm350-package-signing.pem`；`build-release.sh` 在编译前把固定私钥注入 SDK，使其跳过自动密钥生成，从而所有版本用同一密钥签名。构建时会校验 Secret 私钥派生的公钥与仓库公钥逐字节一致，不一致即失败。设备只需导入一次 `openwrt-sdk-build.pem`，后续升级无需重复导入。
 - **同 Release 内旧版本包自动清理**：发布前执行 `scripts/clean-release-assets.sh` 删除同 Release 内其它版本的 `.apk` / `.ipk`。`gh release upload --clobber` 只能覆盖**同名**文件，而包名带版本号，`PKG_RELEASE` 递增后旧包会与新包并存，下载时容易装到旧版本。清理只动本项目的包，`SHA256SUMS` 与 SDK 公钥保留。
 
@@ -751,11 +856,14 @@ make package/luci-app-fm350/compile V=s
 
 安装与启动命令见[快速开始](#安装与启动)。部署后按以下清单验收：
 
-- [ ] **菜单展示**：「网络 -> Mobile Network -> FM350-GL」，六个 Tab 切换流畅且无 404。
+- [ ] **菜单展示**：「网络 -> 移动网络 -> FM350-GL」，六个 Tab 切换流畅且无 404。
 - [ ] **串口独占**：`ls -l /proc/$(pgrep -f 'fm350d daemon')/fd | grep ttyUSB` 确认句柄常驻；`fm350d ports` 中 `stats.other_pids` 为空。
 - [ ] **仪表盘**：首屏 8 张卡片数据完整，综合评分形如 `63.1 / 100`。
 - [ ] **温度与传感器**：基带实测温度正常，传感器明细展开全部有效读数通道（共 23 路，读数为 0 的按「未装配」跳过），无 `[object Object]` 或异常值。
-- [ ] **拨号连通**：拨号后 IPv4 地址呈现，路由表生成 `default dev <dev> metric 30 onlink`，`ping -I <蜂窝 IP> 223.5.5.5` 连通正常。
+- [ ] **拨号连通**：拨号后 IPv4 地址呈现，路由表生成有效默认路由（`gateway_mode=auto` 时优先经实测网关；回退模式为 `onlink` 设备路由），`ping -I <蜂窝 IP> 223.5.5.5` 连通正常。
+- [ ] **NTP 与时间展示**：服务设置页「时间同步（NTP）」显示当前时间、时区来源、服务器、偏差、往返与最近同步；默认时区显示为北京时间，系统设置非 UTC 时区时显示为系统时区；手动同步能成功更新状态。
+- [ ] **无模组快路径**：拔掉或断电模组后访问状态/设置页仍能快速返回，无模组待机标记存在，LuCI 与系统路由不被后端拖死。
+- [ ] **移动端适配**：窄屏（≤767px）下设置、拨号、网络、AT、短信页面无横向溢出，按钮与输入框可正常触控。
 
 ## 深度踩坑与技术避坑指北
 
@@ -886,8 +994,9 @@ make package/luci-app-fm350/compile V=s
 | 后端架构 | Rust 单二进制静态程序 | Python / 复杂 Shell 脚本链 | 启动微秒级、内存开销极低，杜绝运行时依赖缺失故障 |
 | 串口策略 | 持久打开 + `flock` + 进程观测 | 随用随关 / 轮询临时打开 | 杜绝并发 AT 冲突与 USB 频繁握手抖动，独占状态可观测 |
 | 配置生效 | 逐请求重读（2 秒热缓存） | 重启守护进程生效 | Web 端调整立即生效，无需重启断网 |
-| AT 通信节拍 | 强制最小 30 ms 下发硬下限 | 无限制全速串行下发 | 防止高频并发导致模组基带队列假死或丢指令 |
-| 系统路由 | netifd + 动态路由巡检自愈 | 依赖 netifd 单次下发 | 解决 RNDIS 无网关下默认路由未下发的问题 |
+| AT 通信节拍 | 优先级队列 + 强制最小 30 ms 下发间隔 | 无限制全速串行下发 | 防止高频并发导致模组基带队列假死或丢指令 |
+| 系统路由 | netifd + 网关/ARP 实测 + 动态巡检自愈 | 依赖 netifd 单次下发 | 解决 RNDIS 无网关或 `/32` 直连导致的数据面异常 |
+| 时间源 | 独立 NTP v4 任务 + 设备时钟回退 | 只信模组/浏览器时间 | 时间可校准、失败可解释；展示默认北京时间且系统时区优先 |
 
 ---
 

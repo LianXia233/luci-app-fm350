@@ -9,6 +9,7 @@
 - 插件默认按北京时间（`Asia/Shanghai`，UTC+8）显示时间；后端读取系统 `system.@system[0].zonename` / `timezone`，配置为非 UTC 时区时优先系统时区，未配置或为 OpenWrt 出厂默认 UTC 时回退北京时间。
 - `/api/time` 新增 `timezone`、`timezoneSource`、`utcOffsetMinutes`、`nowLocal` 字段；设置页改用 `Intl` 按后端时区格式化（非 IANA 时区或旧浏览器按偏移兜底），状态栏标注时区来源。
 - 后端 `now_local_string()` 及短信归档时间同样遵循「系统时区优先、默认北京时间」口径；新增时区解析与纪元格式化单测（测试基线 328）。
+- 文档：按当前 1.2.0-r22 实现重写并美化 `README.md`（版本亮点、徽章、实际目录树、回环 RPC 架构图、NTP/时区章节、UCI/CLI/CI 说明与验收清单），为历史架构文档补充时效提示。
 
 ## 1.2.0-r21 (2026-12-19)
 
