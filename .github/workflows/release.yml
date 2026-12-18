@@ -64,7 +64,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: stable
-          targets: aarch64-unknown-linux-musl
+          # 该 action 的输入名是单数 target（复数 targets 会被忽略并告警）。
+          target: aarch64-unknown-linux-musl
           cache: true
           cache-workspaces: rust
 
@@ -76,7 +77,10 @@ jobs:
             rsync swig unzip zlib1g-dev file curl zstd \
             pkg-config libudev-dev
 
-      - name: 用 ImmortalWrt SDK 构建
+      - name: Rust 工具链交叉编译 + OpenWrt SDK 打包
+        # build-release.sh 内用 rustup 的 aarch64 musl 目标与 rust-lld
+        # 编译一次 fm350d，再以 FM350_PREBUILT_BIN 传给两个 OpenWrt SDK；
+        # SDK 只执行打包安装，不再各自调用 cargo 交叉编译。
         env:
           FM350_WORK_DIR: ${{ runner.temp }}/fm350-release-sdk
         run: ./scripts/build-release.sh

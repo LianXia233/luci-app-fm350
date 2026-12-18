@@ -191,6 +191,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: stable
+          target: aarch64-unknown-linux-musl
           cache: true
           cache-workspaces: rust
 
@@ -213,8 +214,18 @@ jobs:
       - name: 单元测试
         run: cargo test --locked --manifest-path rust/Cargo.toml
 
-      - name: 发布档构建（本机目标，验证 release profile 可编译）
-        # 交叉编译到 aarch64-musl 需要 SDK 的 musl 工具链，放在发布流水线里做；
-        # 这里只验证 release profile 本身能过（不同 profile 的 lint 与
-        # 优化相关编译错误只在 -O 下出现）。
-        run: cargo build --locked --release --manifest-path rust/Cargo.toml
+      - name: 发布档交叉编译（Rust 工具链 + rust-lld）
+        # 与发布流水线同一路径：用 rustup 的 aarch64-unknown-linux-musl
+        # 目标与 sysroot 自带 rust-lld 静态链接，OpenWrt SDK 只负责打包。
+        run: |
+          set -euo pipefail
+          sysroot="$(rustc --print sysroot)"
+          host="$(rustc -vV | awk '/^host:/ { print $2 }')"
+          lld="${sysroot}/lib/rustlib/${host}/bin/rust-lld"
+          test -x "${lld}"
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="${lld}" \
+            cargo build --locked --release --target aarch64-unknown-linux-musl \
+              --manifest-path rust/Cargo.toml
+          bin="rust/target/aarch64-unknown-linux-musl/release/fm350d"
+          file "${bin}"
+          file "${bin}" | grep -q 'aarch64'

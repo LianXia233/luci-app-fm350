@@ -8,6 +8,15 @@
 - 新增 `firmware-29.24.02_F32_patched`（F32 修改版：USB/adb 三层修复、`fibocom_modem_at_app` 两处 FD 泄漏修复、`fm350-guard` / `fm350-diag`）
 - 文档：新增 `docs/RELEASE_NOTES_F32.md`，README 固件章节改为 F27 / F32 双线对照
 
+## 1.2.0-r11 (2026-12-18)
+
+优化 CI 发布流水线：Rust 后端改由 Rust 工具链交叉编译一次，OpenWrt SDK 只负责打包。
+
+- `scripts/build-release.sh` 先用 rustup 的 `aarch64-unknown-linux-musl` 目标与 sysroot 自带 `rust-lld` 静态链接出 `fm350d`，再把绝对路径通过 `FM350_PREBUILT_BIN` 传给两个 OpenWrt SDK，避免同一份 Rust 代码在 apk/ipk 两个 SDK 内各编译一次。
+- `Makefile` 支持 `FM350_PREBUILT_BIN` 预编译产物注入：设置时直接复制进 `RUST_OUT` 并跳过 cargo 与 strip，留空时保留原 SDK 内编译兜底。
+- 修复 `actions-rust-lang/setup-rust-toolchain@v2` 输入名错误：复数 `targets` 被忽略并产生告警，改为单数 `target: aarch64-unknown-linux-musl`。
+- 普通 CI 的 release 构建改为与发布一致的 aarch64-musl 交叉编译检查，提前验证 Rust 工具链链接路径。
+
 ## 1.2.0-r10 (2026-12-18)
 
 全面修复审查发现的性能、安全、前端与 CI 问题；对外 AT/HTTP 接口保持兼容。

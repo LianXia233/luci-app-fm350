@@ -2,10 +2,11 @@
 #
 # luci-app-fm350 发布构建脚本
 #
-# 双格式构建：
+# 双格式打包：
 #   apk —— ImmortalWrt SNAPSHOT（apk-tools 3，新主线）
 #   ipk —— ImmortalWrt 24.10.3 稳定版（opkg，兼容老版本固件）
-# 同一份源码分别进两个 SDK 编译，产物统一收集到 dist-release/。
+# Rust 后端在本脚本里用 Rust 工具链 + rust-lld 交叉编译**一次**，
+# 两个 OpenWrt SDK 只负责把预编译二进制打进包，不再各自跑 cargo。
 #
 # 产物：
 #   dist-release/luci-app-fm350-<版本>-r<发布>.apk          （SNAPSHOT / apk）
@@ -77,6 +78,34 @@ if ! rustup target list --installed | grep -qx "${rust_target}"; then
 fi
 rustup target list --installed | grep -qx "${rust_target}" || fail "Rust target ${rust_target} 不可用"
 note "$(rustc --version) / $(cargo --version) / $(command -v cargo)"
+
+# ---------------------------------------------------------------- Rust 交叉编译
+
+mkdir -p "${work_dir}"
+step "用 Rust 工具链交叉编译 ${rust_target} 后端（仅编译一次）"
+rust_sysroot="$(rustc --print sysroot)"
+rust_host="$(rustc -vV | awk '/^host:/ { print $2 }')"
+default_lld="${rust_sysroot}/lib/rustlib/${rust_host}/bin/rust-lld"
+rust_linker="${FM350_RUST_LINKER:-}"
+if [ -z "${rust_linker}" ]; then
+	[ -x "${default_lld}" ] || fail "未找到 rust-lld（${default_lld}），请设置 FM350_RUST_LINKER"
+	rust_linker="${default_lld}"
+fi
+note "linker: ${rust_linker}"
+rust_target_env="$(printf '%s' "${rust_target}" | tr 'a-z-' 'A-Z_')"
+rust_linker_var="CARGO_TARGET_${rust_target_env}_LINKER"
+prebuilt_bin="${repo_dir}/rust/target/${rust_target}/release/fm350d"
+if ! env "${rust_linker_var}=${rust_linker}" \
+	cargo build --locked --manifest-path "${repo_dir}/rust/Cargo.toml" \
+		--release --target "${rust_target}" >"${work_dir}/build-rust.log" 2>&1; then
+	printf -- '---- Rust 交叉编译失败，日志尾部 40 行 ----\n' >&2
+	tail -n 40 "${work_dir}/build-rust.log" >&2
+	fail "Rust 交叉编译失败，完整日志：${work_dir}/build-rust.log"
+fi
+[ -s "${prebuilt_bin}" ] || fail "Rust 交叉编译产物缺失：${prebuilt_bin}"
+file "${prebuilt_bin}" | grep -q 'aarch64' \
+	|| fail "Rust 交叉编译产物不是 aarch64：$(file -b "${prebuilt_bin}")"
+note "$(file -b "${prebuilt_bin}") / $(wc -c <"${prebuilt_bin}") bytes"
 
 # ---------------------------------------------------------------- 单格式构建
 
@@ -161,7 +190,7 @@ EOF
 
 	# ---- 编译
 	step "[${name}] 编译（日志：${work_dir}/build-${name}.log）"
-	if ! make "package/${pkg_name}/compile" -j"$(nproc)" V=s >"${work_dir}/build-${name}.log" 2>&1; then
+	if ! FM350_PREBUILT_BIN="${prebuilt_bin}" make "package/${pkg_name}/compile" -j"$(nproc)" V=s >"${work_dir}/build-${name}.log" 2>&1; then
 		printf -- '---- 构建失败，日志中的错误行 ----\n' >&2
 		grep -inE 'error(\[|:)|No rule to make|cannot find|undefined reference|failed to' "${work_dir}/build-${name}.log" \
 			| tail -n 30 >&2 || true

@@ -19,7 +19,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-fm350
 PKG_VERSION:=1.2.0
-PKG_RELEASE:=10
+PKG_RELEASE:=11
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=LianXia233
 PKG_BUILD_PARALLEL:=1
@@ -53,6 +53,10 @@ RUST_LINKER_VAR:=CARGO_TARGET_$(shell echo $(RUST_TARGET) | tr 'a-z-' 'A-Z_')_LI
 
 RUST_OUT:=$(CURDIR)/$(RUST_DIR)/target/$(RUST_TARGET)/$(RUST_PROFILE)/$(RUST_BIN)
 
+# 可选：外部预编译好的 fm350d。CI 用 Rust 工具链交叉编译一次后把绝对路径
+# 传进来，OpenWrt SDK 只负责打包；留空时保持原行为在 SDK 内调用 cargo。
+FM350_PREBUILT_BIN?=
+
 # ---------------------------------------------------------------- 包定义
 
 include $(INCLUDE_DIR)/package.mk
@@ -81,17 +85,24 @@ define Build/Prepare
 endef
 
 define Build/Compile
-	@echo "==> 编译 Rust 后端（target: $(RUST_TARGET)）"
-	cd $(CURDIR)/$(RUST_DIR) && \
-		$(RUST_LINKER_VAR)="$(TARGET_CROSS)gcc" \
-		$(CARGO) build --locked --$(RUST_PROFILE) --target $(RUST_TARGET)
+	@if [ -n "$(FM350_PREBUILT_BIN)" ]; then \
+		echo "==> 使用预编译 Rust 后端（OpenWrt SDK 仅打包）: $(FM350_PREBUILT_BIN)"; \
+		[ -s "$(FM350_PREBUILT_BIN)" ] || { echo "预编译 Rust 产物缺失: $(FM350_PREBUILT_BIN)" >&2; exit 1; }; \
+		mkdir -p "$(dir $(RUST_OUT))"; \
+		cp -f "$(FM350_PREBUILT_BIN)" "$(RUST_OUT)"; \
+	else \
+		echo "==> 编译 Rust 后端（target: $(RUST_TARGET)）"; \
+		cd $(CURDIR)/$(RUST_DIR) && \
+			$(RUST_LINKER_VAR)="$(TARGET_CROSS)gcc" \
+			$(CARGO) build --locked --$(RUST_PROFILE) --target $(RUST_TARGET); \
+		if [ -n "$(TARGET_STRIP)" ] && [ -x "$(TARGET_STRIP)" ]; then \
+			$(TARGET_STRIP) $(RUST_OUT) || true; \
+		else \
+			echo "==> 跳过 strip（TARGET_STRIP 不可用）"; \
+		fi; \
+	fi
 	@test -f $(RUST_OUT) || (echo "Rust 产物缺失: $(RUST_OUT)" && exit 1)
 	@echo "==> 后端二进制: $(RUST_OUT)"
-	@if [ -n "$(TARGET_STRIP)" ] && [ -x "$(TARGET_STRIP)" ]; then \
-		$(TARGET_STRIP) $(RUST_OUT) || true; \
-	else \
-		echo "==> 跳过 strip（TARGET_STRIP 不可用）"; \
-	fi
 endef
 
 # ---------------------------------------------------------------- 安装
