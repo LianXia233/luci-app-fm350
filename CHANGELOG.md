@@ -8,6 +8,16 @@
 - 新增 `firmware-29.24.02_F32_patched`（F32 修改版：USB/adb 三层修复、`fibocom_modem_at_app` 两处 FD 泄漏修复、`fm350-guard` / `fm350-diag`）
 - 文档：新增 `docs/RELEASE_NOTES_F32.md`，README 固件章节改为 F27 / F32 双线对照
 
+## 1.2.0-r19 (2026-12-18)
+
+无模组待机与防拖死优化：
+
+- 无模组时守护进入待机：跳过拨号、路由守卫、数据面/连通性自愈与 SSH 转发巡检，仅保留热插拔唤醒，不再反复扫描/改写宿主网络或消耗 AT 队列；检测到模组热插拔后自动恢复巡检。
+- 状态页明确显示无模组工作状态：`/api/status` 返回结构化 `modem_present=false` / `modem_state=absent|port-mismatch` 与原因，页面显示「未检测到模组 / AT 口不可用」待机提示，不再误显示「PCIe/USB 实时通道正常运行」。
+- LuCI 无模组快速路径：守护写入 `/tmp/fm350-modem-absent` 标记，rpcd ucode 对状态/网络请求直接合成只读快照、其余 AT 依赖请求毫秒级失败，不再为每个请求 fork `timeout + nc`。
+- 数据网卡自动识别只接受 Fibocom (2cb7) USB 网卡且要求设备存在，移除 `eth2/eth3/wwan0/usb0` 猜名兜底，防止无模组时误接管宿主 WAN/LAN 网卡。
+- 补齐短信中心号码读写与异步拨号任务的模组缺席预检。
+
 ## 1.2.0-r18 (2026-12-18)
 
 apk 包改用固定签名密钥：私钥存于 GitHub Actions Secret，公钥随仓库与 Release 发布。设备导入一次公钥后，后续所有版本无需重复导入；此前每次发版 SDK 自动重建密钥导致需反复导入的问题不再出现。详见代码注释。

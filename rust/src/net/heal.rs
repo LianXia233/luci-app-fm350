@@ -102,7 +102,12 @@ pub fn default_via_from_routes(routes: &str) -> Option<String> {
 ///
 /// IPv4 与 IPv6 各自独立检查；返回是否执行了补齐动作。
 pub fn route_guard(cfg: &Config) -> bool {
-    if !cfg.route_guard {
+    if !cfg.route_guard || !cfg.enabled {
+        return false;
+    }
+    // 模组缺席/AT 口失配时绝不改写宿主路由表（防御性兜底；daemon 主循环
+    // 也会整段跳过网络巡检，避免无模组环境下误碰 WAN/LAN 默认路由）。
+    if crate::at::modem_presence(cfg) != crate::at::ModemPresence::Present {
         return false;
     }
     let dev = match detect_dev(cfg) {

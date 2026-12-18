@@ -32,13 +32,7 @@ use crate::config::Config;
 ///
 /// 成本：一次 metadata + 一次 sysfs 枚举（亚毫秒），远低于任何 AT 往返。
 fn modem_absent(cfg: &Config) -> Option<String> {
-    if std::fs::metadata(&cfg.at_port).is_ok() {
-        return None;
-    }
-    // 配置写的是稳定标识（拓扑 / by-id）时，节点本身不会是文件，
-    // 必须先解析成当前真实节点再判断，否则会误报缺席。
-    let resolved = crate::at::resolve_stable(cfg, &cfg.at_port);
-    if resolved != cfg.at_port && std::fs::metadata(&resolved).is_ok() {
+    if crate::at::configured_port_exists(cfg) {
         return None;
     }
 
@@ -118,9 +112,29 @@ pub fn dispatch(
         // ---- 只读状态 ----
         // AT 依赖类端点统一过模组缺席预检：模组未识别时亚毫秒返回，
         // 绝不进入 AT 串行队列拖住 rpcd。
-        "/api/status" => match modem_absent(cfg) {
-            Some(e) => err(&e),
-            None => ok(serde_json::json!({ "status": crate::modem::status(at, cfg) })),
+        // /api/status 是插件「工作状态」入口：无模组时仍返回 ok:true 的
+        // 结构化待机状态（modem_present=false / modem_state=absent|port-mismatch），
+        // 页面据此明确显示「未检测到模组」，而不是报错或停留在加载骨架。
+        "/api/status" => match crate::at::modem_presence(cfg) {
+            crate::at::ModemPresence::Present => {
+                ok(serde_json::json!({ "status": crate::modem::status(at, cfg) }))
+            }
+            state => {
+                let reason = modem_absent(cfg).unwrap_or_default();
+                ok(serde_json::json!({
+                    "status": {
+                        "modem_present": false,
+                        "modem_state": state.as_str(),
+                        "at_port": cfg.at_port,
+                        "at_ready": false,
+                        "info": {},
+                        "signal": {},
+                        "pdp": {},
+                        "temperature": null,
+                        "reason": reason,
+                    }
+                }))
+            }
         },
         "/api/info" => match modem_absent(cfg) {
             Some(e) => err(&e),
@@ -158,6 +172,9 @@ pub fn dispatch(
         // 模组 shell 命令执行（ADB / SSH 双通道）。同步执行但有 15s 超时
         // 包裹，adbd 离线时快速失败而非挂死 rpcd 代理。
         "/api/sshfwd/exec" => {
+            if let Some(e) = modem_absent(cfg) {
+                return err(&e);
+            }
             if *method == Method::Post {
                 let channel = arg_str(payload, q, "channel").unwrap_or_default();
                 let cmd = arg_str(payload, q, "cmd").unwrap_or_default();
@@ -177,6 +194,9 @@ pub fn dispatch(
 
         // SSH 公钥引导：经 ADB 把 router 公钥注入模组 dropbear 免密清单。
         "/api/sshfwd/bootstrap" => {
+            if let Some(e) = modem_absent(cfg) {
+                return err(&e);
+            }
             if *method == Method::Post {
                 match crate::daemon::sshfwd::ssh_bootstrap() {
                     Ok(v) => ok(serde_json::json!({ "result": v })),
@@ -359,6 +379,9 @@ pub fn dispatch(
             }
         }
         "/api/sms/smsc" => {
+            if let Some(e) = modem_absent(cfg) {
+                return err(&e);
+            }
             if *method == Method::Post {
                 let n = arg_str(payload, q, "number").unwrap_or_default();
                 at_err(crate::modem::set_sms_center(at, cfg, &n))
@@ -395,6 +418,9 @@ pub fn dispatch(
             let kind = arg_str(payload, q, "kind").unwrap_or_default();
             match kind.as_str() {
                 "dial" => {
+                    if let Some(e) = modem_absent(cfg) {
+                        return err(&e);
+                    }
                     let at2 = at.clone();
                     let mut cfg2 = cfg.clone();
                     if let Some(apn) = arg_str(payload, q, "apn") {
@@ -492,6 +518,9 @@ pub fn dispatch(
 
         // 模组 shell 双通道执行（旧 CLI `fm350d modexec` 的路由化）
         "/api/modexec" => {
+            if let Some(e) = modem_absent(cfg) {
+                return err(&e);
+            }
             let channel = arg_str(payload, q, "channel").unwrap_or_default();
             let cmd = arg_str(payload, q, "cmd").unwrap_or_default();
             if channel != "adb" && channel != "ssh" {
@@ -649,13 +678,21 @@ fn sms_action(at: &AtHandle, cfg: &Config, payload: &Json, q: &HashMap<String, S
                 Err(e) => err(&e),
             }
         }
-        "get_smsc" => at_err(at.run(crate::at::queue::AtPriority::Normal, cfg, |p, _| {
-            p.command(crate::at::at_cmd::CSCA_READ)
-        })),
+        "get_smsc" => {
+            if let Some(e) = modem_absent(cfg) {
+                return err(&e);
+            }
+            at_err(at.run(crate::at::queue::AtPriority::Normal, cfg, |p, _| {
+                p.command(crate::at::at_cmd::CSCA_READ)
+            }))
+        }
         "set_smsc" => {
             let n = arg_str(payload, q, "number").unwrap_or_default();
             if n.is_empty() {
                 return err("缺少短信中心号码");
+            }
+            if let Some(e) = modem_absent(cfg) {
+                return err(&e);
             }
             at_err(crate::modem::set_sms_center(at, cfg, &n))
         }
@@ -1061,5 +1098,77 @@ mod tests {
             &serde_json::json!({ "action": "session_renew", "session_id": id, "ttl_ms": 60000 }),
         );
         assert_eq!(renew_after["ok"], Json::Bool(false));
+    }
+    #[test]
+    fn status_returns_explicit_standby_when_modem_absent() {
+        let at = AtHandle::new();
+        let cfg = Config {
+            at_port: "/dev/fm350-not-exist-status".into(),
+            ..Default::default()
+        };
+        if crate::at::any_fm350_present(&cfg) {
+            return; // 带真实模组的开发机跳过
+        }
+        let j = dispatch(
+            &at,
+            &cfg,
+            &Method::Get,
+            "/api/status",
+            &empty_q(),
+            &Json::Null,
+        );
+        assert_eq!(j["ok"], Json::Bool(true));
+        assert_eq!(j["status"]["modem_present"], Json::Bool(false));
+        assert_eq!(j["status"]["modem_state"], Json::String("absent".into()));
+        assert_eq!(j["status"]["at_ready"], Json::Bool(false));
+        assert!(j["status"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("模组未识别"));
+    }
+
+    #[test]
+    fn task_submit_dial_fast_fails_when_modem_absent() {
+        let at = AtHandle::new();
+        let cfg = Config {
+            at_port: "/dev/fm350-not-exist-task".into(),
+            ..Default::default()
+        };
+        if crate::at::any_fm350_present(&cfg) {
+            return;
+        }
+        let payload = serde_json::json!({ "kind": "dial" });
+        let j = dispatch(
+            &at,
+            &cfg,
+            &Method::Post,
+            "/api/task/submit",
+            &empty_q(),
+            &payload,
+        );
+        assert_eq!(j["ok"], Json::Bool(false));
+        assert!(j["error"].as_str().unwrap().contains("模组未识别"));
+    }
+
+    #[test]
+    fn sms_smsc_actions_fast_fail_when_modem_absent() {
+        let at = AtHandle::new();
+        let cfg = Config {
+            at_port: "/dev/fm350-not-exist-smsc".into(),
+            ..Default::default()
+        };
+        if crate::at::any_fm350_present(&cfg) {
+            return;
+        }
+        for action in ["get_smsc", "set_smsc"] {
+            let payload = serde_json::json!({ "action": action, "number": "+8613800000000" });
+            let j = dispatch(&at, &cfg, &Method::Post, "/api/sms", &empty_q(), &payload);
+            assert_eq!(j["ok"], Json::Bool(false), "action={}", action);
+            assert!(
+                j["error"].as_str().unwrap().contains("模组未识别"),
+                "action={}",
+                action
+            );
+        }
     }
 }

@@ -35,7 +35,7 @@ stop_service() {
 	# 重启后接口骨架再也起不来，关机也变成一次断链（审查问题 #6）。
 	# 显式断链请走 `fm350d hangup`（LuCI 拨号页 / CLI / API），卸载清理见
 	# Makefile prerm。
-	rm -f "$PIDFILE"
+	rm -f "$PIDFILE" /tmp/fm350-modem-absent
 }
 
 reload_service() {

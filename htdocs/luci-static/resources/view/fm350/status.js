@@ -740,6 +740,13 @@ return view.extend({
 				(sig.reg_state && sig.reg_state.indexOf('已注册') < 0 ? _('无服务 / 未注册') : _('PDP 未激活')));
 		var temp = st ? (st.temperature || null) : null;
 		var sensors = (temp && temp.sensors) ? temp.sensors : [];
+		/* 无模组工作状态：/api/status 在模组缺席/端口失配时返回结构化待机
+		   状态（ok:true + modem_present:false），页面明确提示已暂停拨号与路由守卫，
+		   不再把「离线」误显示成固件通道正常。 */
+		var modemState = st ? (st.modem_state || (st.modem_present === false ? 'absent' : 'ready')) : '';
+		var noModem = modemState === 'absent';
+		var portMismatch = modemState === 'port-mismatch';
+		var standby = noModem || portMismatch;
 
 		var level = bars(sig.csq) || barsFromRsrp(sig.rsrp);
 		var g = grade(sig.rsrp, sig.sinr);
@@ -754,10 +761,16 @@ return view.extend({
 					SVG_ICONS.tower(),
 					_('FM350-GL 模组状态'),
 					loading === true ? tag(_('读取中…'), 'ok')
+					                 : noModem ? tag(_('未检测到模组'), 'bad')
+					                 : portMismatch ? tag(_('AT 口不可用'), 'bad')
 					                 : (st && st.at_ready ? tag(_('已在线'), 'good') : tag(_('离线'), 'bad'))
 				]),
 				E('div', { 'class': 'fm350-hero-desc' }, [
-					_('固件版本：') + v(info.firmware, '-') + ' · ' + _('PCIe/USB 实时通道正常运行')
+					noModem
+						? _('无模组待机中：已暂停拨号、路由守卫与自愈巡检，插入模组后自动恢复')
+						: portMismatch
+							? _('检测到 Fibocom 串口但当前配置的 AT 口不可用：仅执行端口看护与自动改选')
+							: _('固件版本：') + v(info.firmware, '-') + ' · ' + _('PCIe/USB 实时通道正常运行')
 				])
 			]),
 			E('div', { 'class': 'fm350-hero-action' }, [
@@ -778,10 +791,26 @@ return view.extend({
 			]));
 		}
 
+		if (standby) {
+			var standbyRows = [
+				E('strong', {}, noModem ? _('未检测到 FM350 模组') : _('AT 口不可用')),
+				E('br'),
+				E('span', {}, noModem
+					? _('插件已进入无模组待机：跳过 AT 轮询、拨号、路由守卫、数据面自愈与公网探测，不修改宿主网络配置；LuCI 请求会立即返回，不会阻塞管理页面。')
+					: _('检测到 Fibocom 串口，但配置的 AT 口不可用；插件仅执行端口看护与自动改选，暂停拨号与网络巡检。')),
+				E('br'),
+				E('span', {}, _('当前配置 AT 口：') + v(st.at_port, '-')),
+				st.reason ? E('div', { 'style': 'margin-top: 8px;' }, [ E('code', {}, st.reason) ]) : ''
+			];
+			nodes.push(E('div', {
+				'class': 'fm350-soft-hint',
+				'style': 'margin-bottom: 20px;'
+			}, standbyRows));
+			return E('div', { 'class': 'fm350-dashboard' }, nodes);
+		}
+
 		if (!st) {
-			/* 无卡 / 模组未就绪 / 后端采集超时属于暂时状态：用轻量提示，
-			   不再一律弹「服务未启动、AT 口被占用」的醒目红框误导用户，
-			   也不在这里做任何自动重试（状态页单次加载，避免无卡时反复报错）。
+			/* 后端暂未就绪 / 采集超时属于暂时状态：用轻量提示，
 			   只有确认守护未运行 / ubus 调用失败时才给出可操作的排查指引。 */
 			var cause = stRes.cause || '';
 			var transient = (cause === 'no-envelope' || cause === 'empty' ||

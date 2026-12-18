@@ -82,6 +82,27 @@ const SSHFWD_TICK: Duration = Duration::from_secs(15);
 /// USB/串口热插拔后的快速巡检窗口：覆盖重新枚举与连续 3 轮端口消失判定。
 const HOTPLUG_FAST_WINDOW: u64 = 8;
 
+/// 无模组待机标记：守护确认「配置 AT 口不存在且无任何 Fibocom 串口」时
+/// 写入 tmpfs；rpcd ucode 看到它后直接毫秒级拒绝 AT 依赖请求，不再为每个
+/// 请求 fork `timeout + nc`，避免无模组时拖慢整个 LuCI ubus 通道。
+pub const NO_MODEM_MARKER: &str = "/tmp/fm350-modem-absent";
+
+fn write_modem_marker(presence: crate::at::ModemPresence) {
+    if presence == crate::at::ModemPresence::Absent {
+        let tmp = format!("{}.tmp", NO_MODEM_MARKER);
+        if std::fs::write(&tmp, "absent\n").is_ok() {
+            let _ = std::fs::rename(&tmp, NO_MODEM_MARKER);
+        }
+    } else {
+        let _ = std::fs::remove_file(NO_MODEM_MARKER);
+    }
+}
+
+/// 供退出清理路径调用：移除无模组待机标记，避免守护停止后残留误判。
+pub fn clear_modem_marker() {
+    let _ = std::fs::remove_file(NO_MODEM_MARKER);
+}
+
 /// 守护主循环（async，永不返回，除非阻塞池/巡检致命失败）。
 pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
     let at = Arc::new(AtHandle::new());
@@ -117,11 +138,16 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
     // 立即清空缓存，后台预热 task 由 api::serve_with_cache 拉起。
     let cache = Arc::new(crate::state_cache::StateCache::new());
 
+    // 启动时按当前配置先写一次无模组标记：API 服务与 LuCI 请求可能在第一轮
+    // 巡检完成前到达，不能等 loop 才生效。
+    let initial_presence = crate::at::modem_presence(&cfg_initial);
+    write_modem_marker(initial_presence);
+
     // API 服务独立 task：事件循环同时服务巡检定时器。
     // AT 句柄 Clone 共享，API 侧与巡检侧都进同一个 FIFO 邮箱串行执行。
     tokio::spawn({
         let at = Arc::clone(&at);
-        let cfg0 = cfg_initial;
+        let cfg0 = cfg_initial.clone();
         let cache0 = Arc::clone(&cache);
         async move {
             if let Err(e) = crate::api::serve_with_cache(at, cfg0, cache0, sd_api).await {
@@ -131,6 +157,17 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
     });
 
     infof!(format_args!("守护已启动"));
+    match initial_presence {
+        crate::at::ModemPresence::Present => {}
+        crate::at::ModemPresence::PortMismatch => infof!(format_args!(
+            "未找到配置的 AT 口 {}，但检测到 Fibocom 串口：仅执行端口改选，暂不拨号/守卫路由",
+            cfg_initial.at_port
+        )),
+        crate::at::ModemPresence::Absent => infof!(format_args!(
+            "未检测到 FM350 模组（{} 不存在且无 Fibocom 串口）：进入无模组待机，跳过拨号、路由守卫与自愈巡检",
+            cfg_initial.at_port
+        )),
+    }
 
     // 巡检器有跨轮状态，且阻塞池任务要求 'static：用元组携带，每段
     // move-in / move-out（`w.N` 取出 → 闭包内 tick → 写回）。
@@ -153,6 +190,7 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
     // 需要连续几轮快速巡检收敛（PortWatch 阈值为 3 轮），窗口内按 1 秒
     // 巡检，窗口结束自动回落到 poll_interval。
     let mut fast_until: Option<tokio::time::Instant> = None;
+    let mut prev_presence = initial_presence;
 
     loop {
         // 每轮重新读配置：用户在 LuCI 改的参数下一轮即生效，无需重启服务。
@@ -160,92 +198,146 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
         let cfg = rt::blocking_scope(config::load).await?;
         let interval = cfg.poll_interval.max(MIN_POLL_INTERVAL);
 
-        // EIF 兜底加速：消费上一轮巡检期间被截流的 URC 事件（纯内存）。
-        // 地址类事件会置起加速标志，让本轮末尾的睡眠压到秒级。
-        w.6.tick(&cfg);
-
-        // 数据面判据由上一轮 DataGuard 产出；本段先消费它，未绑定时
-        // 拨号巡检会跳过 IPv6 维护，避免 netifd 每约 40 s 抖动一次。
-        // 这里用「原始判据」而非策略结论：没有下行帧时 RA / DHCPv6 必然
-        // 收不到应答，刷新 fm350v6 在任何策略下都是无效动作。
-        let unbound_prev = w.2.downlink_unbound();
-
-        // —— 阻塞段 1：拨号巡检 + IPv6（AT + shell）——
-        {
-            let at1 = Arc::clone(&at);
-            let c1 = cfg.clone();
-            let (d, v) = (w.0, w.1);
-            let (d, v) = rt::blocking_scope(move || {
-                let mut d = d;
-                let mut v = v;
-                d.tick(&at1, &c1, &mut v, unbound_prev);
-                (d, v)
-            })
-            .await?;
-            w.0 = d;
-            w.1 = v;
-        }
-
-        // —— 阻塞段 2：参数签名 / 路由守卫 / 接口冲突 / 数据面 / 公网连通 ——
-        let net_purified = {
-            let at2 = Arc::clone(&at);
-            let c2 = cfg.clone();
-            let (data, netg, conflict) = (w.2, w.3, w.4);
-            let (conflict, data, netg, purified, route_fixed) = rt::blocking_scope(move || {
-                sig::reapply_on_change(&c2);
-                let route_fixed = c2.route_guard && crate::net::route_guard(&c2);
-                let mut conflict = conflict;
-                let mut data = data;
-                let mut netg = netg;
-                conflict.tick(&c2);
-                data.tick(&at2, &c2);
-                // 先取数据面结论再跑连通性巡检。这里传的是「有效抑制」：
-                // 已刷配套固件时抑制无效自愈；未刷（或 auto 等待超时）自动
-                // 回落，主机侧分级自愈照常运行，不会永久躺平。
-                let suppressed = data.suppression_active(&c2);
-                let purified = netg.tick(&at2, &c2, suppressed);
-                (conflict, data, netg, purified, route_fixed)
-            })
-            .await?;
-            w.2 = data;
-            w.3 = netg;
-            w.4 = conflict;
-            if route_fixed {
-                infof!(format_args!("已补齐默认设备路由"));
+        // 模组存在性优先判定：无模组/端口失配时绝不触碰宿主路由、数据网卡
+        // 与 AT 串行队列，只保留热插拔唤醒与端口改选，让整机与 LuCI 不被拖慢。
+        let presence = crate::at::modem_presence(&cfg);
+        let was_active = prev_presence == crate::at::ModemPresence::Present;
+        if presence != prev_presence {
+            match presence {
+                crate::at::ModemPresence::Present => {
+                    infof!(format_args!("检测到 FM350 模组，恢复拨号与网络巡检"));
+                }
+                crate::at::ModemPresence::PortMismatch => infof!(format_args!(
+                    "配置的 AT 口 {} 不可用，但检测到 Fibocom 串口：等待自动改选，期间跳过拨号/路由/自愈",
+                    cfg.at_port
+                )),
+                crate::at::ModemPresence::Absent => infof!(format_args!(
+                    "未检测到 FM350 模组：进入无模组待机，跳过拨号、路由守卫与自愈巡检（等待 USB 热插拔唤醒）"
+                )),
             }
-            purified
-        };
-        if net_purified {
-            w.0.defer_after_external_purification();
+            write_modem_marker(presence);
+            prev_presence = presence;
+            cache.invalidate_all();
         }
 
-        // —— 阻塞段 3：AT 口看护（可能释放/改选句柄）——
-        {
-            let at3 = Arc::clone(&at);
-            let c3 = cfg.clone();
-            let port = w.5;
-            let (port, _at_stats) = rt::blocking_scope(move || {
-                let mut port = port;
-                port.release_on_change(&at3, &c3);
-                port.reselect_if_down(&at3, &c3);
-                let st = port.observe_exclusivity(&at3, &c3);
-                (port, st)
-            })
-            .await?;
-            w.5 = port;
-        }
+        if presence == crate::at::ModemPresence::Present {
+            // EIF 兜底加速：消费上一轮巡检期间被截流的 URC 事件（纯内存）。
+            // 地址类事件会置起加速标志，让本轮末尾的睡眠压到秒级。
+            w.6.tick(&cfg);
 
-        // —— SSH 转发巡检：不依赖 AT 句柄，内部再节流；关闭态零副作用 ——
-        if last_ssh.elapsed() >= SSHFWD_TICK {
-            last_ssh = tokio::time::Instant::now();
-            let c4 = cfg.clone();
-            let sshfwd = w.7;
-            w.7 = rt::blocking_scope(move || {
-                let mut sshfwd = sshfwd;
-                sshfwd.tick(&c4);
-                sshfwd
-            })
-            .await?;
+            // 数据面判据由上一轮 DataGuard 产出；本段先消费它，未绑定时
+            // 拨号巡检会跳过 IPv6 维护，避免 netifd 每约 40 s 抖动一次。
+            // 这里用「原始判据」而非策略结论：没有下行帧时 RA / DHCPv6 必然
+            // 收不到应答，刷新 fm350v6 在任何策略下都是无效动作。
+            let unbound_prev = w.2.downlink_unbound();
+
+            // —— 阻塞段 1：拨号巡检 + IPv6（AT + shell）——
+            {
+                let at1 = Arc::clone(&at);
+                let c1 = cfg.clone();
+                let (d, v) = (w.0, w.1);
+                let (d, v) = rt::blocking_scope(move || {
+                    let mut d = d;
+                    let mut v = v;
+                    d.tick(&at1, &c1, &mut v, unbound_prev);
+                    (d, v)
+                })
+                .await?;
+                w.0 = d;
+                w.1 = v;
+            }
+
+            // —— 阻塞段 2：参数签名 / 路由守卫 / 接口冲突 / 数据面 / 公网连通 ——
+            let net_purified = {
+                let at2 = Arc::clone(&at);
+                let c2 = cfg.clone();
+                let (data, netg, conflict) = (w.2, w.3, w.4);
+                let (conflict, data, netg, purified, route_fixed) = rt::blocking_scope(move || {
+                    sig::reapply_on_change(&c2);
+                    let route_fixed = c2.route_guard && crate::net::route_guard(&c2);
+                    let mut conflict = conflict;
+                    let mut data = data;
+                    let mut netg = netg;
+                    conflict.tick(&c2);
+                    data.tick(&at2, &c2);
+                    // 先取数据面结论再跑连通性巡检。这里传的是「有效抑制」：
+                    // 已刷配套固件时抑制无效自愈；未刷（或 auto 等待超时）自动
+                    // 回落，主机侧分级自愈照常运行，不会永久躺平。
+                    let suppressed = data.suppression_active(&c2);
+                    let purified = netg.tick(&at2, &c2, suppressed);
+                    (conflict, data, netg, purified, route_fixed)
+                })
+                .await?;
+                w.2 = data;
+                w.3 = netg;
+                w.4 = conflict;
+                if route_fixed {
+                    infof!(format_args!("已补齐默认设备路由"));
+                }
+                purified
+            };
+            if net_purified {
+                w.0.defer_after_external_purification();
+            }
+
+            // —— 阻塞段 3：AT 口看护（可能释放/改选句柄）——
+            {
+                let at3 = Arc::clone(&at);
+                let c3 = cfg.clone();
+                let port = w.5;
+                let (port, _at_stats) = rt::blocking_scope(move || {
+                    let mut port = port;
+                    port.release_on_change(&at3, &c3);
+                    port.reselect_if_down(&at3, &c3);
+                    let st = port.observe_exclusivity(&at3, &c3);
+                    (port, st)
+                })
+                .await?;
+                w.5 = port;
+            }
+
+            // —— SSH 转发巡检：不依赖 AT 句柄，内部再节流；关闭态零副作用 ——
+            if last_ssh.elapsed() >= SSHFWD_TICK {
+                last_ssh = tokio::time::Instant::now();
+                let c4 = cfg.clone();
+                let sshfwd = w.7;
+                w.7 = rt::blocking_scope(move || {
+                    let mut sshfwd = sshfwd;
+                    sshfwd.tick(&c4);
+                    sshfwd
+                })
+                .await?;
+            }
+        } else {
+            // 非 Present：复位所有巡检状态，避免模组恢复后带着旧的失败计数
+            // 立即触发自愈/重拨；不执行任何 shell、AT、路由或网络写操作。
+            w.0 = DialWatch::new();
+            w.1 = V6Watch::new();
+            w.2 = DataGuard::new();
+            w.3 = NetGuard::new();
+            w.4 = ConflictWatch::new();
+            if presence == crate::at::ModemPresence::PortMismatch {
+                // 仅做 AT 口看护：连续 3 轮确认配置口缺失后探测应答 AT 的
+                // Fibocom 候选口并写回 UCI，下一轮即可恢复 Present。
+                let at3 = Arc::clone(&at);
+                let c3 = cfg.clone();
+                let port = w.5;
+                w.5 = rt::blocking_scope(move || {
+                    let mut port = port;
+                    port.release_on_change(&at3, &c3);
+                    port.reselect_if_down(&at3, &c3);
+                    port
+                })
+                .await?;
+            } else {
+                // 模组缺席：释放可能残留的旧句柄（热拔后 tty fd 已失效），
+                // 避免同一 tty 路径重新枚举时复用死句柄；只在刚转为缺席时做一次。
+                if was_active {
+                    let at3 = Arc::clone(&at);
+                    rt::blocking_scope(move || at3.close()).await?;
+                }
+                w.5 = PortWatch::new();
+            }
         }
 
         // 加速标志在取走睡眠时长之后才清零，保证「事件 → 短睡眠」链路生效。
@@ -265,6 +357,7 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
         loop {
             if *sd_loop.borrow() {
                 hp_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                clear_modem_marker();
                 infof!(format_args!("巡检循环退出，fm350d 已优雅关闭"));
                 return Ok(());
             }

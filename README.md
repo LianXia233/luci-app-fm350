@@ -545,6 +545,7 @@ FM350 在 RNDIS+AT 模式下导出 7 个 ttyUSB（DIAG / GNSS / AT / MODEM / log
 | 2 | 锁获取上限 3 s（`AtHandle::with`） | API 请求限时拿锁，超时返回「AT 会话忙」明确错误，不再无限排队 |
 | 3 | CLI 读类转发超时 15 s（`cli.rs`） | daemon 无响应时快速回落本地直连，给出明确错误 |
 | 4 | rpcd 兜底 `timeout`（`fm350.uc`，读 20 s / 写 90 s） | 后端无论怎么卡，rpcd 单次调用最多占用该时长，Web 管理界面绝不被拖死 |
+| 5 | 无模组待机（`/tmp/fm350-modem-absent` + 守护门禁） | 无 Fibocom 串口时守护跳过拨号/路由守卫/自愈与 SSH 转发巡检；状态与网络接口由 rpcd 直接合成只读快照，其余 AT 依赖请求毫秒级失败，不 fork `timeout + nc`；热插拔或修改 AT 口后自动恢复 |
 
 rpcd 的 ucode 插件在 rpcd 主循环内同步执行 CLI——后端堵多久，LuCI 登录、
 session、uci 等全部 ubus 调用就堵多久（表现为整个 Web 界面瘫痪）。第 4 层是

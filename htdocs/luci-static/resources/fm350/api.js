@@ -102,7 +102,7 @@ function extract(key) {
 		if (r == null)
 			return { ok: false, error: _('后端无响应') };
 		if (r.ok === false)
-			return { ok: false, error: r.error || _('调用失败') };
+			return { ok: false, error: r.error || _('调用失败'), cause: r.cause };
 		if (key && r[key] != null)
 			return { ok: true, value: r[key] };
 		if (r.result != null)

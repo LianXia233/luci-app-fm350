@@ -75,6 +75,12 @@ const TMO_WRITE = 90;
 const BACKEND_DOWN_FLAG = '/tmp/fm350-backend-down';
 const BACKEND_DOWN_TTL = 15;
 
+/* 无模组待机标记：由 fm350d 在「配置 AT 口不存在且无 Fibocom 2cb7 串口」时
+ * 写入 /tmp。命中后 AT 依赖类请求直接毫秒级失败，不写临时文件、不 fork
+ * timeout/nc，避免无模组时几十个并发 LuCI 调用把 rpcd 同步通道拖死。
+ * 热插拔或重新配置 AT 口后由守护/配置写路径移除该标记。 */
+const NO_MODEM_FLAG = '/tmp/fm350-modem-absent';
+
 /* 读 RPC 配置：端口来自 UCI（fm350.main.api_port），缺省 8766。 */
 let _rpcPort = null;
 function rpcPort() {
@@ -330,6 +336,47 @@ function cache_put(key, raw) {
 	chmod_private(path);
 }
 
+/* 无模组待机时，/status 与 /net 直接由 ucode 合成只读快照（零子进程）：
+ * 状态页先展示「未检测到模组」而不是等待 nc/timeout 往返，整条 LuCI 的
+ * ubus 通道也不会被无模组页面拖慢。 */
+function no_modem_raw(method) {
+	if (method != 'status' && method != 'net')
+		return null;
+	let port = '/dev/ttyUSB1', iface = 'fm350', iface_v6 = 'fm350v6';
+	try {
+		const cursor = uci.cursor();
+		const p = cursor.get('fm350', 'main', 'at_port');
+		const i4 = cursor.get('fm350', 'main', 'iface');
+		const i6 = cursor.get('fm350', 'main', 'iface_v6');
+		if (p != null && p != '') port = '' + p;
+		if (i4 != null && i4 != '') iface = '' + i4;
+		if (i6 != null && i6 != '') iface_v6 = '' + i6;
+	} catch (e) { /* 无游标则用默认值 */ }
+	if (method == 'status')
+		return sprintf('%J', {
+			ok: true,
+			status: {
+				modem_present: false,
+				modem_state: 'absent',
+				at_port: port,
+				at_ready: false,
+				info: {},
+				signal: {},
+				pdp: {},
+				temperature: null,
+				reason: '模组未识别：配置的 AT 口 ' + port + ' 不存在，且未发现任何 Fibocom (2cb7) 串口。插件已进入无模组待机。'
+			}
+		});
+	return sprintf('%J', {
+		ok: true,
+		net: {
+			iface: iface, iface_v6: iface_v6, dev: null,
+			ipv4: [], ipv6: [], routes: [], up: false,
+			default4: false, default6: false, dns: [], dns6: []
+		}
+	});
+}
+
 /* 转发入口：可选存活门（gate）+ 可选读缓存（key）。
  *   gate=true  —— AT 依赖类：守护不在时立即报错，不发起 RPC；
  *   gate=false —— 守护无关类（ports / net / config / set）：照常执行；
@@ -337,6 +384,17 @@ function cache_put(key, raw) {
 function rpc_cached(method, params, to, key, gate) {
 	if (gate && !daemon_alive())
 		return { ok: false, error: '后端守护未运行：请执行 /etc/init.d/fm350d start，或检查插件是否完整安装' };
+	if (fs.readfile(NO_MODEM_FLAG) != null) {
+		const raw = no_modem_raw(method);
+		if (raw != null)
+			return { ok: true, raw: raw };
+		if (gate)
+			return {
+				ok: false,
+				cause: 'no-modem',
+				error: '未检测到 FM350 模组（配置的 AT 口不存在，且未发现 Fibocom 2cb7 串口）：插件处于无模组待机，已跳过该操作'
+			};
+	}
 	if (key != null) {
 		let c = cache_get(key);
 		if (c != null)
@@ -646,7 +704,13 @@ return {
 				if (!match(key, /^[a-z_][a-z0-9_]*$/))
 					return { ok: false, error: '键名不合法' };
 				/* 配置写完立刻清读缓存：改完配置的下一拍页面就能看到新值 */
-				return call_and_clear('set', { key: key, value: val }, TMO_WRITE, false);
+				let r = call_and_clear('set', { key: key, value: val }, TMO_WRITE, false);
+				/* 用户刚改了 AT 口：清掉无模组标记，让下一次状态查询立即按新口
+				 * 由 daemon 重新判定，而不是等下一轮巡检（最长 30 s）。 */
+				if (r.ok && key == 'at_port') {
+					try { fs.unlink(NO_MODEM_FLAG); } catch (e) { /* 不存在即目标态 */ }
+				}
+				return r;
 			}
 		}
 	},

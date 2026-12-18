@@ -548,6 +548,50 @@ pub fn reset_usb_device(tty_node: &str) -> Option<String> {
     Some(dev)
 }
 
+/// 插件运行期面对的 AT 端口形态。
+///
+/// 用于在「模组根本不在」时让守护与 API 明确进入无模组待机，而不是
+/// 反复尝试不存在的串口、扫描/改写宿主网络路由，拖慢整台路由器与 LuCI。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModemPresence {
+    /// 配置的 AT 口节点（含稳定标识解析后的节点）存在。
+    Present,
+    /// 配置的 AT 口不存在，但系统里确有 Fibocom(2cb7) 串口，属于端口漂移/配置失配。
+    PortMismatch,
+    /// 配置的 AT 口不存在，且系统里没有任何 Fibocom 串口：模组缺席。
+    Absent,
+}
+
+impl ModemPresence {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Present => "ready",
+            ModemPresence::PortMismatch => "port-mismatch",
+            Self::Absent => "absent",
+        }
+    }
+}
+
+/// 配置的 AT 口当前是否存在（自动解析 `usb-...` / by-id 稳定标识）。
+pub fn configured_port_exists(cfg: &Config) -> bool {
+    if std::fs::metadata(&cfg.at_port).is_ok() {
+        return true;
+    }
+    let resolved = resolve_stable(cfg, &cfg.at_port);
+    resolved != cfg.at_port && std::fs::metadata(&resolved).is_ok()
+}
+
+/// 轻量判定当前模组形态：只读 metadata + sysfs 枚举，不开串口、不 fork。
+pub fn modem_presence(cfg: &Config) -> ModemPresence {
+    if configured_port_exists(cfg) {
+        ModemPresence::Present
+    } else if any_fm350_present(cfg) {
+        ModemPresence::PortMismatch
+    } else {
+        ModemPresence::Absent
+    }
+}
+
 /// 系统里是否存在**任一**疑似 FM350 的候选口（不触碰 AT 数据）。
 ///
 /// 供 [`crate::api`] 的模组缺席预检使用：只做 sysfs 枚举，亚毫秒。
@@ -897,5 +941,25 @@ mod tests {
         assert_eq!(v[1].name, "ttyUSB0", "疑似 FM350 应排第二");
         assert_eq!(v[2].name, "ttyUSB2");
         assert_eq!(v[3].name, "ttyUSB3");
+    }
+    #[test]
+    fn modem_presence_detects_existing_port() {
+        let cfg = Config {
+            at_port: "/dev/null".into(),
+            ..Default::default()
+        };
+        assert_eq!(modem_presence(&cfg), ModemPresence::Present);
+    }
+
+    #[test]
+    fn modem_presence_absent_for_missing_port_without_fibocom() {
+        let cfg = Config {
+            at_port: "/dev/fm350-not-exist-presence".into(),
+            ..Default::default()
+        };
+        if any_fm350_present(&cfg) {
+            return; // 极少数带真实模组的开发机跳过
+        }
+        assert_eq!(modem_presence(&cfg), ModemPresence::Absent);
     }
 }

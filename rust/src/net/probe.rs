@@ -31,14 +31,18 @@ fn dev_usb_vid(name: &str) -> Option<String> {
     )
 }
 
-/// 探测数据通道网卡名：优先读驱动，其次按名称兜底。
+/// 探测数据通道网卡名。
 ///
-/// `data_dev=auto` 下可能同时命中多张 cdc_* 网卡（同机挂了别的 CDC 设备，
-/// 或同模组枚举出多个网络功能）：先按名字排序保证选择可复现，再优先挑
-/// USB VID 为 Fibocom 的那张。
+/// `data_dev=auto` 只接受 USB VID 为 Fibocom(2cb7) 的网卡：同机可能挂着
+/// 手机 USB 共享网络、其它厂商的 RNDIS/CDC 设备，甚至普通以太网口。旧实现
+/// 会退而选择任意 CDC 网卡或按 `eth2/eth3/wwan0/usb0` 猜名，导致无模组时
+/// 插件把宿主 WAN/LAN 网口当成 FM350 数据网卡，参与路由守卫/数据面自愈，
+/// 反而拖死路由器网络。明确配置 `data_dev` 时同样要求网卡确实存在，避免
+/// 对不存在的设备反复执行 `ip`/`uci` 命令。
 pub fn detect_dev(cfg: &Config) -> Option<String> {
     if cfg.data_dev != "auto" && !cfg.data_dev.is_empty() {
-        return Some(cfg.data_dev.clone());
+        let exists = fs::metadata(format!("/sys/class/net/{}", cfg.data_dev)).is_ok();
+        return exists.then(|| cfg.data_dev.clone());
     }
     let entries = fs::read_dir("/sys/class/net").ok()?;
     let mut candidates: Vec<String> = Vec::new();
@@ -52,28 +56,15 @@ pub fn detect_dev(cfg: &Config) -> Option<String> {
                     .to_string()
             })
             .unwrap_or_default();
-        if DATA_DRIVERS.iter().any(|d| driver.contains(d)) {
+        if DATA_DRIVERS.iter().any(|d| driver.contains(d))
+            && dev_usb_vid(&name).as_deref() == Some(FIBOCOM_VID)
+        {
             candidates.push(name);
         }
     }
-    if !candidates.is_empty() {
-        // readdir 顺序不稳定，排序保证同构环境行为可复现
-        candidates.sort();
-        if let Some(fib) = candidates
-            .iter()
-            .find(|n| dev_usb_vid(n).as_deref() == Some(FIBOCOM_VID))
-        {
-            return Some(fib.clone());
-        }
-        return Some(candidates.remove(0));
-    }
-    // 兜底：按常见名字猜测
-    for name in ["eth2", "eth3", "wwan0", "usb0"] {
-        if fs::metadata(format!("/sys/class/net/{}", name)).is_ok() {
-            return Some(name.to_string());
-        }
-    }
-    None
+    // readdir 顺序不稳定，排序保证同构环境行为可复现
+    candidates.sort();
+    candidates.into_iter().next()
 }
 
 // ---------------------------------------------------------------- 防火墙区
@@ -347,6 +338,27 @@ mod tests {
 
         // 同样的计数，但没有发过探测包：无法与空闲区分，不能判 stall。
         assert!(!data_plane_stalled(&prev, &prev));
+    }
+
+    #[test]
+    fn detect_dev_requires_existing_explicit_device() {
+        let cfg = Config {
+            data_dev: "fm350-test-nonexistent0".into(),
+            ..Default::default()
+        };
+        assert_eq!(detect_dev(&cfg), None);
+    }
+
+    #[test]
+    fn detect_dev_auto_does_not_guess_unrelated_eth2() {
+        let cfg = Config::default();
+        // 自动模式只认 Fibocom(2cb7) USB 网卡，不再按 eth2/eth3 等常见名猜测；
+        // CI/沙箱无模组时必须返回 None，不能把宿主网卡当成模组数据通道。
+        if std::path::Path::new("/sys/class/net/eth2").exists() {
+            let vid = dev_usb_vid("eth2");
+            assert_ne!(vid.as_deref(), Some(FIBOCOM_VID));
+        }
+        assert_eq!(detect_dev(&cfg), None);
     }
 
     #[test]

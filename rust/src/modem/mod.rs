@@ -105,6 +105,8 @@ pub struct Status {
     pub temperature: Option<Temperature>,
     pub at_port: String,
     pub at_ready: bool,
+    pub modem_present: bool,
+    pub modem_state: String,
 }
 
 pub fn status(at: &AtHandle, cfg: &Config) -> Status {
@@ -118,6 +120,8 @@ pub fn status(at: &AtHandle, cfg: &Config) -> Status {
         temperature: temp::temperature(at, cfg),
         at_port: cfg.at_port.clone(),
         at_ready: ready,
+        modem_present: true,
+        modem_state: "ready".into(),
     }
 }
 
