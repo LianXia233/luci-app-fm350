@@ -522,7 +522,12 @@ fn validate_value(key: &str, val: &str) -> Result<(), String> {
         // `AT+CGDCONT` / `AT+CGACT` / `AT+CGPADDR` 等命令；此前无校验，
         // 非法值（如 0、17、非数字）会一路下发给模组并在拨号阶段才失败，
         // 排查困难。这里在入口拦下，与其他数值字段保持一致。
-        "cid" if val.parse::<u32>().map(|n| !(1..=16).contains(&n)).unwrap_or(true) => {
+        "cid"
+            if val
+                .parse::<u32>()
+                .map(|n| !(1..=16).contains(&n))
+                .unwrap_or(true) =>
+        {
             Err(format!("cid『{}』非法：必须是 1-16 的整数", val))
         }
         "gateway_mode" if !matches!(val, "auto" | "static" | "off") => {
