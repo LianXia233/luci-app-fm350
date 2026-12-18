@@ -19,7 +19,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-fm350
 PKG_VERSION:=1.2.0
-PKG_RELEASE:=9
+PKG_RELEASE:=10
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=LianXia233
 PKG_BUILD_PARALLEL:=1
@@ -84,7 +84,7 @@ define Build/Compile
 	@echo "==> 编译 Rust 后端（target: $(RUST_TARGET)）"
 	cd $(CURDIR)/$(RUST_DIR) && \
 		$(RUST_LINKER_VAR)="$(TARGET_CROSS)gcc" \
-		$(CARGO) build --$(RUST_PROFILE) --target $(RUST_TARGET)
+		$(CARGO) build --locked --$(RUST_PROFILE) --target $(RUST_TARGET)
 	@test -f $(RUST_OUT) || (echo "Rust 产物缺失: $(RUST_OUT)" && exit 1)
 	@echo "==> 后端二进制: $(RUST_OUT)"
 	@if [ -n "$(TARGET_STRIP)" ] && [ -x "$(TARGET_STRIP)" ]; then \

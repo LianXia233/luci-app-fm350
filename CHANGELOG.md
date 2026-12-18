@@ -8,6 +8,36 @@
 - 新增 `firmware-29.24.02_F32_patched`（F32 修改版：USB/adb 三层修复、`fibocom_modem_at_app` 两处 FD 泄漏修复、`fm350-guard` / `fm350-diag`）
 - 文档：新增 `docs/RELEASE_NOTES_F32.md`，README 固件章节改为 F27 / F32 双线对照
 
+## 1.2.0-r10 (2026-12-18)
+
+全面修复审查发现的性能、安全、前端与 CI 问题；对外 AT/HTTP 接口保持兼容。
+
+### 性能
+
+- UCI 读取由每次约 42 次 `uci get` 改为单次 `uci show fm350.main` 解析；保存改为经 stdin 的单次 `uci batch`，并在失败时检查退出状态与 stderr。
+- 网络状态查询与接口配置的多条 shell 命令合并执行，减少每轮巡检的进程 fork；`uci_batch` 改为单个 `sh -c` 脚本。
+- AT 工作线程缓存已解析的稳定端口路径，不再每条 AT 命令都扫描 sysfs；端口独占占用扫描节流到 60 秒一次。
+- SSH 转发关闭态零 fork；短信归档时间改用 `libc::localtime_r`，不再每条短信 fork `date`；精简 URC 行切分与任务结束状态的分配。
+- release profile 启用 `opt-level="z"`、thin LTO、`codegen-units=1`、`panic="abort"` 与 strip，发布二进制体积约下降 11%（约 1.49 MB → 1.33 MB）。
+
+### 安全
+
+- 收紧只读 ACL：移除 `task_submit`、`task_cancel`、短信聚合写方法与 `/usr/sbin/fm350d` 的 `file exec`；新增只读短信方法 `sms_read`，只读账号仅可查看短信，不能发送、删除或改设置。
+- `/tmp` 下的 RPC 请求临时文件与读缓存文件收紧为 0600；缺少 busybox `timeout` 时退回 `nc -w`，避免 popen 永久挂住 rpcd。
+- 配置写入只接受已知键白名单，未知配置项直接拒绝；修正无 Tokio 上下文时 `async_runtime::spawn` 先占任务名额再报错的泄漏。
+
+### 前端与后端
+
+- ucode 写操作成功后统一清除读缓存，消除 `hangup`、锁频、制式/卡槽切换与设置保存后最长 6 秒的脏读。
+- 前端事件轮询仅在有订阅者且页面可见时启动，`pagehide` 或取消订阅后停止；`api.js` 的 `timeout()` 在 Promise settle 后清理定时器。
+- `/api/task/submit` 的 `kind=dial` 支持 `apn`/`pdp_type` 覆盖并落盘；前端 `api.dial()` 改为异步任务提交 + 短轮询，不再长时间占用 rpcd 同步代理阻塞 LuCI。
+- 短信归档指纹改用跨 Rust 版本稳定的 FNV-1a 64 位，并兼容读取、去重与删除升级前用 `DefaultHasher` 写入的旧归档文件。
+
+### 构建与 CI
+
+- CI 增加 `node scripts/test_network.js`、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`，并按 shebang 用 bash/sh/python/node 校验随包脚本语法；Makefile 的 `cargo build` 增加 `--locked`。
+- 修复全部 clippy 告警并执行 rustfmt；工作流注释与 Node.js 24 原生 action（checkout v7 / upload-artifact v7 / download-artifact v8）约束同步更新。
+
 ## 1.2.0-r9 (2026-11-27)
 
 设置页卡片标识修正，功能与接口不变。
