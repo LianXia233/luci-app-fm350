@@ -540,6 +540,11 @@ return {
 			'call': function(req) { return rpc_cached('events', { since: s(get_arg(req, 'since', '0')) }, null, null, false); }
 		},
 
+		/* 权威 NTP 时间状态（内存快照，无 AT 依赖、不缓存）；手动同步只投递
+		 * 一个立即同步标记，后台 task 1 秒内响应，接口本身立即返回。 */
+		'time': { 'call': function(req) { return rpc_cached('time', {}, null, null, false); } },
+		'time_sync': { 'call': function(req) { return rpc_cached('time/sync', {}, TMO_READ, null, false); } },
+
 		/* 读类：存活门 + 6s 缓存（LuCI 状态页轮询的主路径） */
 		'status': { 'call': function(req) { return rpc_cached('status', {}, null, 'status', true); } },
 		'info': { 'call': function(req) { return rpc_cached('info', {}, null, 'info', true); } },

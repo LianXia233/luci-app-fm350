@@ -142,47 +142,18 @@ fn resolve_path(number: &str) -> PathBuf {
     canonical
 }
 
-#[cfg(unix)]
-fn now_local() -> String {
-    // 直接 libc localtime_r：不再为每条发出的短信 fork 一次 busybox date。
-    unsafe {
-        let t = libc::time(std::ptr::null_mut());
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&t, &mut tm).is_null() {
-            return String::new();
-        }
-        format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-            tm.tm_year + 1900,
-            tm.tm_mon + 1,
-            tm.tm_mday,
-            tm.tm_hour,
-            tm.tm_min,
-            tm.tm_sec
-        )
-    }
-}
-
-#[cfg(not(unix))]
-fn now_local() -> String {
-    String::new()
-}
-
 /// 追加一条发出记录。失败不影响调用方主流程（发送结论已由模组确认）。
 pub fn record_sent(number: &str, content: &str) {
+    // 发出时间戳盖在权威时间源上（NTP 优先、失败回退设备时钟）：
+    // 已同步时是精确时间；未同步时仍标记 approximate，前端如实显示「近似」。
+    let time = crate::nettime::now_local_string();
+    let time_approx = !crate::nettime::is_synced();
     let rec = Record {
         direction: "sent".into(),
         number: number.to_string(),
         content: content.to_string(),
-        time: {
-            let t = now_local();
-            if t.is_empty() {
-                None
-            } else {
-                Some(t)
-            }
-        },
-        time_approx: true,
+        time: if time.is_empty() { None } else { Some(time) },
+        time_approx,
         fingerprint: fingerprint("sent", number, None, content),
     };
     let path = resolve_path(number);

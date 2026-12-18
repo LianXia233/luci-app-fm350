@@ -46,11 +46,18 @@ const JOB_CAP_MS: u64 = 95_000;
 /// 当前任务的起始时刻（unix 毫秒）；0 = 空闲。看门狗据此判定阻塞。
 static JOB_START_MS: AtomicU64 = AtomicU64::new(0);
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+/// 进程内单调毫秒（从首次调用起算，最小为 1，0 保留给「空闲」）。
+///
+/// 看门狗量的是**任务执行时长**，必须用单调时钟：NTP 校时会让墙上时间
+/// 向前/向后跳变，拿 `SystemTime::now()` 相减可能误判超时或永不超过。
+fn monotonic_ms() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_millis()
+        .min(u64::MAX as u128) as u64
+        + 1
 }
 
 /// 独占持有的端口与全部守卫状态（**只能**在 worker 线程内触碰）。
@@ -379,7 +386,7 @@ pub fn spawn() -> Worker {
                 let q = q2.pop();
                 // 已取消的等待者在 pop 内已被清理，取出的任务一律执行；
                 // 计时只覆盖执行段（排队耗时由队列统计回填）。
-                JOB_START_MS.store(now_ms(), Ordering::Relaxed);
+                JOB_START_MS.store(monotonic_ms(), Ordering::Relaxed);
                 let t0 = std::time::Instant::now();
                 q.job.run(&mut st);
                 let exec_ms = t0.elapsed().as_millis() as u64;
@@ -406,7 +413,7 @@ fn spawn_watchdog() {
         .spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(5));
             let start = JOB_START_MS.load(Ordering::Relaxed);
-            if start == 0 || now_ms() - start <= JOB_CAP_MS {
+            if start == 0 || monotonic_ms().saturating_sub(start) <= JOB_CAP_MS {
                 continue;
             }
             // 任务阻塞超过上限：先复位 USB（清 wedge），再退出自愈。

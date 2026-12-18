@@ -84,6 +84,21 @@ pub fn dispatch(
             ok(serde_json::json!({ "pong": true, "version": env!("CARGO_PKG_VERSION") }))
         }
 
+        // 权威时间源状态：只读内存快照，不碰 AT / UDP，秒回。
+        "/api/time" => ok(serde_json::json!({ "time": crate::nettime::status(cfg) })),
+        // 手动触发一次尽快同步：后台 task 在 1 秒内响应，接口本身立即返回。
+        "/api/time/sync" => {
+            if !cfg.ntp_enable {
+                err("NTP 时间同步已关闭，请先勾选启用并保存配置")
+            } else {
+                crate::nettime::request_sync();
+                ok(serde_json::json!({
+                    "scheduled": true,
+                    "time": crate::nettime::status(cfg),
+                }))
+            }
+        }
+
         "/api/config" => {
             if *method == Method::Post {
                 match crate::config::save(payload) {
@@ -950,6 +965,45 @@ mod tests {
         let mut q = HashMap::new();
         q.insert("args".to_string(), "20,6,3".to_string());
         assert_eq!(arg_list(&Json::Null, &q, "args"), vec!["20", "6", "3"]);
+    }
+
+    /// `/api/time` 必须秒回内存快照，且默认服务器列表与 NTP 开关正确暴露。
+    #[test]
+    fn time_endpoint_returns_authority_snapshot() {
+        let at = AtHandle::new();
+        let cfg = Config::default();
+        let j = dispatch(
+            &at,
+            &cfg,
+            &Method::Get,
+            "/api/time",
+            &empty_q(),
+            &Json::Null,
+        );
+        assert_eq!(j["ok"], Json::Bool(true));
+        let t = &j["time"];
+        assert!(t["nowMs"].as_u64().unwrap_or(0) > 1_700_000_000_000);
+        assert_eq!(t["enabled"], Json::Bool(true));
+        assert!(t["source"] == "ntp" || t["source"] == "device");
+        let servers = t["servers"].as_array().expect("servers 应为数组");
+        assert!(servers.iter().any(|v| v == "ntp.tencent.com"));
+        assert!(servers.iter().any(|v| v == "time.cloudflare.com"));
+        assert!(servers.iter().any(|v| v == "ntp.aliyun.com"));
+
+        let off = Config {
+            ntp_enable: false,
+            ..Default::default()
+        };
+        let j = dispatch(
+            &at,
+            &off,
+            &Method::Post,
+            "/api/time/sync",
+            &empty_q(),
+            &Json::Null,
+        );
+        assert_eq!(j["ok"], Json::Bool(false));
+        assert!(j["error"].as_str().unwrap_or("").contains("NTP"));
     }
 
     /// 模组缺席预检：沙箱环境无串口设备，默认配置必然命中「端口不存在且

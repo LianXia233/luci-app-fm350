@@ -17,7 +17,8 @@
 - **行尾强制 LF**：`.gitattributes` 已声明 `* text=auto eol=lf`，禁止提交 CRLF（CI 会逐文件检查 CR 计数）。
 - **更新日志同步**：任何进入 `main` 的功能、修复、样式或行为改动必须同步更新 `CHANGELOG.md`，并在需要时提升 `Makefile` 的 `PKG_RELEASE`。纯注释拼写、仅维护规则文档等不改运行时与渲染结果的改动可豁免，但提交说明仍要写清原因。
 - **版本一致性**：发版或提升版本时，以下引用必须一致：`Makefile` 的 `PKG_VERSION`、`rust/Cargo.toml` 的 `version`、`CHANGELOG.md` 对应小节，以及 `htdocs/luci-static/resources/fm350/compat.js` 的 `MT5700_UI_VERSION`（历史命名，沿用以免破坏缓存 key）。仅在代码注释里改版本号不算同步。
-- **CI 运行时约定**：GitHub Actions 一律使用 Node.js 24 原生版本：`actions/checkout@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8`；禁止回退到任何 Node 20 版本。改动 workflow 后必须通过 `static-checks` 中的行动作运行时检查。
+- **CI 运行时约定**：GitHub Actions 一律使用 Node.js 24 原生版本：`actions/checkout@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8`、`actions/cache/restore@v6` / `actions/cache/save@v6`；禁止回退到任何 Node 20 版本。改动 workflow 后必须通过 `static-checks` 中的行动作运行时检查。
+- **CI 缓存边界**：Release 用 `actions/cache/restore@v6` / `save@v6` 缓存持久化 OpenWrt SDK/feeds（键由两份 SDK `sha256sums` 派生），Rust 编译缓存由 `setup-rust-toolchain@v2` 的 `cache: true` 负责；缓存目录中严禁残留 `private-key.pem` / `key-build*`，`scripts/build-release.sh` 与 workflow 都必须保留清理和保存前校验。
 - **前端静态语法检查**：LuCI 模块允许顶层 `return view.extend(...)`，必须用 `vm.compileFunction` 检查，不能用 `node --check` 直接判脚本语法。
 
 ### 样式归属与缓存版本戳
@@ -97,7 +98,7 @@
 
 ### 必须守住的不变量
 
-- **测试全绿**：改动 `rust/` 后执行 `cargo test --locked --manifest-path rust/Cargo.toml`，0 失败。当前基线为 318 项通过；新增逻辑必须补单测，不得只靠手工验证。
+- **测试全绿**：改动 `rust/` 后执行 `cargo test --locked --manifest-path rust/Cargo.toml`，0 失败。当前基线为 326 项通过；新增逻辑必须补单测，不得只靠手工验证。
 - **零告警**：`cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings` 必须通过。确需抑制告警只允许精确到具体规则并写明理由，禁止整模块关闭。
 - **格式化**：本仓库已启用 `cargo fmt --manifest-path rust/Cargo.toml --check` 门禁，提交前必须通过。
 - **async 路径不得阻塞**：`async fn` 内禁止 `std::process::Command`、`std::fs::*`、`std::net::TcpStream`、`std::thread::sleep` 等同步/阻塞 API；确需同步依赖（`uci`、`/sys`、串口枚举等）时必须整段包进 `tokio::task::spawn_blocking` 并注释原因。
@@ -131,9 +132,11 @@ node scripts/test_network.js
 
 ## 五、时间口径与前端时间展示
 
-本仓库当前没有独立的权威 NTP/时间同步模块（与 `luci-app-mt5700` 不同），不要虚构 `nettime` 或把其规则当作本仓库现状。涉及时间时必须遵守：
+本仓库内置独立权威 NTP/时间同步模块 `rust/src/nettime.rs`（NTP v4 客户端，NTP 优先、失败回退设备时钟）：
 
-- 业务展示的时间戳（短信时间、日志时间等）优先使用后端返回的 epoch/原始时间文本；无法解析时显示占位（如「时间未知」），**禁止无参 `new Date()` 兜底伪造当前时间**（见 `fm350/parse.js`）。
-- 后端日志/URC 事件使用 `SystemTime::now()` 产生的系统时钟仅作为事件记录时间；如需基于“当前时刻”做业务判定（限时、按月统计等），先确认时间源与设备时区，并补单测覆盖时钟缺失/回退场景。
-- 间隔测量（超时、节流、速率、租约）用 `Instant` / `tokio::time` / 前端 `performance.now()`，不要用墙上时间相减。
-- 修改时间解析或展示链路后，复跑 `node scripts/test_network.js` 与相关 Rust 单测，不要在代码或日志里泄露设备时间以外的隐私信息。
+- **入口**：后端墙上时间统一调用 `crate::nettime::now_ms()` / `now_ts()` / `now_local_string()`；状态查询走 `nettime::status(&cfg)` / `/api/time`；手动同步走 `/api/time/sync`。禁止在业务代码里裸调 `SystemTime::now()` 或 `libc::time()`（`nettime.rs` 内部除外）。
+- **配置**：UCI `ntp_enable`（默认 1）、`ntp_servers`（默认 `ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com`）、`ntp_sync_interval`（60-86400 秒，默认 1800）；daemon 启动后台 task 立即同步一次并按周期校准，通过 shutdown watch 退出，不占 AT 口、不阻塞巡检。
+- **回退语义**：从未同步/同步失败时 `source="device"`、`synced=false`，业务时间回退设备时钟；曾成功后保留上次偏移量，失败只记录 `lastError`，超过两个周期标 `stale`。短信发件归档在已同步时写 `time_approx=false`，未同步或历史记录仍为 `true`。
+- **间隔与超时**：超时、节流、速率、租约、AT 看门狗等耗时测量一律用 `Instant` / `tokio::time::Instant` / 前端 `performance.now()`，禁止用墙上时间相减（NTP 校时会跳变）。
+- **前端展示**：只格式化后端返回的 epoch/原始时间文本；无法解析时显示占位（如「时间未知」），**禁止无参 `new Date()` 兜底伪造当前时间**（见 `fm350/parse.js` 与设置页 `fmtBackendTime(ms)`）。
+- 修改时间解析、NTP 配置或展示链路后，复跑 `cargo test`、`node scripts/test_network.js` 与相关前端语法检查；测试覆盖回退、坏包拒收、偏移计算与本地 UDP 端到端，不要在代码或日志里泄露设备时间以外的隐私信息。

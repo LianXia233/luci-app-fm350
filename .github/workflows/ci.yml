@@ -54,7 +54,8 @@ jobs:
         # 只检查 uses: 行，注释里的历史版本号不参与匹配。
         run: |
           set -euo pipefail
-          old='((checkout|setup-node|cache)@v[1-6]|download-artifact@v[1-7]|upload-artifact@v[1-6]|setup-python@v[1-5]|setup-go@v[1-5]|github-script@v[1-7])'
+          # cache@v5+/restore@v5+/save@v5+ 为 Node24；仅拦截旧主版本。
+          old='((checkout|setup-node)@v[1-6]|cache(@v[1-4]|/(restore|save)@v[1-4])|download-artifact@v[1-7]|upload-artifact@v[1-6]|setup-python@v[1-5]|setup-go@v[1-5]|github-script@v[1-7])'
           bad=0
           for f in $(git ls-files '.github/workflows/*.yml' '.github/workflows/*.yaml'); do
             hits="$(grep -nE "^[[:space:]]*-[[:space:]]*uses:[[:space:]]*actions/${old}([[:space:]]|$)" "${f}" || true)"

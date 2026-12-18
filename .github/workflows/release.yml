@@ -16,7 +16,7 @@ permissions:
 
 # 发布不能被打断：中途取消会留下半个 Release。同一 workflow 串行执行。
 # Action runtime 统一使用 Node.js 24 版本：checkout@v7 / download-artifact@v8 /
-# upload-artifact@v7；禁止回退到 Node 20 版本。
+# upload-artifact@v7 / cache restore+save@v6；禁止回退到 Node 20 版本。
 concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -26,6 +26,12 @@ jobs:
     runs-on: ubuntu-24.04
     # 双 SDK（SNAPSHOT→apk + 24.10.3→ipk）下载与编译耗时更长，超时放宽到 300 分钟
     timeout-minutes: 300
+    env:
+      # 与 scripts/build-release.sh 默认值保持一致；计算缓存键与构建共用
+      FM350_SDK_SNAPSHOT: https://downloads.immortalwrt.org/snapshots/targets/mediatek/filogic
+      FM350_SDK_2410: https://downloads.immortalwrt.org/releases/24.10.3/targets/mediatek/filogic
+      # GitHub 托管 ubuntu-24.04 runner 的缓存目录（actions/cache 与脚本共用）
+      FM350_CACHE_DIR: /home/runner/.cache/fm350
     steps:
       - uses: actions/checkout@v7
 
@@ -61,6 +67,36 @@ jobs:
             || { echo "::error::CHANGELOG.md 缺少 ${version}-r${release} 段落"; exit 1; }
           echo "版本与文档检查通过：${version}-r${release}"
 
+      - name: 计算 OpenWrt SDK 缓存键
+        # 以两份 SDK 的 sha256sums 中对应 archive 行的联合哈希作为键：
+        # 快照更新/文件名更换会自动换 key；旧 key 缓存不会误用旧 SDK。
+        id: sdk-key
+        run: |
+          set -euo pipefail
+          fetch_sig_line() {
+            local base="$1" sums name line
+            sums="$(curl -fsSL "${base}/sha256sums")"
+            name="$(printf '%s\n' "${sums}" | awk '/immortalwrt-sdk-.*Linux-x86_64\.tar\.zst$/ { print $2; exit }' | sed 's/^\*//')"
+            [ -n "${name}" ] || { echo "::error::无法从 ${base}/sha256sums 解析 SDK 包名" >&2; exit 1; }
+            line="$(printf '%s\n' "${sums}" | awk -v f="${name}" '$2==f || $2=="*"f { print $0; exit }')"
+            [ -n "${line}" ] || { echo "::error::无法从 ${base}/sha256sums 取得 ${name} 的校验行" >&2; exit 1; }
+            printf '%s' "${line}"
+          }
+          s1="$(fetch_sig_line "${FM350_SDK_SNAPSHOT}")"
+          s2="$(fetch_sig_line "${FM350_SDK_2410}")"
+          key="fm350-sdk-v1-$(printf '%s\n%s\n' "${s1}" "${s2}" | sha256sum | awk '{print $1}' | cut -c1-32)"
+          echo "key=${key}" >> "${GITHUB_OUTPUT}"
+          echo "OpenWrt SDK 缓存键：${key}"
+
+      - name: 恢复 OpenWrt SDK 缓存
+        # 只缓存持久化 SDK 树（含 feeds）；Rust 编译缓存由 setup-rust-toolchain
+        # 的 cache: true（Swatinem/rust-cache，Node24）负责，两者互不重复。
+        id: sdk-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.FM350_CACHE_DIR }}/sdk
+          key: ${{ steps.sdk-key.outputs.key }}
+
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: stable
@@ -87,6 +123,30 @@ jobs:
           FM350_WORK_DIR: ${{ runner.temp }}/fm350-release-sdk
           FM350_APK_SIGNING_KEY: ${{ secrets.FM350_APK_SIGNING_KEY }}
         run: ./scripts/build-release.sh
+
+      - name: 校验 SDK 缓存不含签名密钥
+        # 缓存前硬性检查：注入 SDK 的 apk 私钥 / ipk usign 密钥绝不能进入
+        # GitHub Actions cache（脚本已清理，这里做独立兜底断言）。
+        if: success()
+        run: |
+          set -euo pipefail
+          cache_dir="${FM350_CACHE_DIR}/sdk"
+          [ -d "${cache_dir}" ] || { echo "::error::SDK 缓存目录不存在：${cache_dir}"; exit 1; }
+          leaked="$(find "${cache_dir}" -type f \( -name 'private-key.pem' -o -name 'key-build' -o -name 'key-build.pub' \) -print)"
+          if [ -n "${leaked}" ]; then
+            printf '%s\n' "${leaked}" >&2
+            echo "::error::SDK 缓存中发现签名密钥，拒绝保存缓存"
+            exit 1
+          fi
+          echo "SDK 缓存安全检查通过（无签名私钥）"
+
+      - name: 保存 OpenWrt SDK 缓存
+        # 首次未命中时构建成功后保存；命中时无需重复上传。
+        if: success() && steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.FM350_CACHE_DIR }}/sdk
+          key: ${{ steps.sdk-key.outputs.key }}
 
       # upload-artifact 的 v5 仍声明 node20，必须到 v6 才是 node24。
       # v6 起同名 artifact 不允许多次上传，本 job 每次发布只上传一次，

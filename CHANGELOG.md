@@ -2,6 +2,17 @@
 
 本项目遵循语义化版本号。
 
+## 1.2.0-r21 (2026-12-19)
+
+权威 NTP 时间同步与 CI 缓存优化：
+
+- 新增独立权威时间源模块 `rust/src/nettime.rs`：实现 NTP v4 客户端（UDP 48 字节报文、T1/T2/T3/T4 偏差与往返时延计算），校验 mode/版本/LI/stratum/KoD、originate 回显与零时间戳，支持多服务器顺序回退与 DNS/收发超时；默认服务器为 `ntp.tencent.com`、`time.cloudflare.com`、`ntp.aliyun.com`。
+- daemon 启动独立后台同步 task（启动立即同步一次，默认每 1800 秒校准，随退出信号结束），不触碰 AT 口、不阻塞拨号与巡检；未同步或全部失败时如实回退设备时钟，已成功过则保留上次偏移并用 `stale` 标记过期状态。
+- 后端墙上时间统一收敛到 `nettime`：短信发件归档（已同步时精确时间、未同步标注近似）、事件总线 `atMs` 与序号基线、URC 最近事件时间、异步任务时间戳、SSH 转发更新时间；AT 看门狗改用进程内单调时钟，避免 NTP 校时跳变误判超时。
+- 新增 `/api/time` 状态查询与 `/api/time/sync` 手动同步（rpcd 方法 `time` / `time_sync` + ACL 授权）；设置页新增「时间同步（NTP）」区块，支持开关、服务器列表、同步周期、实时状态与手动同步按钮。
+- 优化 CI 发版缓存：Release 使用 Node24 版 `actions/cache/restore@v6` / `save@v6`，以两份 OpenWrt SDK `sha256sums` 的 archive 行联合哈希作为动态键缓存 `~/.cache/fm350/sdk`；`scripts/build-release.sh` 按 SDK sig 校验并复用 SDK 与已安装 feeds，每次强制清理旧包构建产物与源码副本，失败/退出时自动清理签名私钥，workflow 保存缓存前再次断言不含 `private-key.pem` / `key-build*`；Rust 编译缓存继续由 `setup-rust-toolchain@v2` 的 `cache: true` 提供。
+- 同步更新 `ci.yml` 的 Node24 action 静态门禁（允许 `cache@v5+/restore@v5+/save@v5+`，继续拦截旧版本）与 `AGENTS.md` 时间口径/CI 缓存规范。
+
 ## 1.2.0-r20 (2026-12-18)
 
 移动端 UI 与维护规范优化：

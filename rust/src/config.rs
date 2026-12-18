@@ -130,6 +130,16 @@ pub struct Config {
     pub sshfwd_lan_port: u16,
     /// adb forward 本地端口（127.0.0.1 → 模组 22）。
     pub sshfwd_fwd_port: u16,
+    /// 权威 NTP 时间同步开关（默认开启）。
+    ///
+    /// 开启后 daemon 后台任务按 `ntp_sync_interval` 周期向 `ntp_servers`
+    /// 发起 NTP v4 查询，维护全局时钟偏移；失败时保留上次成功偏移并回退
+    /// 设备时钟，不阻塞主巡检。模块见 `crate::nettime`。
+    pub ntp_enable: bool,
+    /// NTP 服务器列表（逗号分隔，按顺序尝试，最多 8 个）。
+    pub ntp_servers: String,
+    /// NTP 同步周期（秒，60-86400）。
+    pub ntp_sync_interval: u64,
 }
 
 impl Default for Config {
@@ -177,6 +187,9 @@ impl Default for Config {
             sshfwd_enable: false,
             sshfwd_lan_port: 2222,
             sshfwd_fwd_port: 2223,
+            ntp_enable: true,
+            ntp_servers: crate::nettime::DEFAULT_SERVERS.into(),
+            ntp_sync_interval: 1800,
         }
     }
 }
@@ -284,6 +297,9 @@ pub fn load() -> Config {
         sshfwd_enable: opt_bool("sshfwd_enable", d.sshfwd_enable),
         sshfwd_lan_port: opt_num("sshfwd_lan_port", u64::from(d.sshfwd_lan_port)) as u16,
         sshfwd_fwd_port: opt_num("sshfwd_fwd_port", u64::from(d.sshfwd_fwd_port)) as u16,
+        ntp_enable: opt_bool("ntp_enable", d.ntp_enable),
+        ntp_servers: opt_str("ntp_servers", &d.ntp_servers),
+        ntp_sync_interval: opt_num("ntp_sync_interval", d.ntp_sync_interval),
     }
 }
 
@@ -416,6 +432,9 @@ fn validate_value(key: &str, val: &str) -> Result<(), String> {
         "net_guard",
         "net_guard_rounds",
         "netmask",
+        "ntp_enable",
+        "ntp_servers",
+        "ntp_sync_interval",
         "password",
         "pdp_type",
         "poll_interval",
@@ -552,6 +571,25 @@ fn validate_value(key: &str, val: &str) -> Result<(), String> {
                 val
             ))
         }
+        "ntp_servers" => {
+            crate::nettime::validate_servers(val).map_err(|e| format!("NTP 服务器配置非法：{}", e))
+        }
+        "ntp_sync_interval"
+            if val
+                .parse::<u64>()
+                .map(|n| {
+                    !(crate::nettime::MIN_SYNC_INTERVAL..=crate::nettime::MAX_SYNC_INTERVAL)
+                        .contains(&n)
+                })
+                .unwrap_or(true) =>
+        {
+            Err(format!(
+                "NTP 同步周期『{}』非法：必须是 {}-{} 的整数秒",
+                val,
+                crate::nettime::MIN_SYNC_INTERVAL,
+                crate::nettime::MAX_SYNC_INTERVAL
+            ))
+        }
         _ => Ok(()),
     }
 }
@@ -616,6 +654,14 @@ mod tests {
         assert_eq!(c.dns4_secondary, "223.5.5.5");
         assert_eq!(c.dns6_primary, "2402:4e00::");
         assert_eq!(c.dns6_secondary, "2400:3200::1");
+
+        // 权威 NTP 默认开启且使用需求指定的三台服务器
+        assert!(c.ntp_enable);
+        assert_eq!(
+            c.ntp_servers,
+            "ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com"
+        );
+        assert_eq!(c.ntp_sync_interval, 1800);
     }
 
     #[test]
@@ -647,6 +693,25 @@ mod tests {
         // batch 引用后经同一解析器还原，保证写读一致
         let q = uci_quote("a'b c");
         assert_eq!(parse_uci_value(&q), "a'b c");
+    }
+
+    #[test]
+    fn ntp_config_validation_rejects_bad_values() {
+        assert!(validate_value(
+            "ntp_servers",
+            "ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com"
+        )
+        .is_ok());
+        assert!(validate_value("ntp_servers", "").is_err());
+        assert!(validate_value("ntp_servers", "bad host").is_err());
+        assert!(validate_value("ntp_servers", "host:0").is_err());
+        assert!(validate_value("ntp_sync_interval", "60").is_ok());
+        assert!(validate_value("ntp_sync_interval", "86400").is_ok());
+        assert!(validate_value("ntp_sync_interval", "59").is_err());
+        assert!(validate_value("ntp_sync_interval", "86401").is_err());
+        assert!(validate_value("ntp_sync_interval", "abc").is_err());
+        assert!(validate_value("ntp_enable", "0").is_ok());
+        assert!(validate_value("ntp_enable", "1").is_ok());
     }
 
     #[test]
@@ -701,6 +766,13 @@ mod tests {
             ("gateway_mode", "static"),
             ("v6_mode", "dhcpv6"),
             ("v6_mode", "off"),
+            ("ntp_enable", "1"),
+            (
+                "ntp_servers",
+                "ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com",
+            ),
+            ("ntp_sync_interval", "60"),
+            ("ntp_sync_interval", "86400"),
         ] {
             assert!(
                 validate_value(k, v).is_ok(),

@@ -35,7 +35,7 @@
 
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 
@@ -101,10 +101,7 @@ pub fn snapshot() -> serde_json::Value {
 }
 
 fn now_ts() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    crate::nettime::now_ts()
 }
 
 /// SSH 转发巡检器。每轮主循环调用 [`tick`]，内部自行节流。

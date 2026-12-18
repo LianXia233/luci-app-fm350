@@ -200,6 +200,9 @@ return baseclass.extend({
 	cell: wrap(OBJ, 'cell', [], 'cell'),
 	lock: wrap(OBJ, 'lock', [], 'lock'),
 	config: wrap(OBJ, 'config', [], 'config'),
+	/* 权威时间源状态（NTP 优先，失败回退设备时钟）与手动触发同步 */
+	time: wrap(OBJ, 'time', [], 'time'),
+	timeSync: wrap(OBJ, 'time_sync', [], 'time'),
 	/* 候选 AT 口：key 传 null，保留整包（ports/current/idle_ttl/stats） */
 	ports: wrap(OBJ, 'ports', [ 'probe' ], null),
 

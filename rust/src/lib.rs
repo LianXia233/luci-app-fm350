@@ -46,6 +46,7 @@ pub mod imei;
 pub mod log;
 pub mod modem;
 pub mod net;
+pub mod nettime;
 pub mod rpc;
 pub mod rt;
 pub mod sms;

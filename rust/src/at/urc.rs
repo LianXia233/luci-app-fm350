@@ -22,7 +22,6 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 事件队列容量。满员丢最旧（EIF 是加速信号，堆积本身说明消费端停滞）。
 const QUEUE_CAP: usize = 64;
@@ -223,10 +222,7 @@ static STATE: Mutex<GtState> = Mutex::new(GtState {
 });
 
 fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    crate::nettime::now_ts()
 }
 
 /// 把一行已判定的 URC 事件入队并更新状态。

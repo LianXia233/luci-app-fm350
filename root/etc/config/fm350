@@ -59,3 +59,9 @@ config main 'main'
 	option sshfwd_enable '0'
 	option sshfwd_lan_port '2222'
 	option sshfwd_fwd_port '2223'
+
+# 权威 NTP 时间同步：独立后台 task，按周期校准时钟偏移；短信发件时间、
+# 事件与任务时间戳均以此为准。未同步/失败时如实回退设备时钟。
+option ntp_enable '1'
+option ntp_servers 'ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com'
+option ntp_sync_interval '1800'

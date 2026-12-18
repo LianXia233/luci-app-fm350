@@ -47,6 +47,25 @@ fixed_pub_key="${repo_dir}/keys/fm350-package-signing.pem"
 sdk_snapshot="${FM350_SDK_SNAPSHOT:-https://downloads.immortalwrt.org/snapshots/targets/mediatek/filogic}"
 sdk_2410="${FM350_SDK_2410:-https://downloads.immortalwrt.org/releases/24.10.3/targets/mediatek/filogic}"
 
+# 持久化 SDK / feeds 缓存目录：默认放在用户 cache 下，位于仓库与 work_dir
+# 之外，避免被 cp -a 复制进 SDK 包源码，也方便 CI 用 actions/cache 按
+# SDK sha256 缓存。缓存里绝不允许残留签名私钥（trap 与 build_one 末尾双保险）。
+cache_root="${FM350_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/fm350}"
+sdk_cache_root="${cache_root}/sdk"
+signing_priv=""
+derived_pub=""
+active_sdk_dir=""
+
+cleanup_secrets() {
+	rm -f "${signing_priv:-}" "${derived_pub:-}" 2>/dev/null || true
+	for d in "${sdk_cache_root}" "${active_sdk_dir:-}"; do
+		[ -n "${d}" ] || continue
+		find "${d}" -maxdepth 4 -type f \( -name 'private-key.pem' -o -name 'key-build' -o -name 'key-build.pub' \) -delete 2>/dev/null || true
+	done
+}
+trap cleanup_secrets EXIT
+trap 'cleanup_secrets; exit 130' INT TERM
+
 step() { printf '\n==> %s\n' "$*"; }
 fail() { printf '::error::%s\n' "$*" >&2; exit 1; }
 note() { printf '    %s\n' "$*"; }
@@ -120,43 +139,63 @@ note "$(file -b "${prebuilt_bin}") / $(wc -c <"${prebuilt_bin}") bytes"
 # 每个格式独立下载/解压 SDK 并在其中编译；产物与断言按格式分别执行。
 build_one() {
 	local name="$1" sdk_base="$2" fmt="$3"
-	local sdk_work="${work_dir}/${name}" archive="" sdk_dir="" found=""
+	local sdk_work="${work_dir}/${name}" sdk_cache="${sdk_cache_root}/${name}"
+	local archive="" sdk_dir="" found="" archive_sig="" sdk_sig="" feeds_stamp=""
 	local pkg_roots="" pkg_root_count=0 checked=0 pairs="" src_rel packed_rel src packed
 
 	step "[${name}] 构建 ${fmt}（SDK 源：${sdk_base}）"
 	mkdir -p "${sdk_work}"
 	cd "${sdk_work}"
 
-	# ---- 取 SDK
+	# ---- 取 SDK 校验信息（同名不同内容也会换缓存 sig）
 	archive=""
 	if curl -fsSLO "${sdk_base}/sha256sums"; then
 		archive="$(awk '/immortalwrt-sdk-.*Linux-x86_64\.tar\.zst$/ { print $2; exit }' sha256sums | sed 's/^\*//')"
 	fi
 	[ -n "${archive}" ] || fail "无法从 ${sdk_base}/sha256sums 解析出 SDK 包名"
-	note "SDK 包名: ${archive}"
+	archive_sig="$(awk -v f="${archive}" '$2==f || $2=="*"f { print $1; exit }' sha256sums || true)"
+	[ -n "${archive_sig}" ] || fail "无法从 ${sdk_base}/sha256sums 取得 ${archive} 的 sha256"
+	sdk_sig="$(printf '%s %s' "${archive_sig}" "${archive}" | sha256sum | awk '{ print $1 }')"
+	note "SDK 包名: ${archive}（sig ${sdk_sig:0:16}…）"
 
+	# ---- 复用持久化 SDK 缓存（stamp 不匹配则清空重下，防快照更新后用旧 SDK）
 	sdk_dir=""
-	if [ -d sdk ]; then
-		sdk_dir="$(find sdk -maxdepth 1 -mindepth 1 -type d -name 'immortalwrt-sdk-*' | head -n 1 || true)"
+	cache_ok=0
+	if [ -d "${sdk_cache}" ]; then
+		sdk_dir="$(find "${sdk_cache}" -maxdepth 1 -mindepth 1 -type d -name 'immortalwrt-sdk-*' | head -n 1 || true)"
+		if [ -n "${sdk_dir}" ] && [ -d "${sdk_dir}/scripts" ] \
+			&& [ -f "${sdk_cache}/.fm350-sdk-stamp" ] \
+			&& [ "$(cat "${sdk_cache}/.fm350-sdk-stamp")" = "${sdk_sig}" ]; then
+			cache_ok=1
+		fi
 	fi
 
-	if [ -z "${sdk_dir}" ]; then
+	if [ "${cache_ok}" = "1" ]; then
+		step "[${name}] SDK 缓存命中（跳过下载/解压）"
+		rm -f "${sdk_dir}/private-key.pem" "${sdk_dir}/key-build" "${sdk_dir}/key-build.pub"
+	else
+		if [ -d "${sdk_cache}" ]; then
+			step "[${name}] SDK 缓存未命中或版本已变化，清理旧缓存"
+			rm -rf "${sdk_cache}"
+		fi
+		mkdir -p "${sdk_cache}"
 		step "[${name}] 下载 SDK（约 450 MB）"
 		[ -f "${archive}" ] || curl -fL --retry 5 --retry-delay 3 -o "${archive}" "${sdk_base}/${archive}"
 		step "[${name}] 校验 SDK sha256"
 		grep "[ *]${archive}\$" sha256sums | sha256sum -c - || fail "SDK sha256 校验失败"
 		step "[${name}] 解压 SDK（约 3 GB，耗时最长的一步）"
-		rm -rf sdk
-		mkdir sdk
-		tar --zstd -xf "${archive}" -C sdk
-		sdk_dir="$(find sdk -maxdepth 1 -mindepth 1 -type d -name 'immortalwrt-sdk-*' | head -n 1)"
+		tar --zstd -xf "${archive}" -C "${sdk_cache}"
+		sdk_dir="$(find "${sdk_cache}" -maxdepth 1 -mindepth 1 -type d -name 'immortalwrt-sdk-*' | head -n 1 || true)"
 		rm -f "${archive}"
+		[ -n "${sdk_dir}" ] || fail "解压后未找到 SDK 目录"
+		printf '%s\n' "${sdk_sig}" > "${sdk_cache}/.fm350-sdk-stamp"
 	fi
 
 	[ -n "${sdk_dir}" ] || fail "解压后未找到 SDK 目录"
 	sdk_dir="$(cd "${sdk_dir}" && pwd)"
+	active_sdk_dir="${sdk_dir}"
 	[ -d "${sdk_dir}/scripts" ] || fail "SDK 目录结构异常：${sdk_dir}"
-	note "SDK 目录: ${sdk_dir}"
+	note "SDK 目录: ${sdk_dir}（缓存根：${sdk_cache_root}）"
 
 	# ---- 注入固定 apk 签名私钥（仅 apk SDK；ipk SDK 用 usign key-build，无此机制）
 	# OpenWrt SDK 的 $(BUILD_KEY_APK_SEC) 目标只在 private-key.pem 不存在时
@@ -184,9 +223,24 @@ build_one() {
 	# ---- feeds 与配置
 	cd "${sdk_dir}"
 
-	step "[${name}] 更新 feeds（首次克隆，约数分钟）"
-	./scripts/feeds update -a
-	./scripts/feeds install luci-base
+	feeds_stamp="${sdk_dir}/.fm350-feeds-stamp"
+	if [ -d "${sdk_dir}/feeds/luci" ] && [ -d "${sdk_dir}/package/feeds/luci/luci-base" ] \
+		&& [ -f "${feeds_stamp}" ] && [ "$(cat "${feeds_stamp}")" = "${sdk_sig}" ]; then
+		step "[${name}] feeds 缓存命中（跳过 update/install）"
+	else
+		step "[${name}] 更新 feeds（首次克隆，约数分钟）"
+		./scripts/feeds update -a
+		./scripts/feeds install luci-base
+		printf '%s\n' "${sdk_sig}" > "${feeds_stamp}"
+	fi
+
+	# 清理本包上次打包残留：SDK 缓存只复用工具链与 feeds，绝不复用旧包
+	# （否则 PKG_RELEASE 提升后 bin/ 里的旧版本可能被误收集，或 .built
+	# 时间戳让 make 跳过重新安装改动过的文件）。
+	rm -f "${sdk_dir}"/bin/targets/*/*/packages/"${pkg_name}"* 2>/dev/null || true
+	find "${sdk_dir}/bin" -type f \( -name "${pkg_name}-*" -o -name "${pkg_name}_*" \) -delete 2>/dev/null || true
+	find "${sdk_dir}/build_dir" -type d -name "${pkg_name}*" -prune -exec rm -rf {} + 2>/dev/null || true
+	find "${sdk_dir}/staging_dir" -type f -name ".${pkg_name}*" -delete 2>/dev/null || true
 
 	step "[${name}] 写入最小 .config 并 defconfig"
 	cat > .config <<EOF
@@ -291,6 +345,11 @@ EOF
 			fail "[${name}] SDK 未派生 public-key.pem，固定签名密钥未生效"
 		fi
 	fi
+
+	# ---- 清掉注入的签名密钥与源码副本，保证缓存目录可直接被 CI 缓存
+	rm -f "${sdk_dir}/private-key.pem" "${sdk_dir}/key-build" "${sdk_dir}/key-build.pub"
+	rm -rf "${sdk_dir:?}/package/${pkg_name}"
+	active_sdk_dir=""
 }
 
 # ---------------------------------------------------------------- 固定签名密钥校验

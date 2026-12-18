@@ -54,6 +54,7 @@ const WRITE_PATHS: &[&str] = &[
     "/api/modexec",
     "/api/sshfwd/exec",
     "/api/sshfwd/bootstrap",
+    "/api/time/sync",
 ];
 
 /// 计算一个请求的预算。

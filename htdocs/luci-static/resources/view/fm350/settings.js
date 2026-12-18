@@ -32,6 +32,61 @@ function notify(res, okMsg) {
 	api.notify(res, okMsg);
 }
 
+/* 权威时间展示：只格式化后端 epoch（/api/time 返回），不拿浏览器时钟当时间源。 */
+function fmtBackendTime(ms) {
+	if (typeof ms !== 'number' || !isFinite(ms) || ms <= 0)
+		return '-';
+	var d = new Date(ms);
+	if (isNaN(d.getTime()))
+		return '-';
+	function p2(n) { return n < 10 ? '0' + n : '' + n; }
+	return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' '
+		+ p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+}
+
+function fmtOffsetMs(v) {
+	if (typeof v !== 'number' || !isFinite(v))
+		return '-';
+	return (v >= 0 ? '+' : '') + v.toFixed(1) + ' ms';
+}
+
+function ntpStatusNode(t) {
+	t = t || {};
+	var synced = t.synced === true;
+	var enabled = t.enabled !== false;
+	var warn = !synced && enabled;
+	var title = synced
+		? (_('NTP 已同步') + (t.stale ? _('（结果已过期，正在重试）') : ''))
+		: (enabled ? _('尚未同步（当前回退设备时钟）') : _('NTP 同步已关闭（当前使用设备时钟）'));
+	if (enabled && t.syncing && !synced)
+		title = _('正在同步 NTP 时间…');
+	var parts = [
+		_('当前时间：') + fmtBackendTime(t.nowMs),
+		_('时间来源：') + (t.source === 'ntp' ? 'NTP' : _('设备时钟'))
+	];
+	if (synced) {
+		parts.push(_('服务器：') + (t.server || '-'));
+		parts.push(_('偏差：') + fmtOffsetMs(t.offsetMs));
+		parts.push(_('往返：') + (typeof t.rttMs === 'number' ? t.rttMs.toFixed(1) + ' ms' : '-'));
+		parts.push(_('层级：') + (t.stratum || '-'));
+		parts.push(_('最近同步：') + fmtBackendTime(t.lastSyncAtMs));
+	}
+	if (t.lastError)
+		parts.push(_('最近错误：') + t.lastError);
+	return E('div', { 'class': 'fm350-hold-badge' + (warn || t.lastError ? ' is-warn' : '') },
+		[ E('strong', {}, title), E('br'), parts.join(' ｜ ') ]);
+}
+
+function updateNtpStatusNode(t) {
+	if (typeof document === 'undefined')
+		return;
+	var node = document.querySelector('[id$="-_ntp_status"]');
+	if (!node)
+		return;
+	node.innerHTML = '';
+	node.appendChild(ntpStatusNode(t));
+}
+
 /* ---------------- 移动网络二态开关 ---------------- */
 function cfunLevel(raw) {
 	if (typeof raw !== 'string')
@@ -221,6 +276,16 @@ var SVG_ICONS = {
 				<rect x="5" y="5" width="14" height="14" rx="2.5"/>
 				<rect class="fm350-anim-chip-die" x="9" y="9" width="6" height="6" rx="1" fill="currentColor" fill-opacity="0.15"/>
 				<path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" stroke-linecap="round"/>
+			</svg>
+		`);
+	},
+	// 权威时间：时钟表盘与指针
+	clock: function(cls) {
+		return parseSvg(`
+			<svg class="fm350-svg-icon ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+				<circle cx="12" cy="12" r="9.2"/>
+				<path d="M12 6.8V12l3.4 2.1" stroke-linecap="round" stroke-linejoin="round"/>
+				<path d="M12 2.8v1.4M21.2 12h-1.4M12 21.2v-1.4M2.8 12h1.4" stroke-linecap="round" opacity="0.55"/>
 			</svg>
 		`);
 	},
@@ -864,7 +929,8 @@ return view.extend({
 			uci.load('fm350'),
 			api.info(),
 			api.imeiRead(),
-			api.ports('0')
+			api.ports('0'),
+			api.time()
 		]);
 	},
 
@@ -877,6 +943,8 @@ return view.extend({
 		var imei = (data[2] && data[2].ok && data[2].value) || {};
 		var portsRes = data[3] || {};
 		var pdata = (portsRes.ok && portsRes.value) || {};
+		var timeRes = data[4] || {};
+		var timeInfo = (timeRes.ok && timeRes.value) || { enabled: true, source: 'device' };
 		var portList = pdata.ports || [];
 		var atStats = pdata.stats || {};
 		/* 端口扫描失败原因：用于在 AT 串口管理区给出显式诊断，
@@ -1020,6 +1088,94 @@ return view.extend({
 		o.default = '2400:3200::1';
 		o.rmempty = false;
 		o.depends('dns_force', '1');
+
+		/* ---------------- 一之四、权威 NTP 时间同步 ---------------- */
+		s = m.section(form.NamedSection, 'main', 'fm350', _('时间同步（NTP）'));
+		s.description = _('独立的权威时间源：daemon 周期性向 NTP 服务器校准时钟偏移，'
+			+ '短信发件时间、事件与任务时间戳均以此为准；未同步或同步失败时如实回退设备时钟，'
+			+ '不阻塞拨号、巡检与 LuCI。修改保存后下一轮同步周期生效。');
+		s.anonymous = false;
+
+		o = s.option(form.Flag, 'ntp_enable', _('启用 NTP 时间同步'),
+			_('关闭后不再发起 NTP 查询，业务时间回退设备时钟'));
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.option(form.Value, 'ntp_servers', _('NTP 服务器'),
+			_('逗号分隔，按顺序尝试，最多 8 个；支持域名、IP 或 host:port。默认使用 '
+				+ 'ntp.tencent.com、time.cloudflare.com、ntp.aliyun.com'));
+		o.default = 'ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com';
+		o.rmempty = false;
+		o.depends('ntp_enable', '1');
+		o.validate = function(section_id, value) {
+			var items = ('' + value).split(',').map(function(v) { return v.trim(); })
+				.filter(function(v) { return v.length > 0; });
+			if (items.length < 1 || items.length > 8)
+				return _('请输入 1-8 个服务器地址（逗号分隔）');
+			for (var i = 0; i < items.length; i++) {
+				if (!/^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9][A-Za-z0-9.-]*)(:\d{1,5})?$/.test(items[i]))
+					return _('服务器地址格式非法：') + items[i];
+				var m = /:(\d{1,5})$/.exec(items[i]);
+				if (m && (parseInt(m[1], 10) < 1 || parseInt(m[1], 10) > 65535))
+					return _('端口必须在 1-65535 之间：') + items[i];
+			}
+			return true;
+		};
+
+		o = s.option(form.Value, 'ntp_sync_interval', _('同步周期（秒）'),
+			_('60-86400 秒，默认 1800 秒（30 分钟）。启动后立即同步一次，之后按此周期校准'));
+		o.datatype = 'and(uinteger,min(60),max(86400))';
+		o.default = '1800';
+		o.rmempty = false;
+		o.depends('ntp_enable', '1');
+
+		o = s.option(form.DummyValue, '_ntp_status', _('当前时间同步状态'));
+		o.description = _('实时读取后端权威时间源快照，不触碰 AT 串口；NTP 同步失败时保留上次偏移量并回退设备时钟');
+		o.rawhtml = true;
+		o.cfgvalue = function() { return ntpStatusNode(timeInfo); };
+
+		o = s.option(form.Button, '_btn_ntp_sync', _('手动同步'));
+		o.inputtitle = _('立即同步时间');
+		o.inputstyle = 'apply';
+		o.description = _('请求后端立即执行一轮 NTP 同步（后台 1 秒内响应），完成后自动刷新上方状态');
+		o.onclick = function() {
+			var baseline = timeInfo.lastAttemptAtMs || 0;
+			return api.timeSync().then(function(res) {
+				if (!res || !res.ok) {
+					ui.addNotification(null,
+						E('p', _('同步请求失败：') + ((res && res.error) || _('未知错误'))), 'danger');
+					return;
+				}
+				var tries = 0;
+				function poll() {
+					return api.time().then(function(r) {
+						var t = (r && r.ok) ? r.value : null;
+						if (t)
+							updateNtpStatusNode(t);
+						tries++;
+						if (t && !t.syncing && t.lastAttemptAtMs > baseline) {
+							if (t.lastError) {
+								ui.addNotification(null,
+									E('p', _('NTP 同步失败：') + t.lastError), 'danger');
+							} else {
+								ui.addNotification(null,
+									E('p', _('NTP 时间同步成功，来源：') + t.server), 'success');
+							}
+							return;
+						}
+						if (tries >= 16) {
+							ui.addNotification(null,
+								E('p', _('已提交同步请求，仍在等待结果，请稍后刷新页面查看')), 'info');
+							return;
+						}
+						return new Promise(function(resolve) {
+							setTimeout(resolve, 500);
+						}).then(poll);
+					});
+				}
+				return poll();
+			});
+		};
 
 		/* ---------------- 二、IPv6 接口 ---------------- */
 		s = m.section(form.NamedSection, 'main', 'fm350', _('IPv6 接口'));
@@ -1418,6 +1574,7 @@ return view.extend({
 				[ '守护进程设置', 'cogs', null ],
 				[ '蜂窝接口与网关', 'serial', null ],
 				[ '强制 DNS', 'radioMode', null ],
+				[ '时间同步（NTP）', 'clock', null ],
 				[ 'IPv6 接口', 'radioMode', null ],
 				[ 'AT 串口管理', 'serial', null ],
 				[ '模组控制指令', 'usbMode', null ],
@@ -1476,6 +1633,11 @@ return view.extend({
 			var btnImeiBackup = mapNode.querySelector('[id$="-_btn_imei_backup"] button');
 			if (btnImeiBackup) {
 				btnImeiBackup.insertBefore(SVG_ICONS.backup(), btnImeiBackup.firstChild);
+			}
+
+			var btnNtpSync = mapNode.querySelector('[id$="-_btn_ntp_sync"] button');
+			if (btnNtpSync) {
+				btnNtpSync.insertBefore(SVG_ICONS.clock(), btnNtpSync.firstChild);
 			}
 
 			var isDaemonActive = uci.get('fm350', 'main', 'enabled') !== '0';

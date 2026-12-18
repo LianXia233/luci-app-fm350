@@ -16,6 +16,7 @@
 					"sshfwd",
 					"imei_read",
 					"ping",
+					"time",
 					"events",
 					"task"
 				],
@@ -48,6 +49,7 @@
 					"imei_backup",
 					"imei_write",
 					"ping",
+					"time",
 					"events",
 					"task",
 					"task_submit",

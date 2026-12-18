@@ -15,7 +15,6 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -24,10 +23,8 @@ use serde_json::{json, Value};
 pub const MAX_EVENTS: usize = 128;
 
 fn unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(1)
+    // 事件时间戳与全局序号基线统一走权威时间源；至少为 1，避免基线为 0。
+    crate::nettime::now_ms().max(1)
 }
 
 /// 可独立构造的事件总线（生产用全局单例，单测用独立实例避免互相干扰）。

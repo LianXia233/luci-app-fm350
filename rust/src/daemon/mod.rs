@@ -134,6 +134,7 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
     drop(sd_tx);
     let sd_api = sd_rx.clone();
     let sd_loop = sd_rx.clone();
+    let sd_net = sd_rx.clone();
     // 读状态缓存由 daemon 与 API/RPC 共享：daemon 可在热插拔事件发生时
     // 立即清空缓存，后台预热 task 由 api::serve_with_cache 拉起。
     let cache = Arc::new(crate::state_cache::StateCache::new());
@@ -155,6 +156,10 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
             }
         }
     });
+
+    // 权威 NTP 时间同步：独立后台 task，按配置周期运行；通过 shutdown watch
+    // 退出。不依赖 AT/模组，也不阻塞主巡检或 API。
+    tokio::spawn(crate::nettime::run_sync_loop(sd_net));
 
     infof!(format_args!("守护已启动"));
     match initial_presence {

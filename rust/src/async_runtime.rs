@@ -362,10 +362,8 @@ pub fn global() -> Arc<TaskManager> {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    // 业务墙上时间统一走权威时间源（NTP 优先，失败回退设备时钟）。
+    crate::nettime::now_ms() as i64
 }
 
 #[cfg(test)]
