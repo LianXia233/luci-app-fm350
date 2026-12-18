@@ -2,6 +2,14 @@
 
 本项目遵循语义化版本号。
 
+## 1.2.0-r23 (2026-12-19)
+
+实机数据通道识别修复与移动端排版优化：
+
+- 修复 FM350-GL 已拨号成功但 OpenWrt 接口未拉起：实机 USB 枚举为 MediaTek `0e8d:7127`（`manufacturer=Fibocom Wireless Inc.`、`product=FM350-GL`、`rndis_host` 驱动），旧探测只接受 Fibocom `2cb7` 导致 `detect_dev` 返回空并报「未探测到数据通道网卡」。现同时识别 `0e8d:7127` 与 `2cb7`，并同步 AT 端口候选识别、无模组预检提示与单测，覆盖 `0e8d` 其它 PID 不被误判的边界。
+- 移动端操作条改为单行紧凑普通文档流，兼容 Vantage/Aurora 的 `#cbi-page-actions` 与 `.cbi-page-actions`，不再以三行大浮层遮挡状态卡片；状态页卡片间距、字号、换行与触屏 hover 同步优化，≤359px 自动降级单列并适配底部安全区。
+- `MOBILE_CSS_VERSION` 递增至 `1.0.1`（`api.js` 与 `sms.js` 同步），避免静态样式缓存继续命中旧版。
+
 ## 1.2.0-r22 (2026-12-19)
 
 时间展示时区优化：

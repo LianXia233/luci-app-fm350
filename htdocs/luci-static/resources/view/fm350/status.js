@@ -640,17 +640,18 @@ function injectFrostedGlassTheme() {
 			 * 这里带上外层容器补足权重，且不依赖样式表加载顺序。 */
 			.fm350-grid, .fm350-grid-wide,
 			.fm350-dashboard .fm350-grid.fm350-grid-wide {
-				grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+				grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
 			}
-			.fm350-glass-card { padding: 8px 10px; border-radius: 10px; }
-			.fm350-card-header { gap: 5px; margin-bottom: 5px; }
-			.fm350-card-icon-box { width: 22px; height: 22px; border-radius: 6px; }
-			.fm350-card-title { font-size: 0.66rem; letter-spacing: 0.02em; }
-			.fm350-card-value { font-size: 0.95rem; gap: 4px; }
-			.fm350-card-sub { font-size: 0.66rem; }
+			.fm350-glass-card { padding: 10px 11px; border-radius: 12px; }
+			.fm350-card-header { gap: 5px; margin-bottom: 6px; align-items: flex-start; }
+			.fm350-card-icon-box { width: 23px; height: 23px; border-radius: 6px; }
+			.fm350-card-title { font-size: 0.71rem; line-height: 1.35; letter-spacing: 0; text-transform: none; }
+			.fm350-card-value { font-size: 1rem; line-height: 1.3; gap: 4px; }
+			.fm350-card-sub { font-size: 0.7rem; line-height: 1.5; }
 			/* 两列后副标题变窄，平衡换行避免出现单字孤行；
 			 * 不支持 text-wrap: balance 的内核自动回退为普通换行。 */
-			.fm350-card-sub, .fm350-hero-desc { text-wrap: balance; }
+			.fm350-card-sub { text-wrap: pretty; }
+			.fm350-hero-desc { text-wrap: balance; }
 			.fm350-bars-wrap { height: 14px; }
 			.fm350-thermal-dashboard {
 				flex-direction: column; align-items: stretch; gap: 8px;
@@ -679,15 +680,21 @@ function injectFrostedGlassTheme() {
 			.fm350-loading-hint { padding: 8px 10px; margin-bottom: 8px; font-size: 0.72rem; }
 		}
 		@media (max-width: 480px) {
-			.fm350-grid, .fm350-grid-wide, .fm350-sensors-grid { gap: 6px; }
-			.fm350-card-title { font-size: 0.63rem; }
-			.fm350-card-value { font-size: 0.88rem; }
+			.fm350-grid, .fm350-grid-wide, .fm350-sensors-grid { gap: 8px; }
+			.fm350-card-title { font-size: 0.7rem; }
+			.fm350-card-value { font-size: 0.98rem; }
+			.fm350-card-sub { font-size: 0.69rem; }
 			.fm350-sensor-info { gap: 4px; }
 			.fm350-sensor-id { padding: 1px 4px; }
 			.fm350-pill-tag { font-size: 0.64rem; padding: 1px 5px; }
 		}
 		@media (max-width: 340px) {
-			.fm350-sensors-grid { grid-template-columns: 1fr; }
+			.fm350-grid, .fm350-grid-wide, .fm350-sensors-grid { grid-template-columns: 1fr; }
+		}
+		@media (hover: none) {
+			.fm350-glass-card:hover, .fm350-sensor-card:hover {
+				transform: none; box-shadow: var(--fm-glass-shadow);
+			}
 		}
 		@media (prefers-reduced-motion: reduce) {
 			.fm350-glass-card, .fm350-sensor-card, .fm350-temp-bar-fill,

@@ -77,21 +77,61 @@ html.fm350-ui .fm350-net2-wrap * {
 		overflow-wrap: anywhere;
 	}
 
-	/* 页面操作条：按钮纵向满宽、触控增高、底部适配安全区（短信页已隐藏操作条） */
-	html.fm350-ui body:not(.fm350-sms-page) .cbi-page-actions {
+	/* 页面操作条：保持单行紧凑排布，不再纵向堆叠成大块浮层。
+	   Vantage 主题默认把 .cbi-page-actions 做成 sticky 浮条；这里改为普通文档流，
+	   避免状态页底部卡片被「重置 / 保存 / 保存并应用」整块遮住（短信页仍由 sms.css 隐藏）。 */
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) {
+		position: static !important;
+		bottom: auto !important;
+		z-index: auto !important;
 		display: flex !important;
-		flex-wrap: wrap !important;
-		gap: 8px !important;
-		padding: 8px 0 calc(10px + env(safe-area-inset-bottom, 0px)) !important;
-	}
-	html.fm350-ui body:not(.fm350-sms-page) .cbi-page-actions .cbi-button,
-	html.fm350-ui body:not(.fm350-sms-page) .cbi-page-actions button {
-		flex: 1 1 100% !important;
+		flex-wrap: nowrap !important;
+		align-items: stretch !important;
+		gap: 6px !important;
 		width: 100% !important;
-		min-height: 44px;
+		max-width: 100% !important;
+		margin: 16px 0 0 !important;
+		padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px)) !important;
+		background: transparent !important;
+		backdrop-filter: none !important;
+		-webkit-backdrop-filter: none !important;
+		box-shadow: none !important;
+		border: 0 !important;
+		border-top: 1px solid rgba(148, 163, 184, 0.22) !important;
+		border-radius: 0 !important;
+	}
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) > *,
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) > form > * {
+		flex: 1 1 0 !important;
+		min-width: 0 !important;
+		width: auto !important;
 		margin: 0 !important;
+	}
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) .cbi-button,
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) button,
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) input[type="button"],
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) input[type="submit"] {
+		flex: 1 1 0 !important;
+		width: 100% !important;
+		min-width: 0 !important;
+		min-height: 42px !important;
+		margin: 0 !important;
+		padding: 8px 6px !important;
 		justify-content: center;
-		font-size: 0.9rem !important;
+		font-size: 0.82rem !important;
+		line-height: 1.25 !important;
+		white-space: nowrap !important;
+	}
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) .cbi-dropdown {
+		width: 100% !important;
+		min-width: 0 !important;
+	}
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) > div {
+		display: flex !important;
+		flex: 1 1 0 !important;
+		gap: 6px !important;
+		min-width: 0 !important;
+		flex-wrap: nowrap !important;
 	}
 
 	/* 触屏可点按基线 */
@@ -609,7 +649,7 @@ html.fm350-ui .fm350-net2-wrap * {
 		word-break: break-word;
 	}
 
-	/* ---------- 1.5 状态总览页微调（页面自身已有移动端层，这里补边界与可读性） ---------- */
+	/* ---------- 1.6 状态总览页：卡片排版、字号与防遮挡 ---------- */
 	html.fm350-ui .fm350-dashboard {
 		padding-top: 0 !important;
 	}
@@ -617,16 +657,24 @@ html.fm350-ui .fm350-net2-wrap * {
 		display: grid !important;
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center !important;
-		gap: 6px 8px !important;
-		padding: 10px 11px !important;
+		gap: 8px 10px !important;
+		padding: 12px !important;
 		border-radius: 14px !important;
+		margin-bottom: 14px !important;
 	}
 	html.fm350-ui .fm350-dashboard .fm350-hero-info {
 		min-width: 0;
 	}
 	html.fm350-ui .fm350-dashboard .fm350-hero-info h2 {
 		flex-wrap: wrap;
-		line-height: 1.35;
+		gap: 5px !important;
+		font-size: 0.98rem !important;
+		line-height: 1.35 !important;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-hero-desc {
+		font-size: 0.73rem !important;
+		line-height: 1.5 !important;
+		overflow-wrap: anywhere;
 	}
 	html.fm350-ui .fm350-dashboard .fm350-hero-action {
 		display: flex;
@@ -635,55 +683,118 @@ html.fm350-ui .fm350-net2-wrap * {
 	}
 	html.fm350-ui .fm350-dashboard .fm350-refresh-btn {
 		min-height: 38px;
+		padding: 6px 10px !important;
+		font-size: 0.76rem !important;
 		white-space: nowrap;
 	}
-	html.fm350-ui .fm350-dashboard .fm350-glass-card,
+	html.fm350-ui .fm350-dashboard .fm350-section-title {
+		flex-wrap: wrap;
+		margin: 14px 2px 8px !important;
+		font-size: 0.9rem !important;
+		line-height: 1.4;
+		gap: 6px;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-grid,
+	html.fm350-ui .fm350-dashboard .fm350-grid.fm350-grid-wide {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+		margin: 0 0 14px;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-glass-card {
+		min-width: 0;
+		max-width: 100%;
+		padding: 10px 11px !important;
+		border-radius: 12px;
+		overflow: visible;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-card-header {
+		align-items: flex-start !important;
+		gap: 6px !important;
+		margin-bottom: 6px;
+		min-width: 0;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-card-icon-box {
+		width: 24px;
+		height: 24px;
+		border-radius: 7px;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-card-title {
+		flex: 1 1 auto;
+		min-width: 0;
+		font-size: 0.71rem !important;
+		line-height: 1.35 !important;
+		letter-spacing: 0 !important;
+		text-transform: none;
+		overflow-wrap: anywhere;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-card-body {
+		gap: 4px;
+		min-width: 0;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-card-value {
+		font-size: 1.02rem !important;
+		line-height: 1.3 !important;
+		gap: 5px !important;
+		flex-wrap: wrap;
+		overflow-wrap: anywhere;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-bars-wrap {
+		height: 14px;
+		flex: 0 0 auto;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-pill-tag {
+		font-size: 0.66rem;
+		padding: 2px 6px;
+		line-height: 1.3;
+	}
+	html.fm350-ui .fm350-dashboard .fm350-card-sub {
+		font-size: 0.7rem !important;
+		line-height: 1.5 !important;
+		overflow-wrap: anywhere;
+		word-break: break-word;
+		text-wrap: pretty;
+	}
 	html.fm350-ui .fm350-dashboard .fm350-sensor-card,
 	html.fm350-ui .fm350-dashboard .fm350-thermal-dashboard {
 		min-width: 0;
 		max-width: 100%;
 		overflow-wrap: anywhere;
 	}
-	html.fm350-ui .fm350-dashboard .fm350-card-header {
-		align-items: flex-start;
+	html.fm350-ui .fm350-dashboard .fm350-thermal-metric-item,
+	html.fm350-ui .fm350-dashboard .fm350-sensor-info {
 		min-width: 0;
-	}
-	html.fm350-ui .fm350-dashboard .fm350-card-title {
-		min-width: 0;
-		line-height: 1.35;
-		overflow-wrap: anywhere;
-	}
-	html.fm350-ui .fm350-dashboard .fm350-card-value {
-		flex-wrap: wrap;
-		line-height: 1.35;
-		overflow-wrap: anywhere;
-	}
-	html.fm350-ui .fm350-dashboard .fm350-card-sub {
-		line-height: 1.45;
-		overflow-wrap: anywhere;
 	}
 	html.fm350-ui .fm350-dashboard .fm350-table-key,
 	html.fm350-ui .fm350-dashboard .fm350-table-val {
 		overflow-wrap: anywhere;
 		line-height: 1.45;
 	}
-	html.fm350-ui .fm350-dashboard .fm350-thermal-metric-item {
-		min-width: 0;
-		overflow-wrap: anywhere;
-	}
-	html.fm350-ui .fm350-dashboard .fm350-sensor-info {
-		min-width: 0;
-	}
-	html.fm350-ui .fm350-dashboard .fm350-section-title {
-		flex-wrap: wrap;
-		line-height: 1.4;
+	@media (hover: none) {
+		html.fm350-ui .fm350-dashboard .fm350-glass-card:hover,
+		html.fm350-ui .fm350-dashboard .fm350-sensor-card:hover {
+			transform: none;
+			box-shadow: var(--fm-glass-shadow, 0 6px 18px 0 rgba(31, 38, 135, 0.05));
+		}
 	}
 }
 
 /* ---------- 2. 小屏手机（<= 359px）降级 ---------- */
 @media (max-width: 359px) {
+	html.fm350-ui .fm350-dashboard .fm350-grid,
+	html.fm350-ui .fm350-dashboard .fm350-grid.fm350-grid-wide {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 8px;
+	}
 	html.fm350-ui .fm350-dashboard .fm350-hero {
 		grid-template-columns: minmax(0, 1fr) !important;
+	}
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) {
+		flex-wrap: wrap !important;
+	}
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) .cbi-button,
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) button {
+		flex: 1 1 auto !important;
+		font-size: 0.78rem !important;
 	}
 	html.fm350-ui .fm350-dashboard .fm350-hero-action {
 		justify-content: flex-start;
