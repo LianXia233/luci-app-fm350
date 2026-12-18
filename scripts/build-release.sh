@@ -12,7 +12,13 @@
 #   dist-release/luci-app-fm350-<版本>-r<发布>.apk          （SNAPSHOT / apk）
 #   dist-release/luci-app-fm350_<版本>-r<发布>_<架构>.ipk    （24.10 / opkg）
 #   dist-release/SHA256SUMS
-#   dist-release/openwrt-sdk-build.pem（SDK 自带公钥，便于校验包签名）
+#   dist-release/openwrt-sdk-build.pem（固定签名公钥，便于校验包签名）
+#
+# apk 包签名密钥固定：私钥由 GitHub Secret FM350_APK_SIGNING_KEY 提供，
+# 公钥随仓库 keys/fm350-package-signing.pem 一起发布。这样设备只需导入一次
+# 公钥，后续所有版本都能验证，无需每次发版重新导入。OpenWrt SDK 的签名规则
+# 只在 private-key.pem 不存在时才生成新密钥；这里在编译前把固定私钥放进 SDK，
+# SDK 便不会重新生成，从而用固定密钥签名。
 #
 # 本脚本按 POSIX/Linux 取向编写，只在 Linux 上运行（CI 使用 ubuntu-latest）。
 #
@@ -34,6 +40,8 @@ output_dir="${repo_dir}/dist-release"
 
 rust_target="${FM350_RUST_TARGET:-aarch64-unknown-linux-musl}"
 pkg_name="luci-app-fm350"
+# 固定签名公钥（随仓库发布，私钥在 GitHub Secret FM350_APK_SIGNING_KEY）
+fixed_pub_key="${repo_dir}/keys/fm350-package-signing.pem"
 
 # 双格式 SDK 源（可用环境变量覆盖，便于本地/镜像切换）
 sdk_snapshot="${FM350_SDK_SNAPSHOT:-https://downloads.immortalwrt.org/snapshots/targets/mediatek/filogic}"
@@ -150,6 +158,16 @@ build_one() {
 	[ -d "${sdk_dir}/scripts" ] || fail "SDK 目录结构异常：${sdk_dir}"
 	note "SDK 目录: ${sdk_dir}"
 
+	# ---- 注入固定 apk 签名私钥（仅 apk SDK；ipk SDK 用 usign key-build，无此机制）
+	# OpenWrt SDK 的 $(BUILD_KEY_APK_SEC) 目标只在 private-key.pem 不存在时
+	# 才用 openssl 生成新密钥。这里先放好固定私钥，SDK 便跳过生成、直接用它
+	# 签名；公钥也会由 SDK 从该私钥派生，与仓库固定公钥一致。
+	if [ "${fmt}" = "apk" ]; then
+		cp -f "${signing_priv}" "${sdk_dir}/private-key.pem"
+		chmod 600 "${sdk_dir}/private-key.pem"
+		note "[${name}] 已注入固定签名私钥（SDK 将跳过自动生成）"
+	fi
+
 	# ---- 源码进 SDK
 	step "[${name}] 把源码放进 SDK 的 package/${pkg_name}"
 	rm -rf "${sdk_dir:?}/package/${pkg_name}"
@@ -260,13 +278,42 @@ EOF
 	[ "${checked}" -gt 0 ] || fail "[${name}] 没有任何文件被比对，断言本身失效"
 	note "已比对 ${checked} 处（${pkg_root_count} 个暂存目录）"
 
-	# ---- 公钥（双 SDK 都收集，后者覆盖前者）
-	if [ -f "${sdk_dir}/public-key.pem" ]; then
-		cp -f "${sdk_dir}/public-key.pem" "${output_dir}/openwrt-sdk-build.pem"
-	else
-		note "[${name}] SDK 未提供 public-key.pem，本次不附带公钥"
+	# ---- 公钥：仅 apk SDK 收集。SDK 从注入的固定私钥派生，必须与仓库固定公钥一致。
+	# ipk SDK 用 usign key-build，不产出 public-key.pem，跳过即可。
+	if [ "${fmt}" = "apk" ]; then
+		if [ -f "${sdk_dir}/public-key.pem" ]; then
+			cmp -s "${sdk_dir}/public-key.pem" "${fixed_pub_key}" \
+				|| fail "[${name}] SDK 派生公钥与仓库固定公钥不一致，签名密钥注入失败"
+			cp -f "${fixed_pub_key}" "${output_dir}/openwrt-sdk-build.pem"
+			note "[${name}] 固定公钥已收集并与仓库一致"
+		else
+			# apk SDK 应随私钥派生公钥，缺失属异常，直接失败避免发布无法校验的包
+			fail "[${name}] SDK 未派生 public-key.pem，固定签名密钥未生效"
+		fi
 	fi
 }
+
+# ---------------------------------------------------------------- 固定签名密钥校验
+
+step "校验 apk 固定签名密钥"
+[ -s "${fixed_pub_key}" ] || fail "仓库缺少固定公钥：${fixed_pub_key}"
+[ -n "${FM350_APK_SIGNING_KEY:-}" ] \
+	|| fail "缺少 FM350_APK_SIGNING_KEY（GitHub Secret 未配置或 CI 未注入）"
+# 私钥经环境变量传入，写到工作目录（非仓库），避免落盘到 git 树
+signing_priv="${work_dir}/fm350-private-key.pem"
+printf '%s\n' "${FM350_APK_SIGNING_KEY}" > "${signing_priv}"
+chmod 600 "${signing_priv}"
+grep -q 'BEGIN EC PRIVATE KEY' "${signing_priv}" \
+	|| fail "FM350_APK_SIGNING_KEY 不是 EC 私钥（缺少 BEGIN EC PRIVATE KEY）"
+openssl ec -in "${signing_priv}" -noout >/dev/null 2>&1 \
+	|| fail "FM350_APK_SIGNING_KEY 不是合法 EC 私钥"
+# 由固定私钥派生的公钥必须与仓库固定公钥逐字节一致，防止 Secret 与仓库失配
+derived_pub="${work_dir}/fm350-derived-public.pem"
+openssl ec -in "${signing_priv}" -pubout -out "${derived_pub}" 2>/dev/null \
+	|| fail "无法从固定私钥派生公钥"
+cmp -s "${derived_pub}" "${fixed_pub_key}" \
+	|| fail "FM350_APK_SIGNING_KEY 与仓库 keys/fm350-package-signing.pem 不匹配"
+note "固定签名密钥校验通过：私钥 ← Secret，公钥 ← 仓库（sha256 $(sha256sum "${fixed_pub_key}" | awk '{print $1}')）"
 
 # ---------------------------------------------------------------- 主流程
 
@@ -275,6 +322,9 @@ find "${output_dir}" -mindepth 1 -maxdepth 1 -delete
 
 build_one "snapshot" "${sdk_snapshot}" apk
 build_one "2410" "${sdk_2410}" ipk
+
+# 清理工作目录里的私钥，避免残留在 runner 磁盘
+rm -f "${signing_priv}" "${derived_pub}"
 
 # ---------------------------------------------------------------- 汇总校验
 

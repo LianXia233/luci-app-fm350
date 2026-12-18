@@ -63,7 +63,19 @@
 
 ### 安装与启动
 
-优先从 GitHub Releases 下载与固件包管理器匹配的安装包：
+优先从 GitHub Releases 下载与固件包管理器匹配的安装包。
+
+**apk 签名公钥（建议导入一次）**：本项目 apk 包使用固定密钥签名，公钥为仓库内的 [`keys/fm350-package-signing.pem`](keys/fm350-package-signing.pem)，也随每个 Release 以 `openwrt-sdk-build.pem` 附带。导入后即可正常校验所有版本，无需每次发版重新导入：
+
+```bash
+# 一次性导入固定公钥（从 Release 或仓库获取）
+wget -O /etc/apk/keys/fm350-package-signing.pem \
+  https://github.com/LianXia233/luci-app-fm350/releases/download/v1.2.0/openwrt-sdk-build.pem
+# 之后可直接 apk add，不再需要 --allow-untrusted
+apk add --no-cache luci-app-fm350-*.apk
+```
+
+未导入公钥时仍可用 `--allow-untrusted` 安装（不校验签名）：
 
 ```bash
 # ImmortalWrt 25.x / OpenWrt 24.10+ 常见 apk 固件
@@ -730,7 +742,8 @@ make package/luci-app-fm350/compile V=s
 ### CI 与发布流水线
 
 - `ci.yml`：推送与 PR 时触发，拦截 CRLF 行尾、JSON 解析失败、LuCI JS 语法错误、Shell 语法与可执行位缺失，并校验 Makefile / CHANGELOG 版本一致性与 IMEI 安全不变式，最后运行全部 Rust 单元测试与 release 构建。
-- `release.yml`：推送 `v*` 标签或手动触发，基于 ImmortalWrt SDK 自动交叉编译产出安装包，附带 `SHA256SUMS` 与 SDK 构建签名公钥；tag 版本必须与 Makefile `PKG_VERSION` 一致，且 CHANGELOG 有对应段落。
+- `release.yml`：推送 `v*` 标签或手动触发，基于 ImmortalWrt SDK 自动交叉编译产出安装包，附带 `SHA256SUMS` 与签名公钥；tag 版本必须与 Makefile `PKG_VERSION` 一致，且 CHANGELOG 有对应段落。
+- **apk 固定签名密钥**：私钥存于 GitHub Actions Secret `FM350_APK_SIGNING_KEY`，公钥为仓库 `keys/fm350-package-signing.pem`；`build-release.sh` 在编译前把固定私钥注入 SDK，使其跳过自动密钥生成，从而所有版本用同一密钥签名。构建时会校验 Secret 私钥派生的公钥与仓库公钥逐字节一致，不一致即失败。设备只需导入一次 `openwrt-sdk-build.pem`，后续升级无需重复导入。
 - **同 Release 内旧版本包自动清理**：发布前执行 `scripts/clean-release-assets.sh` 删除同 Release 内其它版本的 `.apk` / `.ipk`。`gh release upload --clobber` 只能覆盖**同名**文件，而包名带版本号，`PKG_RELEASE` 递增后旧包会与新包并存，下载时容易装到旧版本。清理只动本项目的包，`SHA256SUMS` 与 SDK 公钥保留。
 
 ## 部署验证与验收清单

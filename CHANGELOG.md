@@ -8,6 +8,10 @@
 - 新增 `firmware-29.24.02_F32_patched`（F32 修改版：USB/adb 三层修复、`fibocom_modem_at_app` 两处 FD 泄漏修复、`fm350-guard` / `fm350-diag`）
 - 文档：新增 `docs/RELEASE_NOTES_F32.md`，README 固件章节改为 F27 / F32 双线对照
 
+## 1.2.0-r18 (2026-12-18)
+
+apk 包改用固定签名密钥：私钥存于 GitHub Actions Secret，公钥随仓库与 Release 发布。设备导入一次公钥后，后续所有版本无需重复导入；此前每次发版 SDK 自动重建密钥导致需反复导入的问题不再出现。详见代码注释。
+
 ## 1.2.0-r17 (2026-12-18)
 
 - 修复 IPv6 RA 默认路由过期后无法上网：`route_guard` 的 metric 2048 兜底路由改为优先使用现有默认路由的链路本地网关（`via <gw>`），RA/odhcp6c 路由过期后仍按正确下一跳转发；找不到网关时才退回 onlink，且保留 RA/odhcp6c 路由优先。

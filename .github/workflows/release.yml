@@ -81,8 +81,11 @@ jobs:
         # build-release.sh 内用 rustup 的 aarch64 musl 目标与 rust-lld
         # 编译一次 fm350d，再以 FM350_PREBUILT_BIN 传给两个 OpenWrt SDK；
         # SDK 只执行打包安装，不再各自调用 cargo 交叉编译。
+        # FM350_APK_SIGNING_KEY 为固定签名私钥（仓库只存公钥），使 apk 包
+        # 每次发版都用同一密钥签名，设备无需每次导入新公钥。
         env:
           FM350_WORK_DIR: ${{ runner.temp }}/fm350-release-sdk
+          FM350_APK_SIGNING_KEY: ${{ secrets.FM350_APK_SIGNING_KEY }}
         run: ./scripts/build-release.sh
 
       # upload-artifact 的 v5 仍声明 node20，必须到 v6 才是 node24。
