@@ -41,7 +41,7 @@ fn modem_absent(cfg: &Config) -> Option<String> {
 
     if fm350.is_empty() {
         return Some(format!(
-            "模组未识别：配置的 AT 口 {} 不存在，且未发现任何 Fibocom (2cb7) 串口。\
+            "模组未识别：配置的 AT 口 {} 不存在，且未发现 FM350（0e8d:7127 / 2cb7）串口。\
 请检查模组供电与 USB 枚举，或到「高级配置 → AT 串口管理」重新扫描选择端口",
             cfg.at_port
         ));
@@ -62,7 +62,7 @@ fn modem_absent(cfg: &Config) -> Option<String> {
         .join("、");
     Some(format!(
         "AT 口不可用：配置的 {} 不存在（模组在线，但可能 USB 重枚举后编号已漂移）。\
-当前发现 {} 个 Fibocom 串口：{}。\
+当前发现 {} 个 FM350 候选串口：{}。\
 请到「高级配置 → AT 串口管理」重新选择端口（推荐选 ★ 稳定路径，编号漂移不受影响）",
         cfg.at_port,
         fm350.len(),
@@ -1011,7 +1011,7 @@ mod tests {
     }
 
     /// 模组缺席预检：沙箱环境无串口设备，默认配置必然命中「端口不存在且
-    /// 无 2cb7 候选」→ 必须返回带指引的错误；这是 LuCI 防卡死的核心分支。
+    /// 无 FM350 候选」→ 必须返回带指引的错误；这是 LuCI 防卡死的核心分支。
     #[test]
     fn modem_absent_reports_when_no_fm350_anywhere() {
         let cfg = Config::default();

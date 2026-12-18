@@ -62,8 +62,9 @@ pub use handle::AtHandle;
 pub use parse::{field, first, first_ipv4, has_error, is_ok, raw_lines, rows, scalar};
 pub use port::{
     any_fm350_present, by_id_link, configured_port_exists, find_usb_attr, has_udev,
-    identify_at_port, is_candidate_tty, list_ports, looks_like_fm350, modem_presence,
-    reset_usb_device, resolve_stable, stable_path, sysfs_stable_id, ModemPresence, PortCandidate,
+    identify_at_port, is_candidate_tty, list_ports, looks_like_fm350, looks_like_fm350_usb,
+    modem_presence, reset_usb_device, resolve_stable, stable_path, sysfs_stable_id, ModemPresence,
+    PortCandidate,
 };
 pub use urc::{snapshot as gt_snapshot, GtEvent};
 

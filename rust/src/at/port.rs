@@ -8,12 +8,13 @@
 //! FM350 是「AP 域 Linux + MD 域 MOLY」的双 SoC 形态：AT 通道由 MD 侧的
 //! USB 功能导出，主机侧看到的只是 option / cdc-acm 驱动的 tty。
 //! 因此**不能**假设「ttyUSB0 一定是 AT 口」——同一模组会导出
-//! DIAG / GNSS / AT / MODEM 等多个 2cb7 接口，只有真正应答 `AT` 的才是。
+//! DIAG / GNSS / AT / MODEM 等多个 USB 接口，只有真正应答 `AT` 的才是。
 //!
 //! 判定顺序（严格按此执行，不做猜测）：
 //!   1. 名称前缀（`ttyUSB*` / `ttyACM*`）粗筛；
 //!   2. sysfs 逐级向上读 `idVendor` / `idProduct` / `manufacturer` / `product`，
-//!      VID `2cb7`（Fibocom）或描述符含 Fibocom / FM350 → 疑似本模组；
+//!      VID `2cb7`（Fibocom）或 MediaTek `0e8d:7127`（FM350-GL 实机），
+//!      或描述符含 Fibocom / FM350 → 疑似本模组；
 //!   3. 只有在「当前配置路径已消失」的前提下，才对疑似口发 `AT` 探测。
 
 use std::path::PathBuf;
@@ -26,11 +27,17 @@ use crate::config::Config;
 /// `/dev/ttyACM*`。
 const AT_CANDIDATE_PREFIXES: &[&str] = &["ttyUSB", "ttyACM"];
 
-/// Fibocom 的 USB Vendor ID。
-///
-/// 注意与 MediaTek 的 `0e8d` 区分：`0e8d` 出现在 AP 域的 configfs  gadgets
-/// 配置里，主机侧枚举到的 Fibocom 模组 VID 是 `2cb7`。
+/// Fibocom 的 USB Vendor ID（部分固件/工作模式使用）。
 pub const FIBOCOM_VID: &str = "2cb7";
+
+/// 实机 FM350-GL 的 USB 标识：MediaTek VID `0e8d` + Product ID `7127`。
+///
+/// 实机（ImmortalWrt / 6.18）`/sys/bus/usb/devices/2-1` 枚举为
+/// `idVendor=0e8d`、`idProduct=7127`、`product=FM350-GL`、
+/// `manufacturer=Fibocom Wireless Inc.`，RNDIS 数据网卡由 `rndis_host` 驱动。
+/// 不能假设主机侧一定是 `2cb7`，否则会把真实数据通道漏判为“未探测到网卡”。
+pub const MEDIATEK_VID: &str = "0e8d";
+pub const FM350_GL_PID: &str = "7127";
 
 /// 设备名是否属于候选 AT 口（`ttyUSB0` / `ttyACM1` / `ttyUSB1.2` 之类）。
 pub fn is_candidate_tty(name: &str) -> bool {
@@ -242,15 +249,25 @@ pub fn resolve_stable(_cfg: &Config, stable: &str) -> String {
     stable.to_string()
 }
 
-/// 依据 USB 描述符判断是否为 Fibocom FM350 系列。
-pub fn looks_like_fm350(vid: &str, vendor: &str, product: &str) -> bool {
+/// 依据 USB 描述符判断是否为 FM350 系列（含 PID 的完整版本）。
+///
+/// 实机 FM350-GL 是 MediaTek `0e8d:7127`，描述符仍由 Fibocom 提供；
+/// 兼容旧固件的 `2cb7` VID，同时保留 `0e8d` 其它 PID 不被误判的边界。
+pub fn looks_like_fm350_usb(vid: &str, pid: &str, vendor: &str, product: &str) -> bool {
     let v = vid.trim().to_lowercase();
+    let p = pid.trim().to_lowercase();
     let vend = vendor.trim().to_lowercase();
     let prod = product.trim().to_lowercase();
     v == FIBOCOM_VID
+        || (v == MEDIATEK_VID && p == FM350_GL_PID)
         || vend.contains("fibocom")
         || prod.contains("fibocom")
         || prod.contains("fm350")
+}
+
+/// 兼容旧调用点（无 PID 场景）：VID / 厂牌 / 产品名任一命中即可。
+pub fn looks_like_fm350(vid: &str, vendor: &str, product: &str) -> bool {
+    looks_like_fm350_usb(vid, "", vendor, product)
 }
 
 /// 单个候选端口的信息（供 `/api/ports` 与 CLI `ports` 直接序列化）。
@@ -498,7 +515,7 @@ fn scan_ports() -> Vec<PortCandidate> {
         // 只填静态属性：`current` / `busy` / `note` 依赖配置与探测，由
         // [`list_ports`] 补充（本函数要能被 `resolve_stable` 复用，不得递归）。
         out.push(PortCandidate {
-            likely_fm350: looks_like_fm350(&vid, &vendor, &product),
+            likely_fm350: looks_like_fm350_usb(&vid, &pid, &vendor, &product),
             by_id,
             stable,
             path,
@@ -686,7 +703,16 @@ mod tests {
         assert!(looks_like_fm350("2CB7", "", ""));
         assert!(looks_like_fm350("", "Fibocom Wireless Inc.", ""));
         assert!(looks_like_fm350("", "", "FM350-GL"));
-        // MediaTek AP 域的 VID 不算：主机侧枚举到的模组是 Fibocom VID
+        // 实机 FM350-GL：MediaTek 0e8d:7127，厂商/产品描述符仍为 Fibocom / FM350-GL
+        assert!(looks_like_fm350_usb("0e8d", "7127", "", ""));
+        assert!(looks_like_fm350_usb(
+            "0E8D",
+            "7127",
+            "Fibocom Wireless Inc.",
+            "FM350-GL"
+        ));
+        // 其它 MediaTek PID 不能仅凭 VID 误判
+        assert!(!looks_like_fm350_usb("0e8d", "2000", "MediaTek", ""));
         assert!(!looks_like_fm350("0e8d", "MediaTek", ""));
         assert!(!looks_like_fm350("1a86", "QinHeng Electronics", "CH340"));
         assert!(!looks_like_fm350("", "", ""));
@@ -880,7 +906,7 @@ mod tests {
     #[test]
     fn any_fm350_present_false_without_modem() {
         let cfg = Config::default();
-        // 沙箱里通常没有任何 ttyUSB/2cb7 设备
+        // 沙箱里通常没有任何 ttyUSB / FM350 USB 设备
         let ports = list_ports(&cfg, false);
         let claimed: Vec<&str> = ports
             .iter()
@@ -895,6 +921,7 @@ mod tests {
                 let pin = p.product.to_lowercase();
                 assert!(
                     v == FIBOCOM_VID
+                        || (v == MEDIATEK_VID && p.pid.eq_ignore_ascii_case(FM350_GL_PID))
                         || vin.contains("fibocom")
                         || pin.contains("fibocom")
                         || pin.contains("fm350"),

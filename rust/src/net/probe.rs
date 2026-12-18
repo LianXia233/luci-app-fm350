@@ -9,7 +9,7 @@
 //! | [`check_connectivity4`] / [`check_connectivity6`] | 真能出公网吗 | 基带附着但核心网承载丢失 |
 
 use super::shell::{real, sq};
-use crate::at::find_usb_attr;
+use crate::at::{find_usb_attr, looks_like_fm350_usb};
 use crate::config::Config;
 use std::fs;
 use std::path::PathBuf;
@@ -20,25 +20,33 @@ use std::path::PathBuf;
 /// （详见 `modem::bind` 的逆向结论）。
 pub const DATA_DRIVERS: &[&str] = &["rndis_host", "cdc_ether", "cdc_ncm", "qmi_wwan", "mbim"];
 
-/// Fibocom 的 USB VID（主机侧枚举到的模组 VID）。
-const FIBOCOM_VID: &str = "2cb7";
-
-/// 读取网卡对应 USB 设备的 idVendor（sysfs 逐级向上）。
-fn dev_usb_vid(name: &str) -> Option<String> {
+/// 读取网卡对应 USB 设备的 sysfs 属性（逐级向上）。
+fn dev_usb_attr(name: &str, attr: &str) -> Option<String> {
     find_usb_attr(
         &PathBuf::from(format!("/sys/class/net/{}/device", name)),
-        "idVendor",
+        attr,
     )
+}
+
+fn is_fm350_data_dev(name: &str) -> bool {
+    let vid = dev_usb_attr(name, "idVendor").unwrap_or_default();
+    let pid = dev_usb_attr(name, "idProduct").unwrap_or_default();
+    let vendor = dev_usb_attr(name, "manufacturer").unwrap_or_default();
+    let product = dev_usb_attr(name, "product").unwrap_or_default();
+    looks_like_fm350_usb(&vid, &pid, &vendor, &product)
 }
 
 /// 探测数据通道网卡名。
 ///
-/// `data_dev=auto` 只接受 USB VID 为 Fibocom(2cb7) 的网卡：同机可能挂着
+/// `data_dev=auto` 只接受 USB 描述符匹配 FM350 的网卡：同机可能挂着
 /// 手机 USB 共享网络、其它厂商的 RNDIS/CDC 设备，甚至普通以太网口。旧实现
 /// 会退而选择任意 CDC 网卡或按 `eth2/eth3/wwan0/usb0` 猜名，导致无模组时
 /// 插件把宿主 WAN/LAN 网口当成 FM350 数据网卡，参与路由守卫/数据面自愈，
-/// 反而拖死路由器网络。明确配置 `data_dev` 时同样要求网卡确实存在，避免
-/// 对不存在的设备反复执行 `ip`/`uci` 命令。
+/// 反而拖死路由器网络。
+///
+/// 实机 FM350-GL 枚举为 MediaTek `0e8d:7127`（`product=FM350-GL`，
+/// `manufacturer=Fibocom Wireless Inc.`），部分固件为 Fibocom `2cb7`；
+/// 两种 VID 都必须识别。明确配置 `data_dev` 时仍要求网卡确实存在。
 pub fn detect_dev(cfg: &Config) -> Option<String> {
     if cfg.data_dev != "auto" && !cfg.data_dev.is_empty() {
         let exists = fs::metadata(format!("/sys/class/net/{}", cfg.data_dev)).is_ok();
@@ -56,9 +64,7 @@ pub fn detect_dev(cfg: &Config) -> Option<String> {
                     .to_string()
             })
             .unwrap_or_default();
-        if DATA_DRIVERS.iter().any(|d| driver.contains(d))
-            && dev_usb_vid(&name).as_deref() == Some(FIBOCOM_VID)
-        {
+        if DATA_DRIVERS.iter().any(|d| driver.contains(d)) && is_fm350_data_dev(&name) {
             candidates.push(name);
         }
     }
@@ -352,11 +358,10 @@ mod tests {
     #[test]
     fn detect_dev_auto_does_not_guess_unrelated_eth2() {
         let cfg = Config::default();
-        // 自动模式只认 Fibocom(2cb7) USB 网卡，不再按 eth2/eth3 等常见名猜测；
-        // CI/沙箱无模组时必须返回 None，不能把宿主网卡当成模组数据通道。
-        if std::path::Path::new("/sys/class/net/eth2").exists() {
-            let vid = dev_usb_vid("eth2");
-            assert_ne!(vid.as_deref(), Some(FIBOCOM_VID));
+        // 自动模式只认描述符匹配 FM350（2cb7 或 0e8d:7127）的 USB 网卡，
+        // 不再按 eth2/eth3 等常见名猜测；CI/沙箱无模组时必须返回 None。
+        if std::path::Path::new("/sys/class/net/eth2").exists() && is_fm350_data_dev("eth2") {
+            return; // 带真实模组的开发机跳过
         }
         assert_eq!(detect_dev(&cfg), None);
     }

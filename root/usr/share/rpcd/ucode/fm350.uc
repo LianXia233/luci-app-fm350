@@ -75,7 +75,7 @@ const TMO_WRITE = 90;
 const BACKEND_DOWN_FLAG = '/tmp/fm350-backend-down';
 const BACKEND_DOWN_TTL = 15;
 
-/* 无模组待机标记：由 fm350d 在「配置 AT 口不存在且无 Fibocom 2cb7 串口」时
+/* 无模组待机标记：由 fm350d 在「配置 AT 口不存在且无 FM350（0e8d:7127 / 2cb7）串口」时
  * 写入 /tmp。命中后 AT 依赖类请求直接毫秒级失败，不写临时文件、不 fork
  * timeout/nc，避免无模组时几十个并发 LuCI 调用把 rpcd 同步通道拖死。
  * 热插拔或重新配置 AT 口后由守护/配置写路径移除该标记。 */
@@ -364,7 +364,7 @@ function no_modem_raw(method) {
 				signal: {},
 				pdp: {},
 				temperature: null,
-				reason: '模组未识别：配置的 AT 口 ' + port + ' 不存在，且未发现任何 Fibocom (2cb7) 串口。插件已进入无模组待机。'
+				reason: '模组未识别：配置的 AT 口 ' + port + ' 不存在，且未发现 FM350（0e8d:7127 / 2cb7）串口。插件已进入无模组待机。'
 			}
 		});
 	return sprintf('%J', {
@@ -392,7 +392,7 @@ function rpc_cached(method, params, to, key, gate) {
 			return {
 				ok: false,
 				cause: 'no-modem',
-				error: '未检测到 FM350 模组（配置的 AT 口不存在，且未发现 Fibocom 2cb7 串口）：插件处于无模组待机，已跳过该操作'
+				error: '未检测到 FM350 模组（配置的 AT 口不存在，且未发现 FM350（0e8d:7127 / 2cb7）串口）：插件处于无模组待机，已跳过该操作'
 			};
 	}
 	if (key != null) {
