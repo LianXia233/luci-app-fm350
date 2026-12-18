@@ -594,6 +594,7 @@ return view.extend({
 	render: function() {
 		api.injectCss();
 		injectFrostedGlassTheme();
+		api.injectMobileCss();
 
 		var pristine = true;
 		var commandHistory = [];

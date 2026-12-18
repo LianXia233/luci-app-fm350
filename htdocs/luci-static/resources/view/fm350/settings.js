@@ -871,6 +871,7 @@ return view.extend({
 	render: function(data) {
 		api.injectCss();
 		injectFrostedGlassTheme();
+		api.injectMobileCss();
 
 		var info = (data[1] && data[1].ok && data[1].value) || {};
 		var imei = (data[2] && data[2].ok && data[2].value) || {};

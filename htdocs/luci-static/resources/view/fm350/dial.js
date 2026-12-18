@@ -463,6 +463,7 @@ return view.extend({
 	render: function(data) {
 		api.injectCss();
 		injectFrostedGlassTheme();
+		api.injectMobileCss();
 
 		var pdp = (data[1] && data[1].ok && data[1].value) || {};
 		var isActive = !!pdp.active;

@@ -8,18 +8,29 @@
 /* 短信中心专用样式层：在 mt5700.css / global.css / vantage-compat.css 之后注入，
  * 用来收口主题（尤其 vantage 橄榄绿主按钮）对短信页的覆盖，并统一空态/输入区/移动端观感。 */
 var SMS_CSS_VERSION = '1.0.0';
-(function () {
-	var href = '/luci-static/resources/fm350/css/sms.css?v=' + SMS_CSS_VERSION;
-	if (window.AtTheme) {
-		window.AtTheme.injectCss(href);
-	} else if (!document.getElementById('fm350-sms-css')) {
-		var link = document.createElement('link');
-		link.id = 'fm350-sms-css';
+var MOBILE_CSS_VERSION = '1.0.0';
+function injectSmsCssLink(id, href) {
+	var link = document.getElementById(id);
+	if (!link) {
+		link = document.createElement('link');
+		link.id = id;
 		link.rel = 'stylesheet';
 		link.type = 'text/css';
 		link.href = href;
 		document.head.appendChild(link);
+		return;
 	}
+	if (link.getAttribute('href') !== href) link.setAttribute('href', href);
+	if (document.head.lastElementChild !== link) document.head.appendChild(link);
+}
+(function () {
+	if (window.AtTheme) {
+		window.AtTheme.injectCss('/luci-static/resources/fm350/css/sms.css?v=' + SMS_CSS_VERSION);
+	} else {
+		injectSmsCssLink('fm350-sms-css', '/luci-static/resources/fm350/css/sms.css?v=' + SMS_CSS_VERSION);
+	}
+	/* 移动端修订层必须晚于 sms.css 注入，才能覆盖短信页的移动端间距与安全区。 */
+	injectSmsCssLink('fm350-mobile-css', '/luci-static/resources/fm350/css/mobile.css?v=' + MOBILE_CSS_VERSION);
 })();
 
 

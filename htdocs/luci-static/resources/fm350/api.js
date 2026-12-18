@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require fm350/compat';
 'require rpc';
 'require ui';
 
@@ -36,6 +37,33 @@
 
 var OBJ = 'luci.fm350';
 var OBJ_SMS = 'luci.fm350.sms';
+
+/* 静态样式缓存版本戳：uhttpd 对静态资源长期缓存，改样式必须同步递增。 */
+var FM350_CSS_VERSION = '1.0.0';
+var DIALOG_CSS_VERSION = '1.0.0';
+var MOBILE_CSS_VERSION = '1.0.0';
+
+/* 移动端修订层注入：重复调用会把已有 link 移到 <head> 末尾，
+ * 保证晚于各页面内联 <style> 生效（改完页面主题样式后调用一次）。 */
+function injectMobileCss() {
+	/* 兜底挂上移动端根类：即使 compat.js 初始化时机异常，窄屏层仍能生效。 */
+	if (typeof document !== 'undefined' && document.documentElement &&
+	    document.documentElement.classList)
+		document.documentElement.classList.add('fm350-ui');
+	var href = '/luci-static/resources/fm350/css/mobile.css?v=' + MOBILE_CSS_VERSION;
+	var link = document.getElementById('fm350-mobile-css');
+	if (!link) {
+		link = document.createElement('link');
+		link.id = 'fm350-mobile-css';
+		link.rel = 'stylesheet';
+		link.type = 'text/css';
+		link.href = href;
+		document.head.appendChild(link);
+		return;
+	}
+	if (link.getAttribute('href') !== href) link.setAttribute('href', href);
+	if (document.head.lastElementChild !== link) document.head.appendChild(link);
+}
 
 function decl(object, method, params) {
 	return rpc.declare({
@@ -257,14 +285,14 @@ return baseclass.extend({
 
 	/* 载入独立样式表（只注入一次），页面本身不写内联样式 */
 	injectCss: function() {
-		if (document.getElementById('fm350-css'))
-			return;
-		var link = document.createElement('link');
-		link.id = 'fm350-css';
-		link.rel = 'stylesheet';
-		link.type = 'text/css';
-		link.href = L.resource('fm350/css/fm350.css');
-		document.head.appendChild(link);
+		if (!document.getElementById('fm350-css')) {
+			var link = document.createElement('link');
+			link.id = 'fm350-css';
+			link.rel = 'stylesheet';
+			link.type = 'text/css';
+			link.href = L.resource('fm350/css/fm350.css') + '?v=' + FM350_CSS_VERSION;
+			document.head.appendChild(link);
+		}
 		/* 全局弹窗样式（MT5700 骨架）：本模块被全部页面 require，
 		 * 在这里注入一次即覆盖整个 LuCI 的弹窗（PC + 手机端）。 */
 		if (!document.getElementById('fm350-dialog-css')) {
@@ -272,10 +300,15 @@ return baseclass.extend({
 			dl.id = 'fm350-dialog-css';
 			dl.rel = 'stylesheet';
 			dl.type = 'text/css';
-			dl.href = L.resource('fm350/css/dialog.css');
+			dl.href = L.resource('fm350/css/dialog.css') + '?v=' + DIALOG_CSS_VERSION;
 			document.head.appendChild(dl);
 		}
+		/* 移动端修订层兜底注入；各页面在注入完内联主题后还会再调一次
+		 * injectMobileCss()，把本层移到 <head> 末尾以压过页面内联样式。 */
+		injectMobileCss();
 	},
+
+	injectMobileCss: injectMobileCss,
 
 	/* 统一的成功/失败提示 */
 	notify: function(res, okMsg) {

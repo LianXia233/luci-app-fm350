@@ -59,7 +59,7 @@
 
 /* 插件 UI 整体版本：与 Makefile 的 PKG_VERSION 同步 bump，
  * 作为 resource_version 的插件分量驱动所有 JS 模块的缓存失效。 */
-var MT5700_UI_VERSION = '1.30.11';
+var MT5700_UI_VERSION = '1.2.0';
 
 var AtCompat = (function () {
 	var api = {};
@@ -122,6 +122,31 @@ var AtCompat = (function () {
 			return false;
 		}
 	})();
+
+	/* 手机端基础壳：统一补齐 viewport meta 并在 <html> 上挂 fm350-ui 类，
+	 * 供 css/mobile.css 的所有窄屏规则使用。部分固件 LuCI 基座没有 viewport
+	 * meta，手机浏览器会按 980px 布局宽度渲染，导致全部媒体查询失效；
+	 * 这里幂等补注，不覆盖主题或固件已提供的 viewport。 */
+	api.ensureMobile = function () {
+		try {
+			if (typeof document === 'undefined') return false;
+			var root = document.documentElement;
+			if (root && root.classList) root.classList.add('fm350-ui');
+			if (!document.querySelector('meta[name="viewport"]')) {
+				var meta = document.createElement('meta');
+				meta.setAttribute('name', 'viewport');
+				meta.setAttribute('content', 'width=device-width, initial-scale=1.0');
+				(document.head || root).appendChild(meta);
+			}
+			return true;
+		} catch (e) {
+			return false;
+		}
+	};
+	api.mobileShellInstalled = api.ensureMobile();
+	if (typeof document !== 'undefined' && document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', function () { api.ensureMobile(); }, { once: true });
+	}
 
 	return api;
 })();

@@ -896,6 +896,7 @@ return view.extend({
 	render: function(data) {
 		api.injectCss();
 		injectTheme();
+		api.injectMobileCss();
 
 		var lockPairs = (data[0] && data[0].ok && data[0].value) || [];
 		var cellPairs = (data[1] && data[1].ok && data[1].value) || [];
@@ -1474,7 +1475,7 @@ function buildBandLock(state, host) {
 				'class': 'fm350-btn-ghost',
 				'click': function() { state.selectedBands = {}; renderAll(host, state); }
 			}, '重置选择'),
-			E('span', { 'style': 'font-size:12px;color:var(--fm-text-muted)' }, '已选中 ' + selCount + ' 个频段')
+			E('span', { 'class': 'fm350-ctrl-status', 'style': 'font-size:12px;color:var(--fm-text-muted)' }, '已选中 ' + selCount + ' 个频段')
 		])
 	]);
 }
@@ -1516,9 +1517,9 @@ function buildCellLock(state, host) {
 		E('p', { 'class': 'fm350-net2-sub' },
 			'将模组收发机完全固化于单颗物理小区 (频点 + PCI)。彻底杜绝在多个发射塔之间来回漂移。'),
 		E('div', { 'class': 'fm350-ctrl-row' }, [
-			E('span', { 'style': 'font-size:12.5px;font-weight:600' }, '物理小区标识 PCI:'),
+			E('span', { 'class': 'fm350-field-label', 'style': 'font-size:12.5px;font-weight:600' }, '物理小区标识 PCI:'),
 			pciInput,
-			E('span', { 'style': 'font-size:12.5px;font-weight:600' }, '下行频点 ARFCN:'),
+			E('span', { 'class': 'fm350-field-label', 'style': 'font-size:12.5px;font-weight:600' }, '下行频点 ARFCN:'),
 			arfcnInput,
 			E('button', {
 				'class': 'fm350-btn-glass',
