@@ -17,24 +17,16 @@
 					"imei_read",
 					"ping",
 					"events",
-					"task",
-					"task_submit",
-					"task_cancel"
+					"task"
 				],
 				"luci.fm350.sms": [
 					"list",
-					"storage",
-					"sms"
+					"sms_read"
 				]
 			},
 			"uci": [
 				"fm350"
-			],
-			"file": {
-				"/usr/sbin/fm350d": [
-					"exec"
-				]
-			}
+			]
 		},
 		"write": {
 			"ubus": {
@@ -65,7 +57,8 @@
 					"send",
 					"delete",
 					"storage",
-					"sms"
+					"sms",
+					"sms_read"
 				]
 			},
 			"uci": [

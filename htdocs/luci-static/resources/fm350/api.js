@@ -100,14 +100,19 @@ function wrap(object, method, params, key, ms) {
  * 写类（拨号、短信发送、模组控制等）显式传 95s。 */
 function timeout(p, ms) {
 	var t = (ms != null) ? ms : 30000;
-	return Promise.race([
-		p,
-		new Promise(function(res) {
-			setTimeout(function() {
-				res({ ok: false, error: _('后端调用超时，请稍后重试') + ' (' + Math.round(t / 1000) + 's)' });
-			}, t);
-		})
-	]);
+	var timer = null;
+	var guard = new Promise(function(res) {
+		timer = setTimeout(function() {
+			res({ ok: false, error: _('后端调用超时，请稍后重试') + ' (' + Math.round(t / 1000) + 's)' });
+		}, t);
+	});
+	return Promise.race([ p, guard ]).then(function(r) {
+		if (timer) { clearTimeout(timer); timer = null; }
+		return r;
+	}, function(e) {
+		if (timer) { clearTimeout(timer); timer = null; }
+		throw e;
+	});
 }
 
 /* 全局弹窗样式（MT5700 骨架）：模块加载即注入，早于任何 render ——
@@ -142,21 +147,46 @@ return baseclass.extend({
 	   失败时前端只看到「有 pdp 即成功」，错误被静默吞掉（审查问题 #12）。
 	   这里保留完整响应：pdp 拨上但网络配置失败 → ok:false + error=net_error。 */
 	dial: function(apn) {
-		var fn = decl(OBJ, 'dial', [ 'apn' ]);
-		return timeout(fn.apply(null, arguments).then(function(res) {
+		/* 走异步任务通道：/api/task/submit 立即返回 task_id，再短轮询
+		 * /api/task?id=... 直到完成。这样 rpcd 的 ubus 同步代理不会被
+		 * 85 秒的拨号全流程占住，页面与其它调用保持响应。 */
+		var submit = decl(OBJ, 'task_submit', [ 'kind', 'apn', 'pdp_type' ]);
+		var query = decl(OBJ, 'task', [ 'id' ]);
+		var deadline = Date.now() + 90000;
+		function poll(id) {
+			if (Date.now() > deadline)
+				return Promise.resolve({ ok: false, error: _('拨号超时，请稍后刷新链路状态') });
+			return new Promise(function(resolve) {
+				setTimeout(resolve, 500);
+			}).then(function() {
+				return query(id);
+			}).then(function(res) {
+				var r = parseRaw(res);
+				if (r == null)
+					return { ok: false, error: _('后端无响应') };
+				if (r.ok === false)
+					return { ok: false, error: r.error || _('调用失败') };
+				var t = r.task || r.result;
+				if (!t || typeof t !== 'object')
+					return { ok: false, error: _('任务状态缺失') };
+				var st = t.state;
+				if (st === 'completed')
+					return { ok: true, value: t.result != null ? t.result : _('拨号完成') };
+				if (st === 'failed' || st === 'cancelled' || st === 'timeout')
+					return { ok: false, error: t.error || _('拨号失败') };
+				return poll(id);
+			});
+		}
+		return timeout(submit('dial', apn || '', '').then(function(res) {
 			var r = parseRaw(res);
 			if (r == null)
 				return { ok: false, error: _('后端无响应') };
 			if (r.ok === false)
 				return { ok: false, error: r.error || _('调用失败') };
-			/* 网络配置失败：pdp 拨上了但地址没落进接口，必须当失败报 */
-			if (r.net_error)
-				return { ok: false, error: r.net_error, pdp: r.pdp };
-			if (r.pdp != null)
-				return { ok: true, value: r.pdp, net: r.net };
-			if (r.result != null)
-				return { ok: true, value: r.result };
-			return { ok: true, value: r };
+			var id = r.task;
+			if (!id)
+				return { ok: false, error: _('后端未返回任务编号') };
+			return poll(id);
 		}, function(e) {
 			return { ok: false, error: '' + ((e && e.message) || e || _('调用失败')) };
 		}), 95000);

@@ -60,6 +60,16 @@ var rpcSms = L.rpc.declare({
 	expect: {}
 });
 
+/* 只读短信方法：ACL read 组只授权 sms_read，避免只读账号借聚合 sms
+ * 方法发/删短信。参数签名与 rpcSms 完全一致。 */
+var rpcSmsRead = L.rpc.declare({
+	object: 'luci.fm350.sms',
+	method: 'sms_read',
+	params: ['action', 'destination', 'message', 'smsc', 'mem', 'indices', 'session_id',
+		'ttl_ms', 'dedup_key', 'enable', 'number', 'items', 'all'],
+	expect: {}
+});
+
 var rpcAt = L.rpc.declare({
 	object: 'luci.fm350',
 	method: 'at',
@@ -171,7 +181,10 @@ var ATClient = (function () {
 				api.backendKnownDown = false;
 				api.backendDownError = null;
 				api.setState("connected", null);
-				api.startPolling();
+				/* 不在这里无条件常驻轮询：只有存在事件订阅者时才启动，
+				 * 离开页面（pagehide）或取消订阅后自动停止。 */
+				if (handlers.length > 0)
+					api.startPolling();
 			} else {
 				api.setState("degraded", "后端未就绪");
 			}
@@ -185,7 +198,8 @@ var ATClient = (function () {
 	/* 事件轮询：后端当前恒回空 events。轮询保持接线（将来 CNMI 新短信
 	 * 事件接上后，页面无需改动即可收到推送）。 */
 	api.startPolling = function () {
-		if (pollTimer) return;
+		if (pollTimer || handlers.length === 0) return;
+		if (typeof document !== 'undefined' && document.hidden) return;
 		pollTimer = setInterval(function () {
 			if (api.state !== 'connected') return;
 			Promise.resolve(rpcEvents(eventSeq)).then(function (resp) {
@@ -201,15 +215,34 @@ var ATClient = (function () {
 		}, api.pollInterval);
 	};
 
+	api.stopPolling = function () {
+		if (pollTimer) {
+			clearInterval(pollTimer);
+			pollTimer = null;
+		}
+	};
+
 	api.subscribe = function (fn) {
 		if (typeof fn === 'function' && handlers.indexOf(fn) < 0)
 			handlers.push(fn);
+		if (handlers.length > 0 && api.state === 'connected')
+			api.startPolling();
 	};
 
 	api.unsubscribe = function (fn) {
 		var i = handlers.indexOf(fn);
 		if (i >= 0) handlers.splice(i, 1);
+		if (handlers.length === 0)
+			api.stopPolling();
 	};
+
+	if (typeof window !== 'undefined' && window.addEventListener) {
+		window.addEventListener('pagehide', function () { api.stopPolling(); });
+		window.addEventListener('pageshow', function () {
+			if (handlers.length > 0 && api.state === 'connected')
+				api.startPolling();
+		});
+	}
 
 	/* 语义化短信动作。params 的键名与 MT5700 页面契约一致；未定义的项
 	 * 不进 JSON（LuCI 会省略 undefined），避免触发 rpcd 类型校验。 */
@@ -219,7 +252,12 @@ var ATClient = (function () {
 		var argv = [action, params.destination, params.message, params.smsc,
 			params.mem, params.indices, params.session_id, params.ttl_ms,
 			params.dedup_key, params.enable, params.number, params.items, params.all];
-		return withTimeout(Promise.resolve(rpcSms.apply(null, argv)), budget, '请求超时')
+		var readOnly = (action === 'list' || action === 'capacity'
+			|| action === 'get_smsc' || action === 'session_open'
+			|| action === 'session_renew' || action === 'session_release'
+			|| action === 'store_stats' || action === 'store_read');
+		var call = readOnly ? rpcSmsRead : rpcSms;
+		return withTimeout(Promise.resolve(call.apply(null, argv)), budget, '请求超时')
 			.then(unwrapEnvelope)
 			.catch(function (err) { return ubusError(err); });
 	};

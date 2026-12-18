@@ -204,6 +204,7 @@ function rpcCall(method, params, timeoutSec) {
 	if (!fs.writefile(tmp, sprintf('%J', payload) + '\n')) {
 		return { ok: false, error: '无法写 RPC 请求临时文件（/tmp 满？）', cause: 'tmp-write' };
 	}
+	chmod_private(tmp);
 
 	/* busybox nc 候选路径：rpcd 由 procd 拉起，PATH 未必全 */
 	const ncBin = findBinary(['/usr/bin/nc', '/bin/nc', '/usr/sbin/nc', '/sbin/nc']);
@@ -220,10 +221,13 @@ function rpcCall(method, params, timeoutSec) {
 	/* nc 硬超时：popen 句柄没有 kill 语义，子进程不退出就永久挂在 rpcd
 	 * 上下文里——这是「LuCI 卡死」最经典的根因。busybox timeout 杀掉 nc
 	 * 后管道关闭，read('line') 返回 null，下方把它明确区分为超时。 */
-	let raw = ncBin + " 127.0.0.1 " + port + " < '" + tmp + "'";
 	const budgetSec = (timeoutSec != null && timeoutSec > 0) ? timeoutSec : TMO_READ;
+	let raw;
 	if (timeoutBin != '') {
-		raw = timeoutBin + ' ' + budgetSec + ' ' + raw;
+		raw = timeoutBin + ' ' + budgetSec + ' ' + ncBin + " 127.0.0.1 " + port + " < '" + tmp + "'";
+	} else {
+		/* 没有 busybox timeout 时退回 nc 自身的 -w 超时，避免 popen 永久挂住 rpcd。 */
+		raw = ncBin + ' -w ' + budgetSec + " 127.0.0.1 " + port + " < '" + tmp + "'";
 	}
 
 	let p;
@@ -310,7 +314,9 @@ function cache_get(key) {
 function cache_put(key, raw) {
 	if (!cache_key_ok(key))
 		return;
-	fs.writefile(CACHE_DIR + '/fm350.cache.' + key, '' + time() + '\n' + raw);
+	let path = CACHE_DIR + '/fm350.cache.' + key;
+	fs.writefile(path, '' + time() + '\n' + raw);
+	chmod_private(path);
 }
 
 /* 转发入口：可选存活门（gate）+ 可选读缓存（key）。
@@ -344,6 +350,79 @@ function s(v) {
 
 /* ---------------------------------------------------------------- 对外方法 */
 
+/* 读缓存键白名单：写操作成功后统一清空，避免写后最长 6 秒的脏读
+ * （例如 hangup 后状态页仍显示已连接、锁频后信号页仍是旧值）。 */
+function clear_read_caches() {
+	const keys = ['status', 'info', 'signal', 'pdp', 'net', 'ports.np', 'ports.p',
+		'cell', 'lock', 'rat', 'imei', 'sshfwd'];
+	for (let i = 0; i < length(keys); i++) {
+		try { fs.unlink(CACHE_DIR + '/fm350.cache.' + keys[i]); } catch (e) { /* 不存在即忽略 */ }
+	}
+}
+
+/* 临时文件/缓存文件收紧到 0600：请求里有短信正文、PPP 密码、AT 指令，
+ * 缓存里有 IMEI/ICCID 等；/tmp 全局可读，默认 umask 下会是 0644。 */
+function chmod_private(path) {
+	try { if (fs.chmod) fs.chmod(path, 0x180); } catch (e) { /* 旧固件无 chmod 则忽略 */ }
+}
+
+/* 写操作成功后统一清读缓存。 */
+function call_and_clear(method, params, to, gate) {
+	let r = rpc_cached(method, params, to, null, gate);
+	if (r.ok)
+		clear_read_caches();
+	return r;
+}
+
+/* 短信聚合动作分派。readOnly=true 的 sms_read 方法只放行只读动作，
+ * 供 ACL 的 read 组授权（只读账号可看短信、不能发/删/改设置）。 */
+function sms_dispatch(req, readOnly) {
+	let a = req.args;
+	let action = (a.action != null) ? s(a.action) : '';
+	if (action == '')
+		return { ok: false, error: '缺少 action' };
+	let readKnown = ['list', 'capacity', 'get_smsc', 'session_open', 'session_renew',
+		'session_release', 'store_stats', 'store_read'];
+	let known = ['list', 'send', 'delete', 'capacity', 'get_smsc',
+		'set_smsc', 'session_open', 'session_renew', 'session_release',
+		'store_stats', 'store_read', 'store_drop'];
+	let memW = (a.mem != null && s(a.mem) != '');
+	if (readOnly) {
+		if (index(readKnown, action) < 0)
+			return { ok: false, error: '只读方法不支持该短信动作: ' + action };
+	} else if (index(known, action) < 0) {
+		return { ok: false, error: '不支持的短信动作: ' + action };
+	}
+	let params = { action: action, _rid: (a._rid != null) ? s(a._rid) : null };
+	if (a.destination != null)
+		params.destination = s(a.destination);
+	if (a.message != null)
+		params.message = a.message;
+	if (a.number != null)
+		params.number = s(a.number);
+	if (a.dedup_key != null)
+		params.dedup_key = s(a.dedup_key);
+	if (a.ttl_ms != null)
+		params.ttl_ms = a.ttl_ms;
+	if (a.session_id != null)
+		params.session_id = a.session_id;
+	if (a.all != null)
+		params.all = a.all;
+	if (a.mem != null)
+		params.mem = s(a.mem);
+	if (type(a.items) == 'array')
+		params.items = a.items;
+	if (type(a.indices) == 'array')
+		params.indices = a.indices;
+	let isWrite = (action == 'send' || action == 'delete' || action == 'set_smsc'
+		|| action == 'store_drop' || (action == 'storage' && memW));
+	let to = isWrite ? TMO_WRITE : TMO_READ;
+	let r = rpc_cached('sms', params, to, null, true);
+	if (r.ok && isWrite)
+		clear_read_caches();
+	return r;
+}
+
 return {
 	'luci.fm350': {
 		/* 探活（移植前端的健康检查）：读类零门槛 */
@@ -353,12 +432,19 @@ return {
 		 * submit 本身零耗时（任务体跑在 daemon 阻塞池），读类预算足够；
 		 * 查询/取消同为秒回。同步 /api/dial 保留，前端默认交互不变。 */
 		'task_submit': {
-			'args': { 'kind': '' },
+			'args': { 'kind': '', 'apn': '', 'pdp_type': '' },
 			'call': function(req) {
 				let kind = s(get_arg(req, 'kind', ''));
 				if (kind == '')
 					return { ok: false, error: '缺少 kind' };
-				return rpc_cached('task/submit', { kind: kind }, TMO_READ, null, true);
+				let params = { kind: kind };
+				let apn = s(get_arg(req, 'apn', ''));
+				let pdpType = s(get_arg(req, 'pdp_type', ''));
+				if (apn != '')
+					params.apn = apn;
+				if (pdpType != '')
+					params.pdp_type = pdpType;
+				return rpc_cached('task/submit', params, TMO_READ, null, true);
 			}
 		},
 		'task': {
@@ -366,7 +452,13 @@ return {
 			'call': function(req) {
 				let id = s(get_arg(req, 'id', ''));
 				let params = (id == '') ? {} : { id: id };
-				return rpc_cached('task', params, TMO_READ, null, true);
+				let r = rpc_cached('task', params, TMO_READ, null, true);
+				if (r.ok && r.raw != null && (index(r.raw, '"state":"completed"') >= 0
+					|| index(r.raw, '"state":"failed"') >= 0
+					|| index(r.raw, '"state":"cancelled"') >= 0
+					|| index(r.raw, '"state":"timeout"') >= 0))
+					clear_read_caches();
+				return r;
 			}
 		},
 		'task_cancel': {
@@ -421,13 +513,12 @@ return {
 						return r1;
 				}
 				let r = rpc_cached('dial', {}, TMO_WRITE, null, true);
-				fs.unlink(CACHE_DIR + '/fm350.cache.status');
-				fs.unlink(CACHE_DIR + '/fm350.cache.pdp');
-				fs.unlink(CACHE_DIR + '/fm350.cache.net');
+				if (r.ok)
+					clear_read_caches();
 				return r;
 			}
 		},
-		'hangup': { 'call': function(req) { return rpc_cached('hangup', {}, TMO_WRITE, null, true); } },
+		'hangup': { 'call': function(req) { return call_and_clear('hangup', {}, TMO_WRITE, true); } },
 
 		'at': {
 			'args': { 'cmd': '' },
@@ -435,7 +526,7 @@ return {
 				let cmd = s(get_arg(req, 'cmd', ''));
 				if (cmd == '')
 					return { ok: false, error: '缺少 cmd 参数' };
-				return rpc_cached('at', { cmd: cmd }, TMO_WRITE, null, true);
+				return call_and_clear('at', { cmd: cmd }, TMO_WRITE, true);
 			}
 		},
 
@@ -445,7 +536,7 @@ return {
 				let args = s(get_arg(req, 'args', ''));
 				if (args == '')
 					return { ok: false, error: '缺少 args，例如 14 / 2 / 20 / 20,6,3,5078' };
-				return rpc_cached('lock/band', { args: args }, TMO_WRITE, null, true);
+				return call_and_clear('lock/band', { args: args }, TMO_WRITE, true);
 			}
 		},
 		'lock_cell': {
@@ -454,7 +545,7 @@ return {
 				let args = s(get_arg(req, 'args', ''));
 				if (args == '')
 					return { ok: false, error: '缺少 args，例如 1,11,0,627264,280,3 或 0 取消' };
-				return rpc_cached('lock/cell', { args: args }, TMO_WRITE, null, true);
+				return call_and_clear('lock/cell', { args: args }, TMO_WRITE, true);
 			}
 		},
 
@@ -464,7 +555,7 @@ return {
 				let order = s(get_arg(req, 'order', ''));
 				if (order == '')
 					return rpc_cached('rat', {}, null, 'rat', true);
-				return rpc_cached('rat', { order: order }, TMO_WRITE, null, true);
+				return call_and_clear('rat', { order: order }, TMO_WRITE, true);
 			}
 		},
 
@@ -485,10 +576,10 @@ return {
 				/* 显式比较 '1'：ubus 参数一律为字符串，'0' 在 ucode 中是真值 */
 				if (confirm != '1')
 					return { ok: false, error: '缺少二次确认参数 confirm=1' };
-				return rpc_cached('imei', { value: value, confirm: confirm }, TMO_WRITE, null, true);
+				return call_and_clear('imei', { value: value, confirm: confirm }, TMO_WRITE, true);
 			}
 		},
-		'imei_backup': { 'call': function(req) { return rpc_cached('imei/backup', {}, TMO_WRITE, null, true); } },
+		'imei_backup': { 'call': function(req) { return call_and_clear('imei/backup', {}, TMO_WRITE, true); } },
 
 		'sim': {
 			'args': { 'slot': '' },
@@ -496,7 +587,7 @@ return {
 				let slot = s(get_arg(req, 'slot', '0'));
 				if (slot != '0' && slot != '1')
 					return { ok: false, error: '卡槽只能是 0 或 1' };
-				return rpc_cached('sim', { slot: slot }, TMO_WRITE, null, true);
+				return call_and_clear('sim', { slot: slot }, TMO_WRITE, true);
 			}
 		},
 		'cfun': {
@@ -505,7 +596,7 @@ return {
 				let mode = s(get_arg(req, 'mode', '1'));
 				if (mode != '0' && mode != '1')
 					return { ok: false, error: '模式只能是 0 或 1' };
-				return rpc_cached('cfun', { mode: mode }, TMO_WRITE, null, true);
+				return call_and_clear('cfun', { mode: mode }, TMO_WRITE, true);
 			}
 		},
 		'usbmode': {
@@ -514,10 +605,10 @@ return {
 				let mode = s(get_arg(req, 'mode', '40'));
 				if (!match(mode, /^[0-9]+$/))
 					return { ok: false, error: 'USB 模式必须为数字' };
-				return rpc_cached('usbmode', { mode: mode }, TMO_WRITE, null, true);
+				return call_and_clear('usbmode', { mode: mode }, TMO_WRITE, true);
 			}
 		},
-		'reboot': { 'call': function(req) { return rpc_cached('reboot', {}, TMO_WRITE, null, true); } },
+		'reboot': { 'call': function(req) { return call_and_clear('reboot', {}, TMO_WRITE, true); } },
 
 		/* SSH 转发巡检快照：daemon 内存只读，秒回不阻塞 rpcd */
 		'sshfwd': { 'call': function(req) { return rpc_cached('sshfwd', {}, null, 'sshfwd', true); } },
@@ -538,7 +629,7 @@ return {
 		},
 
 		/* SSH 公钥引导（幂等）：经 ADB 把 router 公钥写入模组 dropbear */
-		'sshbootstrap': { 'call': function(req) { return rpc_cached('sshfwd/bootstrap', {}, TMO_WRITE, null, false); } },
+		'sshbootstrap': { 'call': function(req) { return call_and_clear('sshfwd/bootstrap', {}, TMO_WRITE, false); } },
 
 		'set': {
 			'args': { 'key': '', 'value': '' },
@@ -550,10 +641,7 @@ return {
 				if (!match(key, /^[a-z_][a-z0-9_]*$/))
 					return { ok: false, error: '键名不合法' };
 				/* 配置写完立刻清读缓存：改完配置的下一拍页面就能看到新值 */
-				fs.unlink(CACHE_DIR + '/fm350.cache.status');
-				fs.unlink(CACHE_DIR + '/fm350.cache.net');
-				fs.unlink(CACHE_DIR + '/fm350.cache.signal');
-				return rpc_cached('set', { key: key, value: val }, TMO_WRITE, null, false);
+				return call_and_clear('set', { key: key, value: val }, TMO_WRITE, false);
 			}
 		}
 	},
@@ -565,46 +653,25 @@ return {
 		 * args 的**字面量类型**决定 rpcd 怎么校验入参（MT5700 实测教训）：
 		 * indices/items 必须是数组、session_id/ttl_ms 数字、all 布尔——
 		 * 声明成 '' 的话，类型不符的调用直接被 rpcd 拒回 result:[2]，
-		 * 插件函数根本不会执行，前端表现为「全部动作拿不到数据」。 */
+		 * 插件函数根本不会执行，前端表现为「全部动作拿不到数据」。
+		 * 读写拆成两个方法：'sms_read' 只放行只读动作（ACL read 组授权），
+		 * 'sms' 才允许 send/delete/set_smsc/storage(写)/store_drop。 */
 		'sms': {
 			'args': { 'action': '', 'destination': '', 'message': '', 'smsc': '',
 				'mem': '', 'indices': [], 'session_id': 0, 'ttl_ms': 0,
 				'dedup_key': '', 'enable': false, 'number': '', 'items': [],
 				'all': false, '_rid': '' },
 			'call': function(req) {
-				let a = req.args;
-				let action = (a.action != null) ? s(a.action) : '';
-				if (action == '')
-					return { ok: false, error: '缺少 action' };
-				/* 白名单分派 + 逐项取值透传（数据而非命令片段，无 AT 注入面） */
-				let known = ['list', 'send', 'delete', 'capacity', 'get_smsc',
-					'set_smsc', 'session_open', 'session_renew', 'session_release',
-					'store_stats', 'store_read', 'store_drop'];
-				if (index(known, action) < 0)
-					return { ok: false, error: '不支持的短信动作: ' + action };
-				let params = { action: action, _rid: (a._rid != null) ? s(a._rid) : null };
-				if (a.destination != null)
-					params.destination = s(a.destination);
-				if (a.message != null)
-					params.message = a.message;
-				if (a.number != null)
-					params.number = s(a.number);
-				if (a.dedup_key != null)
-					params.dedup_key = s(a.dedup_key);
-				if (a.ttl_ms != null)
-					params.ttl_ms = a.ttl_ms;
-				if (a.session_id != null)
-					params.session_id = a.session_id;
-				if (a.all != null)
-					params.all = a.all;
-				if (type(a.items) == 'array')
-					params.items = a.items;
-				if (type(a.indices) == 'array')
-					params.indices = a.indices;
-				/* 发送/删除写类给写预算；list/capacity/会话/归档给读预算 */
-				let to = (action == 'send' || action == 'delete')
-					? TMO_WRITE : TMO_READ;
-				return rpc_cached('sms', params, to, null, true);
+				return sms_dispatch(req, false);
+			}
+		},
+		'sms_read': {
+			'args': { 'action': '', 'destination': '', 'message': '', 'smsc': '',
+				'mem': '', 'indices': [], 'session_id': 0, 'ttl_ms': 0,
+				'dedup_key': '', 'enable': false, 'number': '', 'items': [],
+				'all': false, '_rid': '' },
+			'call': function(req) {
+				return sms_dispatch(req, true);
 			}
 		},
 
@@ -619,7 +686,7 @@ return {
 					return { ok: false, error: '缺少收件人号码' };
 				if (text == null || s(text) == '')
 					return { ok: false, error: '缺少短信内容' };
-				return rpc_cached('sms/send', { number: number, text: text }, TMO_WRITE, null, true);
+				return call_and_clear('sms/send', { number: number, text: text }, TMO_WRITE, true);
 			}
 		},
 		'delete': {
@@ -628,7 +695,7 @@ return {
 				let index = s(get_arg(req, 'index', ''));
 				if (!match(index, /^[0-9]+$/))
 					return { ok: false, error: '序号必须为数字' };
-				return rpc_cached('sms/delete', { index: int(index) }, TMO_WRITE, null, true);
+				return call_and_clear('sms/delete', { index: int(index) }, TMO_WRITE, true);
 			}
 		},
 		'storage': {
@@ -639,7 +706,7 @@ return {
 					return rpc_cached('sms/storage', {}, null, null, true);
 				if (!match(mem, /^[A-Za-z]{2}$/))
 					return { ok: false, error: '存储名不合法（ME / SM）' };
-				return rpc_cached('sms/storage', { mem: mem }, TMO_WRITE, null, true);
+				return call_and_clear('sms/storage', { mem: mem }, TMO_WRITE, true);
 			}
 		}
 	}
