@@ -234,6 +234,9 @@ impl AtPort {
         std::thread::sleep(HANDSHAKE_WAIT);
         let _ = self.drain();
         let _ = self.command("AT+CMEE=2");
+        // 新短信通知走 +CMTI（不是全部固件都默认开启），打开后 URC 行门
+        // 捕获并发布 new_sms 事件；失败不致命，不阻断串口打开。
+        let _ = self.command(at_cmd::CNMI_ENABLE);
     }
 
     pub fn path(&self) -> &str {

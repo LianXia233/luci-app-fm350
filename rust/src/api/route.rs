@@ -377,9 +377,15 @@ pub fn dispatch(
         // （CLI 与旧页兼容）。
         "/api/sms" => sms_action(at, cfg, payload, q),
 
-        // 事件轮询：当前无推送源，恒回空列表。保留端点让移植的 rpc.js
-        // 轮询链路零改动（后端将来接 CNMI 新短信事件时形状不变）。
-        "/api/events" => ok(serde_json::json!({ "seq": 0, "events": [] })),
+        // 事件增量拉取：URC（+CMTI 新短信等）经 events 环形总线暴露，
+        // 契约与前端 rpc.js 一致（{seq, events}），无新事件时 events 为空。
+        "/api/events" => {
+            let since = arg_str(payload, q, "since")
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            let (seq, events) = crate::events::since(since);
+            ok(serde_json::json!({ "seq": seq, "events": events }))
+        }
 
         // ---- 异步任务管理（设计文档 §6）：长写操作的可选异步通道 ----
         //
@@ -511,18 +517,6 @@ pub fn dispatch(
 
 // ---------------------------------------------------------------- 短信聚合动作
 
-/// 前台短信会话租约：open/renew/release 纯登记，不做通道门控。
-///
-/// MT5700 用租约暂停后台轮询，是因为它的 AT 客户端允许命令级并发插入；
-/// FM350 的整个发送/列表是**单个邮箱任务**，天然原子，不存在被插队的问题。
-/// 端点照常提供（移植的页面靠它显示前台徽章与心跳），语义上只是登记。
-fn sms_sessions() -> &'static std::sync::Mutex<std::collections::HashMap<u64, std::time::Instant>> {
-    static S: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<u64, std::time::Instant>>,
-    > = std::sync::OnceLock::new();
-    S.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
 /// 重复提交保护：同一 dedup_key 在窗口内只接受一次。
 fn sms_dedup() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>> {
     static S: std::sync::OnceLock<
@@ -533,7 +527,6 @@ fn sms_dedup() -> &'static std::sync::Mutex<std::collections::HashMap<String, st
 
 const SMS_DEDUP_WINDOW: Duration = Duration::from_secs(10);
 const SMS_SESSION_MAX_TTL: Duration = Duration::from_secs(300);
-static SMS_SESSION_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// 把模组短信条目适配成 MT5700 短信中心的 entry 契约。
 fn sms_entry(m: &crate::sms::Sms) -> Json {
@@ -673,12 +666,8 @@ fn sms_action(at: &AtHandle, cfg: &Config, payload: &Json, q: &HashMap<String, S
                 .map(Duration::from_millis)
                 .unwrap_or(Duration::from_secs(60))
                 .min(SMS_SESSION_MAX_TTL);
-            let mut m = sms_sessions().lock().unwrap_or_else(|p| p.into_inner());
-            let now = Instant::now();
-            m.retain(|_, deadline| *deadline > now);
             if action == "session_open" {
-                let id = SMS_SESSION_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                m.insert(id, now + ttl);
+                let id = crate::sms_mode::open(ttl);
                 ok(serde_json::json!({ "sessionId": id, "ttlMs": ttl.as_millis() as u64 }))
             } else {
                 let id = payload
@@ -686,12 +675,10 @@ fn sms_action(at: &AtHandle, cfg: &Config, payload: &Json, q: &HashMap<String, S
                     .and_then(|v| v.as_u64())
                     .or_else(|| payload.get("sessionId").and_then(|v| v.as_u64()))
                     .unwrap_or(0);
-                match m.get_mut(&id) {
-                    Some(deadline) => {
-                        *deadline = now + ttl;
-                        ok(serde_json::json!({ "sessionId": id, "ttlMs": ttl.as_millis() as u64 }))
-                    }
-                    None => err("会话不存在或已过期"),
+                if crate::sms_mode::renew(id, ttl) {
+                    ok(serde_json::json!({ "sessionId": id, "ttlMs": ttl.as_millis() as u64 }))
+                } else {
+                    err("会话不存在或已过期")
                 }
             }
         }
@@ -701,10 +688,7 @@ fn sms_action(at: &AtHandle, cfg: &Config, payload: &Json, q: &HashMap<String, S
                 .and_then(|v| v.as_u64())
                 .or_else(|| payload.get("sessionId").and_then(|v| v.as_u64()))
                 .unwrap_or(0);
-            sms_sessions()
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(&id);
+            crate::sms_mode::release(id);
             ok(Json::Null)
         }
         "store_stats" => {
@@ -1006,5 +990,76 @@ mod tests {
         let cfg = Config::default();
         let j = dispatch(&at, &cfg, &Method::Post, "/api/at", &empty_q(), &Json::Null);
         assert_eq!(j["error"], Json::String("缺少 cmd".into()));
+    }
+
+    #[test]
+    fn events_endpoint_returns_incremental_bus_data() {
+        let at = AtHandle::new();
+        let cfg = Config::default();
+        crate::events::publish("test_event", serde_json::json!({ "n": 1 }));
+        let mut q = empty_q();
+        q.insert("since".into(), "0".into());
+        let j = dispatch(&at, &cfg, &Method::Get, "/api/events", &q, &Json::Null);
+        assert_eq!(j["ok"], Json::Bool(true));
+        assert!(j["seq"].as_u64().unwrap_or(0) > 0);
+        assert!(j["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| { e["type"] == "test_event" && e["data"]["n"] == 1 }));
+
+        // since 大于任何已分配序号时必为空增量（用 u64::MAX 避免并行测试
+        // 发布事件干扰空列表断言）；非法 since 按 0 处理但不报错。
+        let mut q2 = empty_q();
+        q2.insert("since".into(), u64::MAX.to_string());
+        let j2 = dispatch(&at, &cfg, &Method::Get, "/api/events", &q2, &Json::Null);
+        assert!(j2["events"].as_array().unwrap().is_empty());
+        let mut q_bad = empty_q();
+        q_bad.insert("since".into(), "not-a-number".into());
+        let j3 = dispatch(&at, &cfg, &Method::Get, "/api/events", &q_bad, &Json::Null);
+        assert_eq!(j3["ok"], Json::Bool(true));
+    }
+
+    #[test]
+    fn sms_session_route_uses_lease_registry() {
+        let at = AtHandle::new();
+        let cfg = Config::default();
+        let open = dispatch(
+            &at,
+            &cfg,
+            &Method::Post,
+            "/api/sms",
+            &empty_q(),
+            &serde_json::json!({ "action": "session_open", "ttl_ms": 60000 }),
+        );
+        assert_eq!(open["ok"], Json::Bool(true));
+        let id = open["sessionId"].as_u64().expect("sessionId");
+        let renew = dispatch(
+            &at,
+            &cfg,
+            &Method::Post,
+            "/api/sms",
+            &empty_q(),
+            &serde_json::json!({ "action": "session_renew", "session_id": id, "ttl_ms": 60000 }),
+        );
+        assert_eq!(renew["ok"], Json::Bool(true));
+        let rel = dispatch(
+            &at,
+            &cfg,
+            &Method::Post,
+            "/api/sms",
+            &empty_q(),
+            &serde_json::json!({ "action": "session_release", "session_id": id }),
+        );
+        assert_eq!(rel["ok"], Json::Bool(true));
+        let renew_after = dispatch(
+            &at,
+            &cfg,
+            &Method::Post,
+            "/api/sms",
+            &empty_q(),
+            &serde_json::json!({ "action": "session_renew", "session_id": id, "ttl_ms": 60000 }),
+        );
+        assert_eq!(renew_after["ok"], Json::Bool(false));
     }
 }

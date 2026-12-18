@@ -201,3 +201,21 @@ AP 内核 `IKCFG_ST` 中 `CONFIG_USB_CONFIGFS_RNDIS` / `NCM` / `ECM` 全部未�
 
 > 边界：本节结论来自静态逆向与离线联调，最终以实机 `AT+CGMR`、
 > `atproxy status` 与数据面计数为准；验证命令见分析文档第七节。
+
+## 13. 第 5 阶段：Tokio 状态缓存 / 事件总线 / 热插拔监听（r15）
+
+在阶段 1–4 已落地的 RPC、优先级队列、TaskManager 基础上，继续按 mt5700
+的「状态采集异步化 / 缓存异步更新 / 请求去重 / 串口热插拔感知」原理补齐
+FM350 的 Tokio 面（AT 命令全部仍为 FM350 自身命令，未照搬 mt5700 指令）：
+
+| 机制 | MT5700 原理 | FM350 r15 落点 |
+|---|---|---|
+| 读状态缓存 | StateCache 白名单 + TTL + per-command 去重 + 最近读取活跃窗口 | `state_cache.rs`：按只读路径缓存完整业务信封；同键 single-flight；活跃键后台刷新（`with_background_bias` 降为 P3）；写请求/热插拔清缓存；缓存代次防旧值回填 |
+| 事件增量 | EventBus 环形缓冲 + seq + `events(since)` | `events.rs` + `/api/events`：seq 带启动时刻基线避免重启后游标倒挂；`+CMTI` 经行门发布 `new_sms` |
+| 短信前台租约 | SmsMode 租约门 + TTL 自动过期 | `sms_mode.rs`：接管前端 `session_open/renew/release`；后台预热避让，发送/列表仍为单邮箱事务 |
+| 串口热插拔 | uevent 监听 + 去抖 + 周期补偿 | `daemon/hotplug.rs`：Linux netlink uevent 线程 + 500ms 去抖，唤醒 daemon 早巡并清缓存；失败回落周期巡检 |
+| 并发优先级 | 后台缓存 Low 不抢用户 High | `at/queue.rs::with_background_bias`：仅 Normal→Low，High/Critical 不变 |
+
+边界保持不变：AT 执行仍在专用 worker 线程（内核 tty wedge 防线，见 §2）；
+事件仍由前端轮询拉取，不引入 WebSocket；只读缓存不缓存失败响应，不改变
+现有 RPC 业务信封。

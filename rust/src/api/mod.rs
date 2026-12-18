@@ -52,12 +52,30 @@ pub async fn serve(
     cfg_initial: Config,
     shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
+    let cache = Arc::new(crate::state_cache::StateCache::new());
+    serve_with_cache(at, cfg_initial, cache, shutdown).await
+}
+
+/// 带共享状态缓存的启动入口：daemon 持有同一个 cache 句柄，可在 USB/
+/// 串口热插拔等环境事件发生时立即清空缓存；后台预热 task 在此拉起。
+pub async fn serve_with_cache(
+    at: Arc<AtHandle>,
+    cfg_initial: Config,
+    cache: Arc<crate::state_cache::StateCache>,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), String> {
     let addr = bind_addr(&cfg_initial);
     let listener = TcpListener::bind(&addr)
         .await
         .map_err(|e| format!("监听 {} 失败: {}", addr, e))?;
     infof(format_args!("API 监听 {}", addr));
-    crate::rpc::serve(listener, at, shutdown).await
+    let cache_run = Arc::clone(&cache);
+    let at_run = Arc::clone(&at);
+    let sd_cache = shutdown.clone();
+    tokio::spawn(async move {
+        cache_run.run(at_run, sd_cache).await;
+    });
+    crate::rpc::serve(listener, at, cache, shutdown).await
 }
 
 #[cfg(test)]

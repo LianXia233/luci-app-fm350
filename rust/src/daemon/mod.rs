@@ -54,6 +54,7 @@ use crate::warnf;
 pub mod dial;
 pub mod gt;
 pub mod guard;
+pub mod hotplug;
 pub mod port;
 pub mod sig;
 pub mod singleton;
@@ -77,6 +78,9 @@ pub const MIN_POLL_INTERVAL: u64 = 5;
 
 /// SSH 转发巡检的节流周期（SshFwdWatch 内部另有细粒度节流）。
 const SSHFWD_TICK: Duration = Duration::from_secs(15);
+
+/// USB/串口热插拔后的快速巡检窗口：覆盖重新枚举与连续 3 轮端口消失判定。
+const HOTPLUG_FAST_WINDOW: u64 = 8;
 
 /// 守护主循环（async，永不返回，除非阻塞池/巡检致命失败）。
 pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
@@ -109,14 +113,18 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
     drop(sd_tx);
     let sd_api = sd_rx.clone();
     let sd_loop = sd_rx.clone();
+    // 读状态缓存由 daemon 与 API/RPC 共享：daemon 可在热插拔事件发生时
+    // 立即清空缓存，后台预热 task 由 api::serve_with_cache 拉起。
+    let cache = Arc::new(crate::state_cache::StateCache::new());
 
     // API 服务独立 task：事件循环同时服务巡检定时器。
     // AT 句柄 Clone 共享，API 侧与巡检侧都进同一个 FIFO 邮箱串行执行。
     tokio::spawn({
         let at = Arc::clone(&at);
         let cfg0 = cfg_initial;
+        let cache0 = Arc::clone(&cache);
         async move {
-            if let Err(e) = crate::api::serve(at, cfg0, sd_api).await {
+            if let Err(e) = crate::api::serve_with_cache(at, cfg0, cache0, sd_api).await {
                 warnf!(format_args!("API 退出: {}", e));
             }
         }
@@ -137,6 +145,14 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
         SshFwdWatch::new(),   // w.7 SSH 转发
     );
     let mut last_ssh = tokio::time::Instant::now();
+
+    // USB/串口热插拔监听：只唤醒主循环，实际巡检仍走既有顺序与竞态保护。
+    let hp_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut hp_watch = hotplug::spawn(Arc::clone(&hp_stop));
+    // 热插拔后的短周期加速窗口：USB 重新枚举 + 端口消失连续判定 + 改选
+    // 需要连续几轮快速巡检收敛（PortWatch 阈值为 3 轮），窗口内按 1 秒
+    // 巡检，窗口结束自动回落到 poll_interval。
+    let mut fast_until: Option<tokio::time::Instant> = None;
 
     loop {
         // 每轮重新读配置：用户在 LuCI 改的参数下一轮即生效，无需重启服务。
@@ -234,17 +250,32 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
 
         // 加速标志在取走睡眠时长之后才清零，保证「事件 → 短睡眠」链路生效。
         // tokio 定时器：睡眠期间事件循环照常服务 API 请求。
-        let sleep = w.6.sleep_interval(interval);
+        let mut sleep = w.6.sleep_interval(interval);
+        match fast_until {
+            Some(until) if tokio::time::Instant::now() < until => {
+                sleep = sleep.min(Duration::from_secs(1));
+            }
+            Some(_) => fast_until = None,
+            None => {}
+        }
         w.6.consume_accel();
-        // 睡眠可被关闭信号打断（timeout 轮询形态，不引入 tokio macros）：
-        // 收到即退出主循环（在途巡检段天然结束）。
-        // 睡眠分片轮询关闭信号（500ms 粒度，不引入 tokio macros）：
-        // 收到即退出主循环，在途巡检段天然结束。
+        // 睡眠分片轮询关闭信号与热插拔唤醒（500ms 粒度，不引入 tokio macros）：
+        // 收到关闭即退出主循环，在途巡检段天然结束。
         let mut remaining = sleep;
         loop {
             if *sd_loop.borrow() {
+                hp_stop.store(true, std::sync::atomic::Ordering::Relaxed);
                 infof!(format_args!("巡检循环退出，fm350d 已优雅关闭"));
                 return Ok(());
+            }
+            if hp_watch.poll_wake() {
+                infof!(format_args!(
+                    "检测到 USB/串口热插拔事件，清空读缓存并提前执行下一轮巡检"
+                ));
+                cache.invalidate_all();
+                fast_until =
+                    Some(tokio::time::Instant::now() + Duration::from_secs(HOTPLUG_FAST_WINDOW));
+                break;
             }
             let slice = remaining.min(std::time::Duration::from_millis(500));
             tokio::time::sleep(slice).await;

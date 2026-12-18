@@ -283,7 +283,39 @@ fn push_event(ev: GtEvent) {
 /// DNS 变化通知，解码为 `240e:1f:1::1` 之类电信 DNS），而且
 /// `AT+GTDNS` **查询的响应行**同样以 `+GTDNS:` 开头 —— 宽匹配会把
 /// 查询响应一并吞掉，导致巡检的 DNS 解析永远为空。
+/// 解析 `+CMTI: "<mem>",<index>`（新短信到达 URC，3GPP TS 27.007）。
+///
+/// 严格校验存储区名与索引：URC 来自串口下行流，不接受任何异常字符透传；
+/// 解析失败只吞掉该行，不向事件总线发布未经验证的数据。
+fn parse_cmti(line: &str) -> Option<(String, u32)> {
+    let rest = line.strip_prefix("+CMTI:")?.trim();
+    let (mem, idx) = rest.split_once(',')?;
+    let mem = mem.trim().trim_matches('"');
+    if mem.is_empty()
+        || mem.len() > 8
+        || !mem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return None;
+    }
+    let idx = idx.trim().parse::<u32>().ok()?;
+    Some((mem.to_string(), idx))
+}
+
 pub fn capture_line(line: &str) -> bool {
+    // 新短信到达通知：只发布信号（mem/index），不在此处下发任何 AT；
+    // 前端收到 new_sms 后会自行拉一次真实列表（正文以模组为准）。
+    if line.starts_with("+CMTI:") {
+        if let Some((mem, index)) = parse_cmti(line) {
+            crate::events::publish(
+                "new_sms",
+                serde_json::json!({
+                    "mem": mem,
+                    "index": index,
+                }),
+            );
+        }
+        return true;
+    }
     const GT_URC_PREFIXES: &[&str] = &["+GTNORA", "+GTIFMTU", "+GTIFST", "+GTIFADDR", "+GTIFEVT"];
     if !GT_URC_PREFIXES.iter().any(|p| line.starts_with(p)) {
         return false;
@@ -508,5 +540,36 @@ mod tests {
         let after = snapshot();
         assert_eq!(after.events, before + 1);
         assert!(after.v4.contains(&"192.0.2.9".to_string()));
+    }
+
+    #[test]
+    fn cmti_is_captured_and_published_as_new_sms_event() {
+        let before = crate::events::since(0).0;
+        assert!(capture_line(r#"+CMTI: "SM",12"#));
+        let (latest, events) = crate::events::since(before);
+        assert!(latest > before);
+        assert!(events.iter().any(|e| e["type"] == "new_sms"
+            && e["data"]["mem"] == "SM"
+            && e["data"]["index"] == 12));
+    }
+
+    #[test]
+    fn malformed_or_injected_cmti_is_swallowed_without_event() {
+        let before = crate::events::since(0).0;
+        assert!(capture_line(r#"+CMTI: "S\"M,1"#));
+        assert!(capture_line(r#"+CMTI: "SM",abc"#));
+        let (_, events) = crate::events::since(before);
+        assert!(events
+            .iter()
+            .all(|e| e["type"] != "new_sms" || e["data"]["index"] != 1));
+    }
+
+    #[test]
+    fn cmti_line_gate_removes_urc_from_response_stream() {
+        let mut g = LineGate::default();
+        let mut out = Vec::new();
+        g.feed(b"OK\r\n+CMTI: \"ME\",3\r\n", &mut out);
+        assert_eq!(String::from_utf8_lossy(&out), "OK\r\n");
+        assert!(capture_line("+CMTI: \"ME\",4"));
     }
 }

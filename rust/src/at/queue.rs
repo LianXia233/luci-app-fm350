@@ -70,6 +70,38 @@ impl AtPriority {
     }
 }
 
+thread_local! {
+    /// 后台状态预热标记：只把普通查询（P2）降为巡检级（P3），
+    /// 用户写（P1）与紧急恢复（P0）不受影响 —— 后台永远不抢用户操作。
+    static BACKGROUND_BIAS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 在闭包执行期间启用后台降级：`Normal` → `Low`，其余级别保持原样。
+///
+/// 用线程局部而非修改调用方参数：业务函数（modem::status 等）内部固定写
+/// `AtPriority::Normal`，后台缓存刷新只需包裹整段 dispatch，不需要逐个
+/// 业务函数加优先级参数。
+pub fn with_background_bias<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BACKGROUND_BIAS.with(|c| c.set(self.0));
+        }
+    }
+    let prev = BACKGROUND_BIAS.with(|c| c.replace(true));
+    let _guard = Restore(prev);
+    f()
+}
+
+/// 按当前线程后台标记调整优先级。
+pub fn bias_priority(prio: AtPriority) -> AtPriority {
+    if BACKGROUND_BIAS.with(|c| c.get()) && prio == AtPriority::Normal {
+        AtPriority::Low
+    } else {
+        prio
+    }
+}
+
 /// 每级等待队列的容量上限（按 `[P4,P3,P2,P1,P0]` 索引）。满即快速失败，
 /// 不排队 —— 调用方（ucode 预算 / CLI 超时）自己决定何时重试。
 pub const PRIORITY_CAPS: [usize; 5] = [2, 4, 16, 8, 8];
@@ -372,5 +404,28 @@ mod tests {
         let s = q.snapshot();
         assert_eq!(s.waiting[AtPriority::Normal.as_usize()], 2);
         assert_eq!(s.waiting[AtPriority::High.as_usize()], 1);
+    }
+    #[test]
+    fn background_bias_only_downgrades_normal_priority() {
+        assert_eq!(bias_priority(AtPriority::Normal), AtPriority::Normal);
+        with_background_bias(|| {
+            assert_eq!(bias_priority(AtPriority::Normal), AtPriority::Low);
+            assert_eq!(bias_priority(AtPriority::High), AtPriority::High);
+            assert_eq!(bias_priority(AtPriority::Critical), AtPriority::Critical);
+            assert_eq!(
+                bias_priority(AtPriority::Background),
+                AtPriority::Background
+            );
+        });
+        assert_eq!(bias_priority(AtPriority::Normal), AtPriority::Normal);
+    }
+
+    #[test]
+    fn background_bias_restores_on_panic() {
+        let r = std::panic::catch_unwind(|| {
+            with_background_bias(|| panic!("boom"));
+        });
+        assert!(r.is_err());
+        assert_eq!(bias_priority(AtPriority::Normal), AtPriority::Normal);
     }
 }

@@ -125,8 +125,9 @@ impl Slot {
             }
         }
 
+        let cfg_changed = self.resolved_cfg.as_deref() != Some(cfg.at_port.as_str());
         let cached_hit = self.port.is_some()
-            && self.resolved_cfg.as_deref() == Some(cfg.at_port.as_str())
+            && !cfg_changed
             && self.port.as_ref().map(|p| p.path()) == self.resolved_path.as_deref();
         let want = if cached_hit {
             self.resolved_path
@@ -138,6 +139,12 @@ impl Slot {
             self.resolved_path = Some(w.clone());
             w
         };
+        // 配置里的端口变了（含端口看护写回自动改选结果）：打开失败熔断必须
+        // 同步失效，否则新口会被旧口的 5 秒冷却挡住、白白多等一轮巡检。
+        if cfg_changed {
+            self.open_failed_at = None;
+            self.open_failed_err = None;
+        }
         if self.port.is_some() && self.port.as_ref().map(|p| p.path()) != Some(want.as_str()) {
             self.port = None;
             self.opened_at = None;
@@ -265,6 +272,11 @@ impl Slot {
     fn close_port(&mut self) {
         self.resolved_cfg = None;
         self.resolved_path = None;
+        // 强制关闭通常发生在换口/重选前：清掉旧口的打开熔断与改选保持窗口，
+        // 让下一个任务可以立即探测新口（否则新口要等冷却或窗口过期）。
+        self.open_failed_at = None;
+        self.open_failed_err = None;
+        self.last_reselect = None;
         if self.port.is_some() {
             self.port = None;
             self.opened_at = None;
@@ -552,5 +564,39 @@ mod tests {
         );
         // 快照通路本身必须可读且无 panic
         let _ = w.view.lock().unwrap().held_secs;
+    }
+    /// 配置切换到新端口时，旧端口的打开失败熔断不得继续拦截新口。
+    #[test]
+    fn cfg_change_clears_open_failure_cooldown() {
+        let mut st = Slot::new();
+        let cfg = Config {
+            at_port: "/dev/fm350-not-exist-new".into(),
+            ..Config::default()
+        };
+        st.resolved_cfg = Some("/dev/fm350-not-exist-old".into());
+        st.open_failed_at = Some(Instant::now());
+        st.open_failed_err = Some("旧口失败".into());
+        let e = st
+            .execute(&cfg, |_, _| -> AtResult<()> {
+                panic!("新口打不开时不应执行闭包")
+            })
+            .expect_err("沙箱无设备应失败");
+        assert!(
+            !e.contains("旧口失败"),
+            "配置变更后必须清掉旧口熔断，实际错误: {}",
+            e
+        );
+    }
+
+    #[test]
+    fn close_clears_failure_fuse_and_reselect_hold() {
+        let mut st = Slot::new();
+        st.open_failed_at = Some(Instant::now());
+        st.open_failed_err = Some("x".into());
+        st.last_reselect = Some(("new".into(), Instant::now()));
+        st.close_port();
+        assert!(st.open_failed_at.is_none());
+        assert!(st.open_failed_err.is_none());
+        assert!(st.last_reselect.is_none());
     }
 }

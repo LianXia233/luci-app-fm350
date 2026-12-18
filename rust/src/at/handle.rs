@@ -77,6 +77,8 @@ impl AtHandle {
     {
         let (rtx, rrx) = std::sync::mpsc::channel();
         let ticket = queue::fresh_ticket();
+        // 后台状态预热降级：Normal → Low，见 queue::with_background_bias。
+        let prio = queue::bias_priority(prio);
         let pushed = self.queue.push(
             Box::new(ExecJob {
                 cfg: cfg.clone(),

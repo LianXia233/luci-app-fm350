@@ -38,6 +38,9 @@ pub const AT: &str = "AT";
 pub const ATE0: &str = "ATE0";
 /// 打开详细错误上报（`+CME ERROR: <num>` 取代裸 `ERROR`）。
 pub const CMEE_VERBOSE: &str = "AT+CMEE=2";
+/// 新短信到达通知（3GPP TS 27.007）：`<mode>=2, <mt>=1` 只在存储区
+/// 留短信并上报 `+CMTI`，不直接传正文；由 URC 行门捕获后发布事件。
+pub const CNMI_ENABLE: &str = "AT+CNMI=2,1,0,0,0";
 
 /// 3GPP TS 27.007 `<auth_type>`：0=none，1=PAP，2=CHAP，3=PAP+CHAP。
 pub fn auth_code(auth: &str) -> u8 {

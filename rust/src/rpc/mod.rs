@@ -44,6 +44,7 @@ use tokio::sync::Semaphore;
 
 use crate::at::AtHandle;
 use crate::rt;
+use crate::state_cache::{self, StateCache};
 
 /// 请求行的最大长度（1 MiB）：status/ports 的 raw 回显是最大的合法负载。
 pub const MAX_LINE: usize = 1024 * 1024;
@@ -99,6 +100,7 @@ pub fn resp_err(id: &Value, c: i32, msg: &str) -> Value {
 pub async fn serve(
     listener: TcpListener,
     at: Arc<AtHandle>,
+    cache: Arc<StateCache>,
     shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
     let sem = Arc::new(Semaphore::new(MAX_CONNS));
@@ -136,15 +138,16 @@ pub async fn serve(
             }
         };
         let at = Arc::clone(&at);
+        let cache = Arc::clone(&cache);
         tokio::spawn(async move {
             let _permit = permit; // 连接结束（含 panic 展开前 drop）即归还
-            handle_conn(stream, at).await;
+            handle_conn(stream, at, cache).await;
         });
     }
 }
 
 /// 处理一条连接：读一行 → 派发 → 写一行 → 关闭。
-async fn handle_conn(stream: TcpStream, at: Arc<AtHandle>) {
+async fn handle_conn(stream: TcpStream, at: Arc<AtHandle>, cache: Arc<StateCache>) {
     let (mut reader, mut writer) = stream.into_split();
     let mut line: Vec<u8> = Vec::new();
 
@@ -179,7 +182,7 @@ async fn handle_conn(stream: TcpStream, at: Arc<AtHandle>) {
             let req = serde_json::from_slice::<RpcRequest>(&line);
             match req {
                 Ok(r) => {
-                    let v = handle(r, Arc::clone(&at)).await;
+                    let v = handle(r, Arc::clone(&at), Arc::clone(&cache)).await;
                     v
                 }
                 Err(e) => resp_err(
@@ -203,7 +206,7 @@ async fn handle_conn(stream: TcpStream, at: Arc<AtHandle>) {
 ///
 /// 超时只放弃**响应**，dispatch 任务照常完成（半途丢弃会破坏 AT 会话，
 /// 这是 rt 层的既定语义，传输层换成 RPC 后不变）。
-async fn handle(req: RpcRequest, at: Arc<AtHandle>) -> Value {
+async fn handle(req: RpcRequest, at: Arc<AtHandle>, cache: Arc<StateCache>) -> Value {
     let cfg = crate::config::load_cached();
     let path = format!("/api/{}", req.method.trim().trim_matches('/'));
     let method = if crate::api::budget::is_write_path(&path) {
@@ -214,13 +217,69 @@ async fn handle(req: RpcRequest, at: Arc<AtHandle>) -> Value {
     let budget = crate::api::budget::for_request(&cfg, method, &path);
     let q = params_to_query(&req.params);
     let payload = req.params.clone();
-    let fut = rt::blocking_scope(move || {
-        crate::api::route::dispatch(&at, &cfg, &method, &path, &q, &payload)
-    });
-    match tokio::time::timeout(budget, fut).await {
-        Ok(Ok(json)) => resp_ok(&req.id, json),
-        Ok(Err(e)) => resp_ok(&req.id, crate::api::http::err(&e)),
-        Err(_) => resp_err(
+
+    // 写请求前后清空读缓存：发起时清一次防止写期间读到旧值，完成后
+    // 再清一次，保证并发的同键读取（在写之前开始）也不会留下旧快照。
+    if method == Method::Post {
+        cache.invalidate_all();
+    }
+    let result = if method == Method::Get {
+        match (
+            state_cache::rule_for(&path),
+            state_cache::cache_key(&path, &q),
+        ) {
+            (Some(rule), Some(key)) => {
+                let at2 = Arc::clone(&at);
+                let cfg2 = cfg.clone();
+                let path2 = path.clone();
+                let q2 = q.clone();
+                let payload2 = payload.clone();
+                let fetch = move || {
+                    crate::api::route::dispatch(&at2, &cfg2, &Method::Get, &path2, &q2, &payload2)
+                };
+                match tokio::time::timeout(
+                    budget,
+                    cache.get_or_fetch(
+                        key,
+                        rule,
+                        &path,
+                        state_cache::sanitized_query(&q),
+                        payload,
+                        fetch,
+                    ),
+                )
+                .await
+                {
+                    Ok(v) => Ok(v),
+                    Err(_) => Err(()),
+                }
+            }
+            _ => {
+                let fut = rt::blocking_scope(move || {
+                    crate::api::route::dispatch(&at, &cfg, &method, &path, &q, &payload)
+                });
+                match tokio::time::timeout(budget, fut).await {
+                    Ok(Ok(json)) => Ok(json),
+                    Ok(Err(e)) => Ok(crate::api::http::err(&e)),
+                    Err(_) => Err(()),
+                }
+            }
+        }
+    } else {
+        let fut = rt::blocking_scope(move || {
+            crate::api::route::dispatch(&at, &cfg, &method, &path, &q, &payload)
+        });
+        let r = match tokio::time::timeout(budget, fut).await {
+            Ok(Ok(json)) => Ok(json),
+            Ok(Err(e)) => Ok(crate::api::http::err(&e)),
+            Err(_) => Err(()),
+        };
+        cache.invalidate_all();
+        r
+    };
+    match result {
+        Ok(json) => resp_ok(&req.id, json),
+        Err(()) => resp_err(
             &req.id,
             code::DEADLINE,
             &format!(

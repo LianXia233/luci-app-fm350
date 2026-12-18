@@ -14,8 +14,8 @@
  *
  * 与 MT5700 的差异（有意为之）：
  *   - 传输是 ubus → rpcd ucode → 本地 newline-JSON RPC，没有 WebSocket 层；
- *   - 事件轮询调 luci.fm350 的 events 方法，后端当前恒回空列表——新短信
- *     通知链路保留接线，后端接上 CNMI 后无需改前端；
+ *   - 事件轮询调 luci.fm350 的 events 方法，后端返回环形缓冲增量事件
+ *     （新短信 +CMTI → new_sms 等），按 since 游标增量拉取；
  *   - ucode 侧返回 {ok, raw}（raw 是一行 JSON 文本），本层负责解析并把
  *     业务信封归一成 {success, result|error, cause} 供页面消费。
  */
@@ -195,8 +195,7 @@ var ATClient = (function () {
 		});
 	};
 
-	/* 事件轮询：后端当前恒回空 events。轮询保持接线（将来 CNMI 新短信
-	 * 事件接上后，页面无需改动即可收到推送）。 */
+	/* 事件轮询：按 since 游标拉取后端环形事件总线的增量（新短信等）。 */
 	api.startPolling = function () {
 		if (pollTimer || handlers.length === 0) return;
 		if (typeof document !== 'undefined' && document.hidden) return;

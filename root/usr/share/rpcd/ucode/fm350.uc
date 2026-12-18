@@ -476,7 +476,7 @@ return {
 			}
 		},
 
-		/* 事件轮询（移植前端的新短信通知链路）：后端当前恒回空列表 */
+		/* 事件轮询（新短信等 URC 事件经后端事件总线按 since 增量返回） */
 		'events': {
 			'args': { 'since': '' },
 			'call': function(req) { return rpc_cached('events', { since: s(get_arg(req, 'since', '0')) }, null, null, false); }
