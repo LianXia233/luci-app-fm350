@@ -322,11 +322,7 @@ pub enum RefreshKind {
 ///
 /// 修正：**只有 `static` 模式才要求地址等于模组侧上报值**（那种模式下地址
 /// 本就是插件自己写进去的）。其余模式只看「有没有全局地址」。
-pub fn needs_refresh(
-    cfg: &Config,
-    modem_v6: &str,
-    iface_v6: &[String],
-) -> Option<RefreshKind> {
+pub fn needs_refresh(cfg: &Config, modem_v6: &str, iface_v6: &[String]) -> Option<RefreshKind> {
     if !v6_managed(cfg) {
         return None;
     }
@@ -539,8 +535,8 @@ mod tests {
             ("ra", true, true, false),
             ("static", true, false, false),
             ("off", false, false, false),
-            ("", true, false, true),        // 缺省 -> dhcpv6
-            ("bogus", true, false, true),   // 拼错 -> dhcpv6，绝不掉进 RA
+            ("", true, false, true),      // 缺省 -> dhcpv6
+            ("bogus", true, false, true), // 拼错 -> dhcpv6，绝不掉进 RA
         ] {
             let c = mk(mode, true);
             assert_eq!(v6_managed(&c), managed, "managed mode={}", mode);

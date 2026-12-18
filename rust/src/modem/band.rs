@@ -84,10 +84,9 @@ pub fn lte_band_from_earfcn(earfcn: i64) -> Option<&'static str> {
 /// 与前端 `network.js::nrBandNo` 保持完全一致。
 fn nr_band_no_is_valid(n: i32) -> bool {
     const FR1_ASSIGNED: [i32; 63] = [
-        1, 2, 3, 5, 7, 8, 9, 10, 12, 13, 14, 18, 20, 25, 26, 28, 29, 30, 34, 38, 39, 40,
-        41, 46, 48, 65, 66, 67, 68, 69, 70, 71, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82,
-        83, 84, 85, 86, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103,
-        104, 105,
+        1, 2, 3, 5, 7, 8, 9, 10, 12, 13, 14, 18, 20, 25, 26, 28, 29, 30, 34, 38, 39, 40, 41, 46,
+        48, 65, 66, 67, 68, 69, 70, 71, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 89,
+        90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105,
     ];
     if (1..=105).contains(&n) {
         return FR1_ASSIGNED.contains(&n);
@@ -162,9 +161,7 @@ pub fn umts_band_from_code(code: &str) -> Option<String> {
     if !(1..=10).contains(&n) {
         return None;
     }
-    const ROMAN: [&str; 10] = [
-        "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
-    ];
+    const ROMAN: [&str; 10] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
     Some(format!("B{} ({})", n, ROMAN[(n - 1) as usize]))
 }
 
@@ -251,7 +248,7 @@ mod tests {
     fn nr_band_code_follows_the_manual_string_rule() {
         // 手册 §11.1.14 / §11.1.16：NR 编码 = "50" 拼接 band 号
         assert_eq!(nr_band_from_code("501").as_deref(), Some("n1"));
-        assert_eq!(nr_band_from_code("509").as_deref(), Some("n9"));   // 手册明列
+        assert_eq!(nr_band_from_code("509").as_deref(), Some("n9")); // 手册明列
         assert_eq!(nr_band_from_code("5010").as_deref(), Some("n10")); // 手册明列
         assert_eq!(nr_band_from_code("5041").as_deref(), Some("n41"));
         assert_eq!(nr_band_from_code("5078").as_deref(), Some("n78"));
@@ -265,7 +262,7 @@ mod tests {
         assert_eq!(nr_band_from_code("141"), None);
 
         // 3GPP 未分配且手册也未明列的编号，不得凭空造出频段名
-        assert_eq!(nr_band_from_code("504"), None);  // n4 不存在
+        assert_eq!(nr_band_from_code("504"), None); // n4 不存在
         assert_eq!(nr_band_from_code("5006"), None); // n6 不存在
         assert_eq!(nr_band_from_code("5017"), None); // n17 是 LTE 频段
         assert_eq!(nr_band_from_code("5027"), None); // n27 不存在
@@ -281,7 +278,7 @@ mod tests {
     fn lte_band_code_follows_the_manual_range() {
         assert_eq!(lte_band_from_code("101").as_deref(), Some("B1"));
         assert_eq!(lte_band_from_code("171").as_deref(), Some("B71")); // 手册上限
-        assert_eq!(lte_band_from_code("3").as_deref(), Some("B3"));    // 实机直写兜底
+        assert_eq!(lte_band_from_code("3").as_deref(), Some("B3")); // 实机直写兜底
         assert_eq!(lte_band_from_code("41").as_deref(), Some("B41"));
         // 手册的 101..171 是连续枚举，按字面解码（模组不支持的编号
         // 本来就不会出现在 `AT+GTACT=?` 的候选列表里）

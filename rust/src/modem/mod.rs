@@ -32,8 +32,8 @@ pub mod pdp;
 pub mod signal;
 pub mod temp;
 
-use crate::at::{self, AtHandle, AtResult};
 use crate::at::queue::AtPriority;
+use crate::at::{self, AtHandle, AtResult};
 use crate::config::Config;
 
 pub use band::{
@@ -46,7 +46,9 @@ pub use lock::{
     cell_info, lock_band, lock_cell, lock_status, rat_order, reboot, set_cfun, set_rat_order,
     set_sim_slot, set_usb_mode,
 };
-pub use pdp::{apply_auth, cgact_state, dial, hangup, pdp, set_apn, DialOutcome, PdpState, Readiness};
+pub use pdp::{
+    apply_auth, cgact_state, dial, hangup, pdp, set_apn, DialOutcome, PdpState, Readiness,
+};
 pub use signal::{signal, Signal};
 pub use temp::{sensor_name, Temperature};
 
@@ -75,7 +77,12 @@ pub fn run_list(at: &AtHandle, cfg: &Config, cmds: &[&str]) -> Vec<(String, Stri
 }
 
 /// 显式优先级的批量命令。
-pub fn run_list_as(at: &AtHandle, prio: AtPriority, cfg: &Config, cmds: &[&str]) -> Vec<(String, String)> {
+pub fn run_list_as(
+    at: &AtHandle,
+    prio: AtPriority,
+    cfg: &Config,
+    cmds: &[&str],
+) -> Vec<(String, String)> {
     cmds.iter()
         .map(|c| {
             let r = run_as(at, prio, cfg, c).unwrap_or_else(|e| format!("ERR: {}", e));
@@ -101,7 +108,9 @@ pub struct Status {
 }
 
 pub fn status(at: &AtHandle, cfg: &Config) -> Status {
-    let ready = at.run(AtPriority::Normal, cfg, |p, _| p.command(at::at_cmd::AT)).is_ok();
+    let ready = at
+        .run(AtPriority::Normal, cfg, |p, _| p.command(at::at_cmd::AT))
+        .is_ok();
     Status {
         info: info::info(at, cfg),
         signal: signal::signal(at, cfg),

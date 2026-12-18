@@ -56,10 +56,7 @@ fn is_imei_write_line(line: &str) -> bool {
 
 /// 解释拦截原因，供 API 返回给前端。
 pub fn block_reason(cmd: &str) -> String {
-    let shown = cmd
-        .trim()
-        .replace('\r', "\\r")
-        .replace('\n', "\\n");
+    let shown = cmd.trim().replace('\r', "\\r").replace('\n', "\\n");
     if cmd.contains(['\r', '\n']) {
         return format!(
             "已拒绝执行多行 AT 指令 `{}`：其中包含 IMEI / 串号写入指令，已被安全策略拦截（只读查询不受影响）",

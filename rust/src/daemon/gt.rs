@@ -33,20 +33,12 @@ pub const ACCEL_SLEEP: u64 = 5;
 pub const ACCEL_COOLDOWN: u64 = 60;
 
 /// EIF 兜底巡检的跨轮状态。
+#[derive(Default)]
 pub struct GtWatch {
     /// 上次触发加速的时刻（None = 本进程尚未触发过）。
     last_accel: Option<Instant>,
     /// 本轮是否请求加速（主循环读取后清零）。
     accel_pending: bool,
-}
-
-impl Default for GtWatch {
-    fn default() -> Self {
-        Self {
-            last_accel: None,
-            accel_pending: false,
-        }
-    }
 }
 
 impl GtWatch {
@@ -63,7 +55,13 @@ impl GtWatch {
         }
         let mut accel = false;
         for ev in &events {
-            if let GtEvent::IfAddr { reason, v4cnt, v6cnt, .. } = ev {
+            if let GtEvent::IfAddr {
+                reason,
+                v4cnt,
+                v6cnt,
+                ..
+            } = ev
+            {
                 // 只认地址类动词；其余（mtu/ifst/ho 等）不需要动网络面
                 if reason == "ipadd" || reason == "ipdel" {
                     if cfg.eif_guard && self.cooldown_over() {

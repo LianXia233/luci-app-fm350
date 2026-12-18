@@ -100,12 +100,13 @@ pub fn temperature(at: &AtHandle, cfg: &Config) -> Option<Temperature> {
     }
 
     let get = |id: u32| sensors.iter().find(|(i, _)| *i == id).map(|(_, v)| *v);
-    let peak = sensors.iter().map(|(_, v)| *v).fold(None, |acc: Option<f64>, v| {
-        match acc {
+    let peak = sensors
+        .iter()
+        .map(|(_, v)| *v)
+        .fold(None, |acc: Option<f64>, v| match acc {
             Some(x) if x >= v => Some(x),
             _ => Some(v),
-        }
-    });
+        });
 
     Some(Temperature {
         modem: get(10),
@@ -133,13 +134,37 @@ mod tests {
     #[test]
     fn sensor_table_covers_all_23_channels() {
         const EXPECT: [&str; 23] = [
-            "soc_max", "cpu_little0", "cpu_little1", "cpu_little2", "cpu_little3",
-            "gpu0", "gpu1", "dramc", "mmsys", "md_5g", "md_4g", "md_3g",
-            "soc_dram_ntc", "ltepa_ntc", "nrpa_ntc", "rf_ntc", "md_rf", "conn_gps",
-            "pmic", "pmic_vcore", "pmic_vproc", "pmic_vgpu", "crystal",
+            "soc_max",
+            "cpu_little0",
+            "cpu_little1",
+            "cpu_little2",
+            "cpu_little3",
+            "gpu0",
+            "gpu1",
+            "dramc",
+            "mmsys",
+            "md_5g",
+            "md_4g",
+            "md_3g",
+            "soc_dram_ntc",
+            "ltepa_ntc",
+            "nrpa_ntc",
+            "rf_ntc",
+            "md_rf",
+            "conn_gps",
+            "pmic",
+            "pmic_vcore",
+            "pmic_vproc",
+            "pmic_vgpu",
+            "crystal",
         ];
         for (i, want) in EXPECT.iter().enumerate() {
-            assert_eq!(sensor_name(i as u32 + 1), *want, "传感器 {} 名称不符", i + 1);
+            assert_eq!(
+                sensor_name(i as u32 + 1),
+                *want,
+                "传感器 {} 名称不符",
+                i + 1
+            );
         }
         assert_eq!(sensor_name(24), "");
     }

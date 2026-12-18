@@ -94,24 +94,34 @@ mod tests {
     fn writes_get_at_timeout_clamped() {
         let cfg = Config::default();
         // 默认 at_timeout=10 → 抬到下限 60
-        assert_eq!(for_request(&cfg, M::Post, "/api/dial"), Duration::from_secs(60));
+        assert_eq!(
+            for_request(&cfg, M::Post, "/api/dial"),
+            Duration::from_secs(60)
+        );
         // 过大时压回上限
-        let mut big = Config::default();
-        big.at_timeout = 600;
-        assert_eq!(for_request(&big, M::Post, "/api/at"), Duration::from_secs(85));
+        let big = Config {
+            at_timeout: 600,
+            ..Default::default()
+        };
+        assert_eq!(
+            for_request(&big, M::Post, "/api/at"),
+            Duration::from_secs(85)
+        );
     }
 
     /// 链路对齐守护：读类预算必须小于 rpcd ucode 读类兜底（12 s），
     /// 否则 rpcd 先超时，用户看到的是代理错误而非后端的真实错误。
     #[test]
     fn read_budget_below_rpcd_read_tmo() {
-        assert!(READ < Duration::from_secs(12));
+        let read = READ;
+        assert!(read < Duration::from_secs(12));
     }
 
     /// 写类上限必须低于 rpcd 写类兜底（90 s），给序列化/传输留余量。
     #[test]
     fn write_max_below_rpcd_write_tmo() {
-        assert!(WRITE_MAX < 90);
+        let max = WRITE_MAX;
+        assert!(max < 90);
     }
 
     #[test]
@@ -125,12 +135,7 @@ mod tests {
             "/api/sms/send",
             "/api/lock/band",
         ] {
-            assert_ne!(
-                for_request(&cfg, M::Post, p),
-                READ,
-                "{} 应属于写类预算",
-                p
-            );
+            assert_ne!(for_request(&cfg, M::Post, p), READ, "{} 应属于写类预算", p);
         }
     }
 }

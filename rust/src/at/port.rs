@@ -178,8 +178,7 @@ fn tty_name(path: &str) -> Option<&str> {
 /// 不提供 udev，`by-id` 目录永远不存在。用它给前端输出可读提示，
 /// 而不是让用户面对一个「★ 稳定路径」却永远不出现的下拉选项。
 pub fn has_udev() -> bool {
-    std::path::Path::new("/dev/serial/by-id").is_dir()
-        || which_udevadm().is_some()
+    std::path::Path::new("/dev/serial/by-id").is_dir() || which_udevadm().is_some()
 }
 
 /// 在常见路径下查找 udevadm。找不到返回 `None`。
@@ -248,7 +247,10 @@ pub fn looks_like_fm350(vid: &str, vendor: &str, product: &str) -> bool {
     let v = vid.trim().to_lowercase();
     let vend = vendor.trim().to_lowercase();
     let prod = product.trim().to_lowercase();
-    v == FIBOCOM_VID || vend.contains("fibocom") || prod.contains("fibocom") || prod.contains("fm350")
+    v == FIBOCOM_VID
+        || vend.contains("fibocom")
+        || prod.contains("fibocom")
+        || prod.contains("fm350")
 }
 
 /// 单个候选端口的信息（供 `/api/ports` 与 CLI `ports` 直接序列化）。
@@ -657,10 +659,7 @@ mod tests {
         std::fs::write(a.join("idVendor"), "2cb7\n").unwrap();
         std::fs::write(a.join("product"), "FM350-GL\n").unwrap();
 
-        assert_eq!(
-            find_usb_attr(&deeper, "idVendor"),
-            Some("2cb7".to_string())
-        );
+        assert_eq!(find_usb_attr(&deeper, "idVendor"), Some("2cb7".to_string()));
         assert_eq!(
             find_usb_attr(&deeper, "product"),
             Some("FM350-GL".to_string())
@@ -769,11 +768,21 @@ mod tests {
     #[test]
     fn stable_id_differs_per_interface() {
         let mk = |iface: &str| -> Vec<String> {
-            ["", "sys", "devices", "platform", "soc", "11200000.usb", "usb2", "2-1",
-             iface, "ttyUSB0"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect()
+            [
+                "",
+                "sys",
+                "devices",
+                "platform",
+                "soc",
+                "11200000.usb",
+                "usb2",
+                "2-1",
+                iface,
+                "ttyUSB0",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
         };
         let a = stable_id_from_components(&mk("2-1:1.2"));
         let b = stable_id_from_components(&mk("2-1:1.6"));
@@ -797,10 +806,7 @@ mod tests {
     #[test]
     fn stable_id_handles_short_paths() {
         assert_eq!(stable_id_from_components(&[]), None);
-        assert_eq!(
-            stable_id_from_components(&["usb2".to_string()]),
-            None
-        );
+        assert_eq!(stable_id_from_components(&["usb2".to_string()]), None);
         assert_eq!(
             stable_id_from_components(&["usb2".to_string(), "2-1:1.6".to_string()]),
             None,

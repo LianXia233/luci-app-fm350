@@ -23,10 +23,10 @@ use std::time::{Duration, Instant};
 
 use crate::at::AtHandle;
 use crate::config::Config;
-use crate::{infof, warnf};
 use crate::modem::{self, PdpState};
 use crate::net;
 use crate::net::NetStatus;
+use crate::{infof, warnf};
 
 use super::v6::V6Watch;
 
@@ -43,6 +43,7 @@ pub const NO_SERVICE_RETRY_INTERVAL: Duration = Duration::from_secs(300);
 pub const IMS_REPAIR_BACKOFF: Duration = Duration::from_secs(90);
 
 /// 拨号巡检的跨轮状态。
+#[derive(Default)]
 pub struct DialWatch {
     /// 激活却一个地址都没有的连续轮数。
     no_addr_rounds: u32,
@@ -56,18 +57,6 @@ pub struct DialWatch {
     last_v6_applied: Option<String>,
 }
 
-impl Default for DialWatch {
-    fn default() -> Self {
-        Self {
-            no_addr_rounds: 0,
-            dial_fail_rounds: 0,
-            retry_after: None,
-            ims_repair_after: None,
-            last_v6_applied: None,
-        }
-    }
-}
-
 impl DialWatch {
     pub fn new() -> Self {
         Self::default()
@@ -75,13 +64,7 @@ impl DialWatch {
 
     /// 一轮拨号巡检。`v6` 由调用方跨轮持有，IPv6 的时机判定不在这里。
     /// `downlink_unbound` 是上一轮数据面结论（主循环先于本段读取）。
-    pub fn tick(
-        &mut self,
-        at: &AtHandle,
-        cfg: &Config,
-        v6: &mut V6Watch,
-        downlink_unbound: bool,
-    ) {
+    pub fn tick(&mut self, at: &AtHandle, cfg: &Config, v6: &mut V6Watch, downlink_unbound: bool) {
         // 模组侧未绑定时跳过 IPv6 维护，避免 netifd 周期性抖动。
         v6.set_downlink_unbound(downlink_unbound);
         if !cfg.enabled {
@@ -148,14 +131,7 @@ impl DialWatch {
         match modem::dial(at, cfg) {
             Ok(p) if p.usable_for_data() => {
                 let _ = net::apply_mtu(cfg, p.mtu);
-                match net::apply_after_dial(
-                    cfg,
-                    &p.ipv4,
-                    &p.ipv6,
-                    &p.dns,
-                    &p.gw4,
-                    &p.netmask4,
-                ) {
+                match net::apply_after_dial(cfg, &p.ipv4, &p.ipv6, &p.dns, &p.gw4, &p.netmask4) {
                     Ok(_) => {
                         infof!(format_args!("数据承载已重建并配置到 {}", cfg.iface));
                         self.ims_repair_after = None;
@@ -205,21 +181,11 @@ impl DialWatch {
                 // 模组上报的 MTU 先落 UCI，随后的 ifup 一次性带上（若等
                 // apply_after_dial 之后再写，本轮 ifup 就错过了）。
                 match net::apply_mtu(cfg, p.mtu) {
-                    Ok(true) => infof!(format_args!(
-                        "已把模组上报 MTU 应用到接口 {}",
-                        cfg.iface
-                    )),
+                    Ok(true) => infof!(format_args!("已把模组上报 MTU 应用到接口 {}", cfg.iface)),
                     Ok(false) => {}
                     Err(e) => warnf!(format_args!("应用模组 MTU 失败: {}", e)),
                 }
-                match net::apply_after_dial(
-                    cfg,
-                    &p.ipv4,
-                    &p.ipv6,
-                    &p.dns,
-                    &p.gw4,
-                    &p.netmask4,
-                ) {
+                match net::apply_after_dial(cfg, &p.ipv4, &p.ipv6, &p.dns, &p.gw4, &p.netmask4) {
                     Ok(n) => infof!(format_args!("已拨号并配置网络 {:?}", n.ipv4)),
                     Err(e) => warnf!(format_args!("配置网络失败: {}", e)),
                 }
@@ -280,14 +246,7 @@ impl DialWatch {
         // 把错误吞掉，出现过「模组 PDP 正常、主机侧却一直没有 IP」的静默
         // 故障。成功时只在确有偏差的那一轮打印，不会每轮刷屏。
         if !ns.ipv4.contains(&st.ipv4) {
-            match net::apply_after_dial(
-                cfg,
-                &st.ipv4,
-                &st.ipv6,
-                &st.dns,
-                &st.gw4,
-                &st.netmask4,
-            ) {
+            match net::apply_after_dial(cfg, &st.ipv4, &st.ipv6, &st.dns, &st.gw4, &st.netmask4) {
                 Ok(n) => {
                     infof!(format_args!(
                         "接口缺失或地址变化，已重新应用网络配置 {:?}",
@@ -348,14 +307,7 @@ impl DialWatch {
             // 地址变化或重建失败时才会再次配置。
             let already_applied = self.last_v6_applied.as_deref() == Some(st.ipv6.as_str());
             if !already_applied && net::needs_refresh(cfg, &st.ipv6, &ns.ipv6).is_some() {
-                match net::apply_after_dial(
-                    cfg,
-                    "",
-                    &st.ipv6,
-                    &st.dns,
-                    &st.gw4,
-                    &st.netmask4,
-                ) {
+                match net::apply_after_dial(cfg, "", &st.ipv6, &st.dns, &st.gw4, &st.netmask4) {
                     Ok(_) => {
                         self.last_v6_applied = Some(st.ipv6.clone());
                         infof!(format_args!("IPv6-only 会话已配置到 {}", cfg.iface));
@@ -450,7 +402,7 @@ mod tests {
     /// 一轮就重拨会制造不必要的断网。
     #[test]
     fn redial_threshold_tolerates_slow_address_delivery() {
-        assert!(NO_ADDR_REDIAL_ROUNDS >= 2);
+        const { assert!(NO_ADDR_REDIAL_ROUNDS >= 2) };
     }
 
     #[test]

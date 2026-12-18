@@ -140,10 +140,7 @@ mod tests {
     #[test]
     fn forced_dns_overrides_modem_dns() {
         let c = cfg();
-        let modem = vec![
-            "10.0.0.1".to_string(),
-            "2001:db8::1".to_string(),
-        ];
+        let modem = vec!["10.0.0.1".to_string(), "2001:db8::1".to_string()];
         assert_eq!(effective(&c, &modem), forced_all(&c));
         assert_eq!(effective_v6(&c, &modem), forced_v6(&c));
     }
@@ -201,7 +198,11 @@ mod tests {
     fn same_servers_ignores_order_and_duplicates() {
         assert!(same_servers(
             &["1.1.1.1".to_string(), "2.2.2.2".to_string()],
-            &["2.2.2.2".to_string(), "1.1.1.1".to_string(), "1.1.1.1".to_string()]
+            &[
+                "2.2.2.2".to_string(),
+                "1.1.1.1".to_string(),
+                "1.1.1.1".to_string()
+            ]
         ));
         assert!(!same_servers(
             &["1.1.1.1".to_string()],

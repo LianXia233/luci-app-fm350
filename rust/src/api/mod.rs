@@ -66,16 +66,20 @@ mod tests {
 
     #[test]
     fn bind_addr_is_loopback_only() {
-        let mut c = Config::default();
-        c.api_port = 9090;
+        let c = Config {
+            api_port: 9090,
+            ..Default::default()
+        };
         assert_eq!(bind_addr(&c), "127.0.0.1:9090");
     }
 
     /// 端口无论怎么配都不能绑到 0.0.0.0 —— 这个口没有鉴权。
     #[test]
     fn bind_addr_never_exposes_lan() {
-        let mut c = Config::default();
-        c.api_port = 1;
+        let c = Config {
+            api_port: 1,
+            ..Default::default()
+        };
         let a = bind_addr(&c);
         assert!(a.starts_with("127.0.0.1:"), "实际为 {}", a);
     }
@@ -89,8 +93,10 @@ mod tests {
             .build()
             .unwrap();
         let at = Arc::new(AtHandle::new());
-        let mut cfg = Config::default();
-        cfg.api_port = 18766;
+        let cfg = Config {
+            api_port: 18766,
+            ..Default::default()
+        };
         let srv_cfg = cfg.clone();
         let (_stx, srx) = tokio::sync::watch::channel(false);
         let _guard = rt.spawn(async move {
@@ -123,10 +129,13 @@ mod tests {
                 .await
                 .unwrap();
             let mut buf = Vec::new();
-            tokio::time::timeout(std::time::Duration::from_secs(5), stream.read_to_end(&mut buf))
-                .await
-                .expect("响应超时")
-                .unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                stream.read_to_end(&mut buf),
+            )
+            .await
+            .expect("响应超时")
+            .unwrap();
             let resp: serde_json::Value = serde_json::from_slice(&buf).expect("响应应为一行 JSON");
             // 响应行 = 业务体（无外包裹）
             assert_eq!(resp["ok"], serde_json::Value::Bool(true));
@@ -143,8 +152,10 @@ mod tests {
             .build()
             .unwrap();
         let at = Arc::new(AtHandle::new());
-        let mut cfg = Config::default();
-        cfg.api_port = 18767;
+        let cfg = Config {
+            api_port: 18767,
+            ..Default::default()
+        };
         let srv_cfg = cfg.clone();
         let (_stx, srx) = tokio::sync::watch::channel(false);
         let _guard = rt.spawn(async move {
@@ -165,10 +176,13 @@ mod tests {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             stream.write_all(b"this is not json\n").await.unwrap();
             let mut buf = Vec::new();
-            tokio::time::timeout(std::time::Duration::from_secs(5), stream.read_to_end(&mut buf))
-                .await
-                .expect("响应超时")
-                .unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                stream.read_to_end(&mut buf),
+            )
+            .await
+            .expect("响应超时")
+            .unwrap();
             let resp: serde_json::Value = serde_json::from_slice(&buf).unwrap();
             assert_eq!(resp["ok"], serde_json::Value::Bool(false));
             assert_eq!(resp["code"], serde_json::json!(crate::rpc::code::PARSE));
@@ -184,8 +198,10 @@ mod tests {
             .build()
             .unwrap();
         let at = Arc::new(AtHandle::new());
-        let mut cfg = Config::default();
-        cfg.api_port = 18768;
+        let cfg = Config {
+            api_port: 18768,
+            ..Default::default()
+        };
         let srv_cfg = cfg.clone();
         let (_stx, srx) = tokio::sync::watch::channel(false);
         let _guard = rt.spawn(async move {
@@ -211,10 +227,13 @@ mod tests {
             // nc 的关键动作：stdin EOF → shutdown 写端（FIN）
             stream.shutdown().await.unwrap();
             let mut buf = Vec::new();
-            tokio::time::timeout(std::time::Duration::from_secs(5), stream.read_to_end(&mut buf))
-                .await
-                .expect("响应超时")
-                .unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                stream.read_to_end(&mut buf),
+            )
+            .await
+            .expect("响应超时")
+            .unwrap();
             assert!(!buf.is_empty(), "半关闭后必须仍收到响应");
             let resp: serde_json::Value = serde_json::from_slice(&buf).unwrap();
             assert_eq!(resp["pong"], serde_json::Value::Bool(true));

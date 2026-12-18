@@ -201,14 +201,14 @@ pub fn cgatt_attach(state: u32) -> String {
 
 // ---------------------------------------------------------------- 手册有、本固件没有
 
-/// **实测本固件不支持**（2026-11 实验固件）：手册 V2.10 收录了 `+EIAAPN`
-/// （初始附着 APN，含鉴权参数的 NV 持久化）与 `+EAPNACT`（PDP 激活事件
-/// 上报），但在实机上二者的读形式与测试形式均回 `+CME ERROR: unknown`
-/// ——该固件没实现这两条命令。
-///
-/// 因此 APN 的唯一落点仍是 `AT+CGDCONT` + `AT+CGAUTH`（非持久，每次拨号
-/// 前重写一遍，见 `modem::pdp::dial`）。**不要**因为手册有就尝试下发这两条，
-/// 也不会有「改附着 APN 持久化」这类功能了。
+// **实测本固件不支持**（2026-11 实验固件）：手册 V2.10 收录了 `+EIAAPN`
+// （初始附着 APN，含鉴权参数的 NV 持久化）与 `+EAPNACT`（PDP 激活事件
+// 上报），但在实机上二者的读形式与测试形式均回 `+CME ERROR: unknown`
+// ——该固件没实现这两条命令。
+//
+// 因此 APN 的唯一落点仍是 `AT+CGDCONT` + `AT+CGAUTH`（非持久，每次拨号
+// 前重写一遍，见 `modem::pdp::dial`）。**不要**因为手册有就尝试下发这两条，
+// 也不会有「改附着 APN 持久化」这类功能了。
 
 // ---------------------------------------------------------------- 短信（PDU）
 
@@ -262,41 +262,41 @@ pub fn egmrext_write_imei(imei: &str) -> String {
 
 // ---------------------------------------------------------------- 数据通道绑定
 
-/// 数据通道绑定开关（MTK `AT+E*` 工程命令族，**不是** Fibocom 扩展）。
-///
-/// 逆向依据：`md1rom` 0x16989c0 起的响应格式串，与 `+EMSESS` / `+EMFRQ` /
-/// `+EMSESSCFG` 同表：
-///
-/// ```text
-/// +EMBIND: %d
-/// ,"M-CCMNI",%d
-/// ,"M-RNDIS",%d
-/// ,"M-MBIM",%d
-/// ,"M-LHIF",%d
-/// +EMBIND: (0,1),(list of supported <L2P>s),(1-16)
-/// ```
-///
-/// 三参数：`1=<enable>`（0 解绑 / 1 绑定）、`2=<L2P>`、`3=<cid 1-16>`。
-/// 绑定动作由 MD 侧 **D2RM** 执行，状态机为 bind / unbind / rebind，
-/// 且合法性校验**与当前 RAT 绑定**（固件内字符串 `rebind, invalid rat`、
-/// `[D2RM_DB_ERROR] unbind cnf fail, rat = %d, err = %d`）。
-/// 因此改绑必须在**已注册**之后进行，否则很容易吃到 `invalid rat`。
-///
-/// ## 这条命令决定插件能不能上网
-///
-/// `M-CCMNI` 与 `M-RNDIS` 是**互斥的落点，不是上下游**：
-///
-/// | L2P | 数据去向 | 谁拿到 IP |
-/// |---|---|---|
-/// | `M-CCMNI` | MD → CCCI → AP 域内核 `ccmni%d` | 模组自己的 OpenWrt（`mtk_netagent` 下发） |
-/// | `M-RNDIS` | MD 内部 RNDIS → USB | **外部主机** |
-/// | `M-MBIM` | MD 内部 MBIM → USB | **外部主机** |
-/// | `M-LHIF` | MD 内部 | 不对外 |
-///
-/// 结论：本插件运行在主机侧，**不能**把 `ccmni0..19` 当数据网卡
-/// （主机侧 `/sys/class/net` 里根本没有它）；反过来说，若业务 cid 被绑到了
-/// `M-CCMNI`，主机侧必然拿不到地址 —— 这是「拨号成功但接口起不来」
-/// 的一类根因，见 [`crate::modem::bind`]。
+// 数据通道绑定开关（MTK `AT+E*` 工程命令族，**不是** Fibocom 扩展）。
+//
+// 逆向依据：`md1rom` 0x16989c0 起的响应格式串，与 `+EMSESS` / `+EMFRQ` /
+// `+EMSESSCFG` 同表：
+//
+// ```text
+// +EMBIND: %d
+// ,"M-CCMNI",%d
+// ,"M-RNDIS",%d
+// ,"M-MBIM",%d
+// ,"M-LHIF",%d
+// +EMBIND: (0,1),(list of supported <L2P>s),(1-16)
+// ```
+//
+// 三参数：`1=<enable>`（0 解绑 / 1 绑定）、`2=<L2P>`、`3=<cid 1-16>`。
+// 绑定动作由 MD 侧 **D2RM** 执行，状态机为 bind / unbind / rebind，
+// 且合法性校验**与当前 RAT 绑定**（固件内字符串 `rebind, invalid rat`、
+// `[D2RM_DB_ERROR] unbind cnf fail, rat = %d, err = %d`）。
+// 因此改绑必须在**已注册**之后进行，否则很容易吃到 `invalid rat`。
+//
+// ## 这条命令决定插件能不能上网
+//
+// `M-CCMNI` 与 `M-RNDIS` 是**互斥的落点，不是上下游**：
+//
+// | L2P | 数据去向 | 谁拿到 IP |
+// |---|---|---|
+// | `M-CCMNI` | MD → CCCI → AP 域内核 `ccmni%d` | 模组自己的 OpenWrt（`mtk_netagent` 下发） |
+// | `M-RNDIS` | MD 内部 RNDIS → USB | **外部主机** |
+// | `M-MBIM` | MD 内部 MBIM → USB | **外部主机** |
+// | `M-LHIF` | MD 内部 | 不对外 |
+//
+// 结论：本插件运行在主机侧，**不能**把 `ccmni0..19` 当数据网卡
+// （主机侧 `/sys/class/net` 里根本没有它）；反过来说，若业务 cid 被绑到了
+// `M-CCMNI`，主机侧必然拿不到地址 —— 这是「拨号成功但接口起不来」
+// 的一类根因，见 [`crate::modem::bind`]。
 
 /// `M-CCMNI`：数据落到 AP 域内核的 `ccmni%d`，只服务模组自身，主机不可见。
 pub const L2P_CCMNI: &str = "M-CCMNI";
@@ -445,9 +445,18 @@ mod tests {
 
     #[test]
     fn sms_center_normalizes_number_format() {
-        assert_eq!(set_sms_center("+8613800100500"), r#"AT+CSCA="+8613800100500",145"#);
-        assert_eq!(set_sms_center("8613800100500"), r#"AT+CSCA="+8613800100500",145"#);
-        assert_eq!(set_sms_center("13800100500"), r#"AT+CSCA="13800100500",161"#);
+        assert_eq!(
+            set_sms_center("+8613800100500"),
+            r#"AT+CSCA="+8613800100500",145"#
+        );
+        assert_eq!(
+            set_sms_center("8613800100500"),
+            r#"AT+CSCA="+8613800100500",145"#
+        );
+        assert_eq!(
+            set_sms_center("13800100500"),
+            r#"AT+CSCA="13800100500",161"#
+        );
     }
 
     #[test]

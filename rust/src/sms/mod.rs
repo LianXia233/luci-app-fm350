@@ -135,7 +135,7 @@ pub fn send(at: &AtHandle, cfg: &Config, number: &str, text: &str) -> AtResult<S
             // 配置快照经闭包第二参带入（'static 邮箱任务不能借用外部 cfg）
             p.wait_result(Duration::from_secs(c.at_timeout.max(30)))
         })();
-        if outcome.is_err() {
+        if let Err(err) = outcome {
             // 失败收尾：中止可能残留的半开输入态 + 重同步。
             // 即使模组根本没进输入态，ESC 在命令态也是无害的。
             let _ = p.write_raw(&[ESC]);
@@ -145,11 +145,10 @@ pub fn send(at: &AtHandle, cfg: &Config, number: &str, text: &str) -> AtResult<S
             if let Err(sync_err) = p.command("AT") {
                 return Err(format!(
                     "{}；发送失败后端口重同步也失败（{}），串口可能需要看门狗恢复",
-                    outcome.unwrap_err(),
-                    sync_err
+                    err, sync_err
                 ));
             }
-            return outcome;
+            return Err(err);
         }
         outcome
     });

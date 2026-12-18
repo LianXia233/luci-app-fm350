@@ -145,10 +145,7 @@ pub fn plan_gateway(
         _ => {
             let candidate = valid_modem_gw(modem_gw, ipv4).or_else(|| derive_gateway(ipv4));
             match candidate {
-                Some(gw) => (
-                    mask_with_modem(cfg, modem_mask, "255.255.255.0"),
-                    Some(gw),
-                ),
+                Some(gw) => (mask_with_modem(cfg, modem_mask, "255.255.255.0"), Some(gw)),
                 None => (mask_or(cfg, "255.255.255.255"), None),
             }
         }
@@ -285,7 +282,10 @@ pub fn fallback_to_onlink(cfg: &Config, dev: &str, gw: &str) {
         gw, dev
     );
     for c in [
-        format!("uci -q delete network.{}.gateway 2>/dev/null || true", iface),
+        format!(
+            "uci -q delete network.{}.gateway 2>/dev/null || true",
+            iface
+        ),
         format!("uci -q delete network.{} 2>/dev/null || true", gwr_name),
         format!("uci -q set network.{}.netmask=255.255.255.255", iface),
         format!("uci -q set network.{}=route", route_name),
@@ -334,11 +334,7 @@ pub fn dns_matches(cfg: &Config, modem_dns: &[String]) -> Result<(), String> {
         }
     }
 
-    if cfg.dns_force
-        && cfg.ipv6
-        && !cfg.iface_v6.is_empty()
-        && super::v6::v6_managed(cfg)
-    {
+    if cfg.dns_force && cfg.ipv6 && !cfg.iface_v6.is_empty() && super::v6::v6_managed(cfg) {
         let want6 = super::dns::effective_v6(cfg, modem_dns);
         if !want6.is_empty() {
             let (ok6, cur6) = real(&format!("uci -q get network.{}.dns", cfg.iface_v6));
@@ -368,16 +364,23 @@ mod tests {
     use super::*;
 
     fn base() -> Config {
-        let mut c = Config::default();
-        c.ipv6 = false;
-        c
+        Config {
+            ipv6: false,
+            ..Default::default()
+        }
     }
 
     #[test]
     fn gateway_is_derived_only_for_private_or_cgnat() {
         assert_eq!(derive_gateway("10.8.217.45").as_deref(), Some("10.8.217.1"));
-        assert_eq!(derive_gateway("10.30.133.8").as_deref(), Some("10.30.133.1"));
-        assert_eq!(derive_gateway("192.168.1.7").as_deref(), Some("192.168.1.1"));
+        assert_eq!(
+            derive_gateway("10.30.133.8").as_deref(),
+            Some("10.30.133.1")
+        );
+        assert_eq!(
+            derive_gateway("192.168.1.7").as_deref(),
+            Some("192.168.1.1")
+        );
         assert_eq!(derive_gateway("100.64.0.9").as_deref(), Some("100.64.0.1"));
         assert_eq!(derive_gateway("172.16.5.9").as_deref(), Some("172.16.5.1"));
         // 公网地址不推导：蜂窝公网 .1 通常不是网关，写错会堵死链路
@@ -443,7 +446,9 @@ mod tests {
         );
         // 占位网关 0.0.0.0 不采信，回退推导
         assert_eq!(
-            plan_gateway(&auto, "10.8.217.45", "0.0.0.0", "").1.as_deref(),
+            plan_gateway(&auto, "10.8.217.45", "0.0.0.0", "")
+                .1
+                .as_deref(),
             Some("10.8.217.1")
         );
         // 模组网关 == 本机地址：不采信

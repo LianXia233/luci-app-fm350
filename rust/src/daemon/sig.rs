@@ -20,8 +20,8 @@
 //!    记账成「已同步」。
 
 use crate::config::Config;
-use crate::{infof, warnf};
 use crate::net;
+use crate::{infof, warnf};
 
 /// 签名巡检并按需重下发。
 pub fn reapply_on_change(cfg: &Config) {

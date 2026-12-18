@@ -43,7 +43,10 @@ pub fn first(resp: &str, prefix: &str) -> Vec<String> {
 
 /// 取首个匹配行的指定下标字段；越界或不存在返回 `None`。
 pub fn field(resp: &str, prefix: &str, idx: usize) -> Option<String> {
-    first(resp, prefix).get(idx).cloned().filter(|s| !s.is_empty())
+    first(resp, prefix)
+        .get(idx)
+        .cloned()
+        .filter(|s| !s.is_empty())
 }
 
 /// 单值命令取值（旧 `clean_value()` 的等价物）。
@@ -74,8 +77,10 @@ pub fn scalar(resp: &str, prefix: &str) -> Option<String> {
 /// 是否为 AT 结果码行（`OK` / `ERROR` / `+CME ERROR: ...` 等）。
 pub fn is_result_code(line: &str) -> bool {
     let l = line.trim();
-    matches!(l, "OK" | "ERROR" | "BUSY" | "NO CARRIER" | "NO ANSWER" | "NO DIALTONE")
-        || l.starts_with("+CME ERROR")
+    matches!(
+        l,
+        "OK" | "ERROR" | "BUSY" | "NO CARRIER" | "NO ANSWER" | "NO DIALTONE"
+    ) || l.starts_with("+CME ERROR")
         || l.starts_with("+CMS ERROR")
 }
 
@@ -102,10 +107,12 @@ pub fn first_ipv4(resp: &str) -> Option<String> {
     for line in resp.lines() {
         for token in line.split(&[',', '"', ' '][..]) {
             let t = token.trim();
-            if t.split('.').count() == 4 && t.chars().all(|c| c.is_ascii_digit() || c == '.') {
-                if !t.starts_with("0.0.0.0") && t != "255.255.255.255" {
-                    return Some(t.to_string());
-                }
+            if t.split('.').count() == 4
+                && t.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && !t.starts_with("0.0.0.0")
+                && t != "255.255.255.255"
+            {
+                return Some(t.to_string());
             }
         }
     }
@@ -141,7 +148,10 @@ mod tests {
     #[test]
     fn first_and_field_match_legacy_behaviour() {
         let resp = "+CSQ: 99,99\nOK";
-        assert_eq!(first(resp, "+CSQ"), vec!["99".to_string(), "99".to_string()]);
+        assert_eq!(
+            first(resp, "+CSQ"),
+            vec!["99".to_string(), "99".to_string()]
+        );
         assert_eq!(field(resp, "+CSQ", 0).as_deref(), Some("99"));
         assert_eq!(field(resp, "+CSQ", 9), None);
         assert_eq!(field(resp, "+NOPE", 0), None);
@@ -149,7 +159,10 @@ mod tests {
 
     #[test]
     fn scalar_reads_prefixed_and_bare_values() {
-        assert_eq!(scalar("+CGMI: Fibocom\nOK", "+CGMI").as_deref(), Some("Fibocom"));
+        assert_eq!(
+            scalar("+CGMI: Fibocom\nOK", "+CGMI").as_deref(),
+            Some("Fibocom")
+        );
         assert_eq!(scalar("FM350-GL\nOK", "+CGMM").as_deref(), Some("FM350-GL"));
         assert_eq!(scalar("+CME ERROR: phone failure", "+CGMR"), None);
     }
@@ -165,7 +178,10 @@ mod tests {
 
     #[test]
     fn first_ipv4_filters_placeholder_addresses() {
-        assert_eq!(first_ipv4("+CGPADDR: 1,\"10.1.2.3\"").as_deref(), Some("10.1.2.3"));
+        assert_eq!(
+            first_ipv4("+CGPADDR: 1,\"10.1.2.3\"").as_deref(),
+            Some("10.1.2.3")
+        );
         assert_eq!(first_ipv4("+CGPADDR: 1,\"0.0.0.0\""), None);
         assert_eq!(first_ipv4("+CGPADDR: 1,\"255.255.255.255\""), None);
     }

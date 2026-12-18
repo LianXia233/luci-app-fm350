@@ -16,7 +16,6 @@
 //! 唯一例外是 `ports`（不触碰 AT 数据，仅枚举）：即使 daemon 不在也应能用，
 //! 因为用户恰恰是在 daemon 拉不起来的时候需要它来排障。
 
-
 use std::time::Duration;
 
 use serde_json::Value;
@@ -188,7 +187,10 @@ fn run_daemon(cfg: Config) {
     let _guard = match daemon::acquire() {
         Some(g) => g,
         None => {
-            eprintln!("fm350d: 已有实例在运行（{}），本进程退出", daemon::LOCK_FILE);
+            eprintln!(
+                "fm350d: 已有实例在运行（{}），本进程退出",
+                daemon::LOCK_FILE
+            );
             return;
         }
     };
@@ -287,14 +289,7 @@ pub fn run() {
                     // 模组上报 MTU 先落 UCI，随后的 ifup 一次性带上。
                     let _ = net::apply_mtu(c, p.mtu);
                     // 不把网络配置失败压成 net:false：以 net_error 带出原因
-                    match net::apply_after_dial(
-                        c,
-                        &p.ipv4,
-                        &p.ipv6,
-                        &p.dns,
-                        &p.gw4,
-                        &p.netmask4,
-                    ) {
+                    match net::apply_after_dial(c, &p.ipv4, &p.ipv6, &p.dns, &p.gw4, &p.netmask4) {
                         Ok(n) => serde_json::json!({ "ok": true, "pdp": p, "net": n }),
                         Err(e) => serde_json::json!({
                             "ok": true,
@@ -423,12 +418,10 @@ pub fn run() {
         }
 
         // SSH 公钥引导（幂等）：经 ADB 注入 router 公钥到模组 dropbear。
-        "sshbootstrap" => print_json(
-            &match crate::daemon::sshfwd::ssh_bootstrap() {
-                Ok(v) => serde_json::json!({ "ok": true, "result": v }),
-                Err(e) => serde_json::json!({ "ok": false, "error": e }),
-            },
-        ),
+        "sshbootstrap" => print_json(&match crate::daemon::sshfwd::ssh_bootstrap() {
+            Ok(v) => serde_json::json!({ "ok": true, "result": v }),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }),
+        }),
 
         "config" => print_json(&serde_json::json!({ "ok": true, "config": cfg })),
         "set" => {
@@ -541,10 +534,33 @@ mod tests {
     #[test]
     fn usage_lists_every_subcommand() {
         for cmd in [
-            "daemon", "status", "info", "signal", "pdp", "net", "ports", "cell", "lock",
-            "lock-band", "lock-cell", "dial", "hangup", "at", "sms", "smsc", "imei", "rat",
-            "sim", "cfun", "usbmode", "reboot", "sshfwd", "modexec", "sshbootstrap",
-            "config", "set",
+            "daemon",
+            "status",
+            "info",
+            "signal",
+            "pdp",
+            "net",
+            "ports",
+            "cell",
+            "lock",
+            "lock-band",
+            "lock-cell",
+            "dial",
+            "hangup",
+            "at",
+            "sms",
+            "smsc",
+            "imei",
+            "rat",
+            "sim",
+            "cfun",
+            "usbmode",
+            "reboot",
+            "sshfwd",
+            "modexec",
+            "sshbootstrap",
+            "config",
+            "set",
         ] {
             assert!(USAGE.contains(&format!("fm350d {}", cmd)), "缺少 {}", cmd);
         }

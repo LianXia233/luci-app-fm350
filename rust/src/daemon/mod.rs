@@ -61,8 +61,8 @@ pub mod sshfwd;
 pub mod v6;
 
 pub use dial::{redial, DialWatch, NO_ADDR_REDIAL_ROUNDS, NO_SERVICE_RETRY_INTERVAL};
-pub use guard::{ConflictWatch, DataGuard, NetGuard};
 pub use gt::GtWatch;
+pub use guard::{ConflictWatch, DataGuard, NetGuard};
 pub use port::PortWatch;
 pub use singleton::{acquire, Singleton, LOCK_FILE};
 pub use sshfwd::SshFwdWatch;
@@ -127,14 +127,14 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
     // 巡检器有跨轮状态，且阻塞池任务要求 'static：用元组携带，每段
     // move-in / move-out（`w.N` 取出 → 闭包内 tick → 写回）。
     let mut w = (
-        DialWatch::new(),    // w.0 拨号
-        V6Watch::new(),      // w.1 IPv6
-        DataGuard::new(),    // w.2 数据面
-        NetGuard::new(),     // w.3 公网连通
-        ConflictWatch::new(),// w.4 接口冲突
-        PortWatch::new(),    // w.5 AT 口
-        GtWatch::new(),      // w.6 EIF（留在事件循环，纯内存）
-        SshFwdWatch::new(),  // w.7 SSH 转发
+        DialWatch::new(),     // w.0 拨号
+        V6Watch::new(),       // w.1 IPv6
+        DataGuard::new(),     // w.2 数据面
+        NetGuard::new(),      // w.3 公网连通
+        ConflictWatch::new(), // w.4 接口冲突
+        PortWatch::new(),     // w.5 AT 口
+        GtWatch::new(),       // w.6 EIF（留在事件循环，纯内存）
+        SshFwdWatch::new(),   // w.7 SSH 转发
     );
     let mut last_ssh = tokio::time::Instant::now();
 
@@ -255,4 +255,3 @@ pub async fn run(cfg_initial: config::Config) -> Result<(), String> {
         }
     }
 }
-

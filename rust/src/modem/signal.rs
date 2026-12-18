@@ -214,14 +214,7 @@ pub fn act_text(act: &str) -> &'static str {
 
 /// 把一个物理量线性映射到 0..100，超出标称范围即截断。
 fn score_linear(v: f64, lo: f64, hi: f64) -> f64 {
-    let s = (v - lo) / (hi - lo) * 100.0;
-    if s < 0.0 {
-        0.0
-    } else if s > 100.0 {
-        100.0
-    } else {
-        s
-    }
+    ((v - lo) / (hi - lo) * 100.0).clamp(0.0, 100.0)
 }
 
 /// RSRQ 信号质量等级。阈值集中在此，便于与文档核对。
@@ -452,7 +445,11 @@ pub fn signal(at: &AtHandle, cfg: &Config) -> Signal {
         // 旧实现无条件把索引 9 当带宽，于是在 WCDMA 下会把 `<ecno>` 的阶梯索引
         // （如 30）原样显示成「频段带宽档位 30」—— 看似有值、实则无意义。
         let raw_band = cget(8);
-        let raw_bw = if cell_rat == "2" { String::new() } else { cget(9) };
+        let raw_bw = if cell_rat == "2" {
+            String::new()
+        } else {
+            cget(9)
+        };
 
         if !raw_band.is_empty() {
             let decoded = match cell_rat.as_str() {

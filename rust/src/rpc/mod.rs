@@ -182,20 +182,17 @@ async fn handle_conn(stream: TcpStream, at: Arc<AtHandle>) {
                     let v = handle(r, Arc::clone(&at)).await;
                     v
                 }
-                Err(e) => {
-                    resp_err(&Value::Null, code::PARSE, &format!("无效的 RPC 请求: {}", e))
-                }
+                Err(e) => resp_err(
+                    &Value::Null,
+                    code::PARSE,
+                    &format!("无效的 RPC 请求: {}", e),
+                ),
             }
         }
     };
 
     let mut payload = serde_json::to_vec(&resp).unwrap_or_else(|_| {
-        serde_json::to_vec(&resp_err(
-            &Value::Null,
-            code::PARSE,
-            "响应序列化失败",
-        ))
-        .unwrap()
+        serde_json::to_vec(&resp_err(&Value::Null, code::PARSE, "响应序列化失败")).unwrap()
     });
     payload.push(b'\n');
     let _ = tokio::time::timeout(WRITE_TIMEOUT, writer.write_all(&payload)).await;
@@ -299,11 +296,8 @@ pub fn call(
     connect_timeout: Duration,
     read_timeout: Duration,
 ) -> Option<Value> {
-    let mut stream = std::net::TcpStream::connect_timeout(
-        &addr.parse().ok()?,
-        connect_timeout,
-    )
-    .ok()?;
+    let mut stream =
+        std::net::TcpStream::connect_timeout(&addr.parse().ok()?, connect_timeout).ok()?;
     stream.set_read_timeout(Some(read_timeout)).ok()?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok()?;
     let req = serde_json::json!({ "id": 1, "method": method, "params": params });
@@ -314,7 +308,10 @@ pub fn call(
     stream.flush().ok()?;
 
     let mut buf = Vec::new();
-    stream.take((MAX_LINE + 1) as u64).read_to_end(&mut buf).ok()?;
+    stream
+        .take((MAX_LINE + 1) as u64)
+        .read_to_end(&mut buf)
+        .ok()?;
     let resp: Value = serde_json::from_slice(&buf).ok()?;
     // 响应行 = 业务信封：ok=true 整体返回；ok=false（业务或传输层失败）
     // 返回 None，调用方按「daemon 不可用」回落本地路径。

@@ -28,10 +28,10 @@
 use std::time::{Duration, Instant};
 
 use crate::config::Config;
-use crate::{infof, warnf};
 use crate::modem::PdpState;
 use crate::net;
 use crate::net::NetStatus;
+use crate::{infof, warnf};
 
 /// 模组侧 IPv6 的最短轮询间隔：配置项允许更小的值，但本机不低于此值。
 ///
@@ -179,8 +179,7 @@ impl V6Watch {
                 self.recovery_interval(),
             );
         // 判据三：到达用户配置的定时刷新周期
-        let scheduled_due =
-            scheduled_due(cfg, self.last_scheduled.elapsed());
+        let scheduled_due = scheduled_due(cfg, self.last_scheduled.elapsed());
 
         if kind.is_none() && !recovery_due && !scheduled_due {
             return;
@@ -241,8 +240,7 @@ pub fn modem_poll_due(cfg: &Config, last: Option<Duration>) -> bool {
 
 /// 到达用户配置的定时刷新周期（纯函数形式）。
 pub fn scheduled_due(cfg: &Config, elapsed: Duration) -> bool {
-    cfg.v6_refresh_interval > 0
-        && elapsed >= Duration::from_secs(cfg.v6_refresh_interval.max(60))
+    cfg.v6_refresh_interval > 0 && elapsed >= Duration::from_secs(cfg.v6_refresh_interval.max(60))
 }
 
 /// 距上次恢复刷新是否已过给定间隔（纯函数形式）。
@@ -259,13 +257,14 @@ mod tests {
     use crate::config::Config;
 
     fn cfg_with(v6_poll: u64, v6_refresh: u64) -> Config {
-        let mut c = Config::default();
-        c.enabled = true;
-        c.ipv6 = true;
-        c.iface_v6 = "fm350v6".to_string();
-        c.v6_poll_interval = v6_poll;
-        c.v6_refresh_interval = v6_refresh;
-        c
+        Config {
+            enabled: true,
+            ipv6: true,
+            iface_v6: "fm350v6".to_string(),
+            v6_poll_interval: v6_poll,
+            v6_refresh_interval: v6_refresh,
+            ..Default::default()
+        }
     }
 
     #[test]

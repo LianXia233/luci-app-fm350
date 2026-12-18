@@ -24,10 +24,10 @@ use std::time::{Duration, Instant};
 
 use crate::at::AtHandle;
 use crate::config::Config;
-use crate::{infof, warnf};
 use crate::modem;
 use crate::net;
 use crate::net::DataHealth;
+use crate::{infof, warnf};
 
 use super::dial::redial;
 
@@ -117,6 +117,7 @@ pub fn suppression_active(
 // ---------------------------------------------------------------- 数据面
 
 /// 数据面健康巡检状态。
+#[derive(Default)]
 pub struct DataGuard {
     /// 连续判定为 stall 的轮数。
     stall_rounds: u32,
@@ -136,22 +137,6 @@ pub struct DataGuard {
     unbound_since: Option<Instant>,
     /// 是否已打印过「自动回落」告警，避免每轮刷日志。
     fallback_notified: bool,
-}
-
-impl Default for DataGuard {
-    fn default() -> Self {
-        Self {
-            stall_rounds: 0,
-            last_health: None,
-            recover_level: 0,
-            last_recover: None,
-            unbound_rounds: 0,
-            unbound: false,
-            last_unbound_warn: None,
-            unbound_since: None,
-            fallback_notified: false,
-        }
-    }
 }
 
 impl DataGuard {
@@ -224,12 +209,15 @@ impl DataGuard {
             }
             if !was_unbound || cooled(self.last_unbound_warn, RECOVER_COOLDOWN) {
                 let hint = match UnboundPolicy::from_config(cfg) {
-                    UnboundPolicy::Assisted =>
-                        "已配置 assisted（配套固件）：持续抑制主机侧自愈，等待模组内部完成绑定",
-                    UnboundPolicy::Legacy =>
-                        "已配置 legacy（非配套固件）：保留主机侧分级自愈（每级冷却 300 s）",
-                    UnboundPolicy::Auto =>
-                        "auto：先抑制无效自愈等待配套固件自动绑定，超时将自动回落主机侧自愈",
+                    UnboundPolicy::Assisted => {
+                        "已配置 assisted（配套固件）：持续抑制主机侧自愈，等待模组内部完成绑定"
+                    }
+                    UnboundPolicy::Legacy => {
+                        "已配置 legacy（非配套固件）：保留主机侧分级自愈（每级冷却 300 s）"
+                    }
+                    UnboundPolicy::Auto => {
+                        "auto：先抑制无效自愈等待配套固件自动绑定，超时将自动回落主机侧自愈"
+                    }
                 };
                 warnf!(format_args!(
                     "数据面连续 {} 轮只有上行没有下行（TX 增长、RX 恒 0）：模组侧 RNDIS 未绑定到 PDN；{}",
@@ -406,7 +394,10 @@ impl NetGuard {
             GuardAction::Redial => return false,
             GuardAction::Continue => {}
         }
-        matches!(self.tick_v6(at, cfg, &dev, &ns, rounds), GuardAction::Purified)
+        matches!(
+            self.tick_v6(at, cfg, &dev, &ns, rounds),
+            GuardAction::Purified
+        )
     }
 
     /// IPv4 恢复动作状态；重拨后不再处理另一栈的旧快照。
@@ -598,7 +589,9 @@ impl NetGuard {
             stack, failures, rounds
         ));
         match net::clear_session_addresses(cfg) {
-            Ok(()) => infof!(format_args!("net_guard: 已清理蜂窝接口残留地址与 DNS，保留接口骨架")),
+            Ok(()) => infof!(format_args!(
+                "net_guard: 已清理蜂窝接口残留地址与 DNS，保留接口骨架"
+            )),
             Err(e) => warnf!(format_args!("net_guard: 清理蜂窝接口残留配置失败: {}", e)),
         }
         self.v4.reset();
@@ -643,16 +636,9 @@ pub fn cooled(last: Option<Instant>, cooldown: Duration) -> bool {
 /// down/up），最终把 RNDIS 数据端点打到 stall。这类故障的**配置看起来完全
 /// 正常** —— 地址、路由、DNS 都在，只是包发不出去，极难定位。冲突存在时
 /// 不去自动处理（我们没有权限拆别人的接口），只保证它一定出现在日志里。
+#[derive(Default)]
 pub struct ConflictWatch {
     last_foreign: Vec<String>,
-}
-
-impl Default for ConflictWatch {
-    fn default() -> Self {
-        Self {
-            last_foreign: Vec::new(),
-        }
-    }
 }
 
 impl ConflictWatch {
@@ -709,7 +695,7 @@ mod tests {
     #[test]
     fn data_guard_rounds_floor_is_one() {
         assert_eq!(DATA_GUARD_MIN_ROUNDS, 1);
-        assert_eq!(0u32.max(DATA_GUARD_MIN_ROUNDS), 1);
+        assert_eq!(DATA_GUARD_MIN_ROUNDS, 1);
     }
 
     /// 两个冷却常量都必须远大于一次重拨耗时（数十秒），否则恢复风暴。
@@ -756,7 +742,10 @@ mod tests {
     fn suppression_never_applies_without_the_unbound_verdict() {
         let f = Duration::from_secs(600);
         assert!(!suppression_active(
-            UnboundPolicy::Auto, false, Some(Duration::from_secs(9999)), f
+            UnboundPolicy::Auto,
+            false,
+            Some(Duration::from_secs(9999)),
+            f
         ));
         assert!(!suppression_active(UnboundPolicy::Assisted, false, None, f));
         assert!(!suppression_active(UnboundPolicy::Legacy, false, None, f));
@@ -766,10 +755,16 @@ mod tests {
     fn assisted_suppresses_forever_while_legacy_never_does() {
         let f = Duration::from_secs(600);
         assert!(suppression_active(
-            UnboundPolicy::Assisted, true, Some(Duration::from_secs(99999)), f
+            UnboundPolicy::Assisted,
+            true,
+            Some(Duration::from_secs(99999)),
+            f
         ));
         assert!(!suppression_active(
-            UnboundPolicy::Legacy, true, Some(Duration::from_secs(0)), f
+            UnboundPolicy::Legacy,
+            true,
+            Some(Duration::from_secs(0)),
+            f
         ));
     }
 
@@ -778,23 +773,40 @@ mod tests {
         let f = Duration::from_secs(600);
         assert!(suppression_active(UnboundPolicy::Auto, true, None, f));
         assert!(suppression_active(
-            UnboundPolicy::Auto, true, Some(Duration::from_secs(599)), f
+            UnboundPolicy::Auto,
+            true,
+            Some(Duration::from_secs(599)),
+            f
         ));
         assert!(!suppression_active(
-            UnboundPolicy::Auto, true, Some(Duration::from_secs(600)), f
+            UnboundPolicy::Auto,
+            true,
+            Some(Duration::from_secs(600)),
+            f
         ));
         assert!(!suppression_active(
-            UnboundPolicy::Auto, true, Some(Duration::from_secs(3600)), f
+            UnboundPolicy::Auto,
+            true,
+            Some(Duration::from_secs(3600)),
+            f
         ));
     }
 
     #[test]
     fn fallback_is_clamped_for_bogus_uci_values() {
-        let mut c = Config::default();
-        c.unbound_fallback_secs = 0;
-        assert_eq!(fallback_from(&c), Duration::from_secs(UNBOUND_FALLBACK_MIN_SECS));
+        let mut c = Config {
+            unbound_fallback_secs: 0,
+            ..Default::default()
+        };
+        assert_eq!(
+            fallback_from(&c),
+            Duration::from_secs(UNBOUND_FALLBACK_MIN_SECS)
+        );
         c.unbound_fallback_secs = 999999;
-        assert_eq!(fallback_from(&c), Duration::from_secs(UNBOUND_FALLBACK_MAX_SECS));
+        assert_eq!(
+            fallback_from(&c),
+            Duration::from_secs(UNBOUND_FALLBACK_MAX_SECS)
+        );
         c.unbound_fallback_secs = 600;
         assert_eq!(fallback_from(&c), Duration::from_secs(600));
     }

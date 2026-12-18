@@ -219,7 +219,8 @@ fn decode_dotted_ipv6(s: &str) -> Option<String> {
 
 /// 把 8 个 16 位组格式化为标准 IPv6 文本（RFC 5952：压缩最长的连续零段）。
 fn format_ipv6_groups(g: &[u16]) -> String {
-    let (mut best_start, mut best_len, mut cur_start, mut cur_len) = (0usize, 0usize, 0usize, 0usize);
+    let (mut best_start, mut best_len, mut cur_start, mut cur_len) =
+        (0usize, 0usize, 0usize, 0usize);
     for (i, v) in g.iter().enumerate() {
         if *v == 0 {
             if cur_len == 0 {
@@ -373,7 +374,7 @@ mod tests {
         assert_eq!(normalize_ipv6("fe80:1:2:3:4:5:6"), None); // 7 组缺 ::
         assert_eq!(normalize_ipv6(":2001:db8::1"), None); // 头部空组
         assert_eq!(normalize_ipv6("2001:db8:2000:4:0:0:0:80000"), None); // 组过长
-        // zone id 与方括号展示形态
+                                                                         // zone id 与方括号展示形态
         assert_eq!(normalize_ipv6("fe80::1%eth2").as_deref(), Some("fe80::1"));
         assert_eq!(
             normalize_ipv6("[2001:db8::8]").as_deref(),

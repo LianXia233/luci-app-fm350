@@ -13,8 +13,8 @@
 //! `CGCONTRDP` / `CGPADDR` 只负责提供地址与 DNS，不再单独决定 `active`。
 
 use super::run_as;
-use crate::at::queue::AtPriority;
 use crate::addr::{is_valid_ipv4, looks_v6, normalize_ipv6, parse_contrdp_addr};
+use crate::at::queue::AtPriority;
 use crate::at::{at_cmd, AtHandle, AtResult};
 use crate::config::Config;
 use std::time::Duration;
@@ -110,8 +110,7 @@ pub fn is_ims_apn(apn: &str) -> bool {
     if s.is_empty() {
         return false;
     }
-    s.split(|c: char| c == '.' || c == '-' || c == '_')
-        .any(|part| part == "ims")
+    s.split(['.', '-', '_']).any(|part| part == "ims")
 }
 
 /// 从 `AT+CGCONTRDP` 响应里提取指定 cid 的承载 APN 与 IMS 判定。
@@ -249,11 +248,7 @@ fn fmt_opt<T: std::fmt::Display>(v: Option<T>) -> String {
 /// 拨号前置体检：`CPIN?` / `CFUN?` / `CEREG?`。
 pub fn readiness(at: &AtHandle, prio: AtPriority, cfg: &Config) -> Readiness {
     let mut r = Readiness::default();
-    let cmds = [
-        at_cmd::CPIN_READ,
-        at_cmd::CFUN_READ,
-        at_cmd::CEREG_READ,
-    ];
+    let cmds = [at_cmd::CPIN_READ, at_cmd::CFUN_READ, at_cmd::CEREG_READ];
     let out = super::run_list_as(at, prio, cfg, &cmds);
 
     for (cmd, resp) in &out {
@@ -265,7 +260,10 @@ pub fn readiness(at: &AtHandle, prio: AtPriority, cfg: &Config) -> Readiness {
                 .and_then(|v| v.first().and_then(|x| x.parse().ok()));
         } else if cmd == at_cmd::CEREG_READ {
             let row = crate::at::rows(resp, "+CEREG").next().unwrap_or_default();
-            r.reg_state = row.get(1).or_else(|| row.first()).and_then(|x| x.parse().ok());
+            r.reg_state = row
+                .get(1)
+                .or_else(|| row.first())
+                .and_then(|x| x.parse().ok());
         }
     }
     r.raw = out;
@@ -273,7 +271,13 @@ pub fn readiness(at: &AtHandle, prio: AtPriority, cfg: &Config) -> Readiness {
 }
 
 /// 写 APN（`AT+CGDCONT=<cid>,"<type>","<apn>"`）。
-pub fn set_apn(at: &AtHandle, prio: AtPriority, cfg: &Config, apn: &str, pdp_type: &str) -> AtResult<String> {
+pub fn set_apn(
+    at: &AtHandle,
+    prio: AtPriority,
+    cfg: &Config,
+    apn: &str,
+    pdp_type: &str,
+) -> AtResult<String> {
     if apn.is_empty() {
         return Err("APN 不能为空".to_string());
     }
@@ -313,7 +317,11 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
     // 往返；AT 是半双工串行资源，这直接翻倍了状态刷新耗时。
     let mut raw: Vec<(String, String)> = Vec::new();
 
-    let cgdcont = record(&mut raw, at_cmd::CGDCONT_READ, run_as(at, prio, cfg, at_cmd::CGDCONT_READ));
+    let cgdcont = record(
+        &mut raw,
+        at_cmd::CGDCONT_READ,
+        run_as(at, prio, cfg, at_cmd::CGDCONT_READ),
+    );
     if let Some(r) = &cgdcont {
         for row in crate::at::rows(r, "+CGDCONT") {
             if row.first().and_then(|x| x.parse::<u32>().ok()) == Some(cfg.cid) {
@@ -332,10 +340,12 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
     let mut contr_dns: Vec<String> = Vec::new();
 
     // 判据 0（权威）：AT+CGACT?
-    let cgact_resp = record(&mut raw, at_cmd::CGACT_READ, run_as(at, prio, cfg, at_cmd::CGACT_READ));
-    let cgact = cgact_resp
-        .as_ref()
-        .and_then(|r| cgact_state(r, cfg.cid));
+    let cgact_resp = record(
+        &mut raw,
+        at_cmd::CGACT_READ,
+        run_as(at, prio, cfg, at_cmd::CGACT_READ),
+    );
+    let cgact = cgact_resp.as_ref().and_then(|r| cgact_state(r, cfg.cid));
 
     // CGCONTRDP：只提供地址与 DNS 备用值，不再单独作为激活判据。
     let cmd_contr = at_cmd::contrdp(cfg.cid);
@@ -352,7 +362,7 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
         .map(|r| bearer_apn_info(r, cfg.cid))
         .unwrap_or_default();
     if let Some(r) = &contr {
-        for row in crate::at::rows(&r, "+CGCONTRDP") {
+        for row in crate::at::rows(r, "+CGCONTRDP") {
             // <cid>,<bearer>,"<apn>","<PDP_addr>","<gw>","<dns1>","<dns2>",...
             //
             // 手册 §12.2.10 的字段 3 是 `<local_addr and subnet_mask>`：
@@ -429,10 +439,8 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
                 if addr_ipv6.is_empty() {
                     addr_ipv6 = a6;
                 }
-            } else if is_valid_ipv4(item) {
-                if addr_ipv4.is_empty() {
-                    addr_ipv4 = item.clone();
-                }
+            } else if is_valid_ipv4(item) && addr_ipv4.is_empty() {
+                addr_ipv4 = item.clone();
             }
         }
         if addr_ipv4.is_empty() {
@@ -527,11 +535,7 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
 /// 把一次查询的结果记入 raw 回显，同时把响应交给解析逻辑。
 ///
 /// 失败时沿用 `run_list` 的 `ERR: ...` 形态，保证前端展示与旧版一致。
-fn record(
-    raw: &mut Vec<(String, String)>,
-    cmd: &str,
-    res: AtResult<String>,
-) -> Option<String> {
+fn record(raw: &mut Vec<(String, String)>, cmd: &str, res: AtResult<String>) -> Option<String> {
     match res {
         Ok(r) => {
             raw.push((cmd.to_string(), r.clone()));
@@ -866,8 +870,18 @@ mod cgatt_mtu_tests {
     fn mtu_from_activated_row_is_found() {
         // 合成激活行：尾部 IPv4_MTU 位给 1500
         let row: Vec<String> = vec![
-            "1", "5", "ctnet", "10.11.12.13.255.255.255.252", "10.11.12.14",
-            "202.96.128.86", "202.96.134.133", "", "", "0", "", "1500",
+            "1",
+            "5",
+            "ctnet",
+            "10.11.12.13.255.255.255.252",
+            "10.11.12.14",
+            "202.96.128.86",
+            "202.96.134.133",
+            "",
+            "",
+            "0",
+            "",
+            "1500",
         ]
         .into_iter()
         .map(String::from)
@@ -878,8 +892,18 @@ mod cgatt_mtu_tests {
     #[test]
     fn small_flag_fields_and_ips_are_ignored() {
         let row: Vec<String> = vec![
-            "1", "5", "apn", "a", "gw", "10.168.1.3", "10.168.1.4", "", "",
-            "1", "", "2",
+            "1",
+            "5",
+            "apn",
+            "a",
+            "gw",
+            "10.168.1.3",
+            "10.168.1.4",
+            "",
+            "",
+            "1",
+            "",
+            "2",
         ]
         .into_iter()
         .map(String::from)
@@ -889,7 +913,13 @@ mod cgatt_mtu_tests {
         let row2: Vec<String> = row
             .iter()
             .enumerate()
-            .map(|(i, x)| if i == 11 { "575".to_string() } else { x.clone() })
+            .map(|(i, x)| {
+                if i == 11 {
+                    "575".to_string()
+                } else {
+                    x.clone()
+                }
+            })
             .collect();
         assert_eq!(contrdp_mtu(&row2), None);
     }

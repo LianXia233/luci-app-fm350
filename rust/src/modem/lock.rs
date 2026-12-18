@@ -226,11 +226,11 @@ pub fn lock_cell(at: &AtHandle, cfg: &Config, args: &[String]) -> AtResult<Vec<(
 fn offline_apply(at: &AtHandle, cfg: &Config, cmd: &str) -> AtResult<Vec<(String, String)>> {
     let off = at_cmd::set_cfun(0);
     let on = at_cmd::set_cfun(1);
-    let mut out = Vec::new();
-    out.push((off.clone(), run(at, cfg, &off).unwrap_or_default()));
-    out.push((cmd.to_string(), run(at, cfg, cmd)?));
-    out.push((on.clone(), run(at, cfg, &on).unwrap_or_default()));
-    Ok(out)
+    Ok(vec![
+        (off.clone(), run(at, cfg, &off).unwrap_or_default()),
+        (cmd.to_string(), run(at, cfg, cmd)?),
+        (on.clone(), run(at, cfg, &on).unwrap_or_default()),
+    ])
 }
 
 /// 查询当前锁定状态。
@@ -278,7 +278,10 @@ pub fn rat_order(at: &AtHandle, cfg: &Config) -> AtResult<String> {
 /// 就只能再设一组、没法恢复默认。现支持传 `0` / `none` / `off` / `clear` 显式清除。
 pub fn set_rat_order(at: &AtHandle, cfg: &Config, order: &[String]) -> AtResult<String> {
     // 清除优先级：AT+EPRATL=0（字面量统一走 at_cmd::set_eprartl，保持唯一出处）
-    let only = order.first().map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
+    let only = order
+        .first()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
     if order.len() == 1 && matches!(only.as_str(), "0" | "none" | "off" | "clear" | "auto") {
         return run(at, cfg, &at_cmd::set_eprartl(&[]));
     }
@@ -407,8 +410,8 @@ mod tests {
         assert!(validate_gtact(&s(&["20", "6", "3", "5041", "5078", "5079"])).is_ok());
         assert!(validate_gtact(&s(&["20", "3", "6", "101", "103", "105", "108"])).is_ok());
         assert!(validate_gtact(&s(&["20", "", "", "5041"])).is_ok()); // 空位占位
-        assert!(validate_gtact(&s(&["10"])).is_ok());                 // 10 = Automatic
-        assert!(validate_gtact(&s(&["17", "6"])).is_ok());            // 双模只第 2 位有效
+        assert!(validate_gtact(&s(&["10"])).is_ok()); // 10 = Automatic
+        assert!(validate_gtact(&s(&["17", "6"])).is_ok()); // 双模只第 2 位有效
 
         // 非法：旧版 BAND_PRESETS 的形状 —— 频段被当成了 PreferredAct
         let e = validate_gtact(&s(&["20", "5041", "5078", "5079"])).unwrap_err();
@@ -464,7 +467,12 @@ mod tests {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let e = lock_cell(&at, &cfg, &s(&["1", "11", "0", "627264\r", "280", "3"])).unwrap_err();
         assert!(e.contains("CRLF"), "{}", e);
-        let e = lock_cell(&at, &cfg, &s(&["1", "11", "0", "627264\nAT+CFUN=0", "280", "3"])).unwrap_err();
+        let e = lock_cell(
+            &at,
+            &cfg,
+            &s(&["1", "11", "0", "627264\nAT+CFUN=0", "280", "3"]),
+        )
+        .unwrap_err();
         assert!(e.contains("CRLF"), "{}", e);
         let e = lock_cell(&at, &cfg, &s(&["2", "11"])).unwrap_err();
         assert!(e.contains("1（锁定）或 0"), "{}", e);
@@ -484,7 +492,12 @@ mod tests {
         // 错误应来自 AT 通道而不是参数校验。
         for token in ["0", "none", "clear"] {
             let e = set_rat_order(&at, &cfg, &[token.to_string()]).unwrap_err();
-            assert!(!e.contains("缺少有效制式"), "{} 被误当成非法制式：{}", token, e);
+            assert!(
+                !e.contains("缺少有效制式"),
+                "{} 被误当成非法制式：{}",
+                token,
+                e
+            );
         }
     }
 }

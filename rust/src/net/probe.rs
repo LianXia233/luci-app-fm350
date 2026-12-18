@@ -25,7 +25,10 @@ const FIBOCOM_VID: &str = "2cb7";
 
 /// 读取网卡对应 USB 设备的 idVendor（sysfs 逐级向上）。
 fn dev_usb_vid(name: &str) -> Option<String> {
-    find_usb_attr(&PathBuf::from(format!("/sys/class/net/{}/device", name)), "idVendor")
+    find_usb_attr(
+        &PathBuf::from(format!("/sys/class/net/{}/device", name)),
+        "idVendor",
+    )
 }
 
 /// 探测数据通道网卡名：优先读驱动，其次按名称兜底。
@@ -200,9 +203,8 @@ pub fn data_health(dev: &str, probe: bool) -> Option<DataHealth> {
 /// 不用「RX 不增长」作判据：空闲链路上本来就没有下行流量。
 pub fn data_plane_stalled(prev: &DataHealth, cur: &DataHealth) -> bool {
     let struggling = cur.tx_errors > prev.tx_errors && cur.tx_packets <= prev.tx_packets;
-    let frozen = cur.probe_sent
-        && cur.tx_packets <= prev.tx_packets
-        && cur.tx_errors <= prev.tx_errors;
+    let frozen =
+        cur.probe_sent && cur.tx_packets <= prev.tx_packets && cur.tx_errors <= prev.tx_errors;
     struggling || frozen
 }
 

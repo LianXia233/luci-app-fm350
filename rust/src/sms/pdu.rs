@@ -23,7 +23,7 @@ use super::{Sms, Storage};
 /// 十六进制串 → 字节。容忍空格/换行（模组回显常带缩进）。
 pub fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return Err("PDU 长度为奇数".to_string());
     }
     if !s.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -129,7 +129,7 @@ pub fn decode_pdu(index: i64, status: i64, pdu: &str) -> Result<Sms, String> {
     i += 1;
     let addr_type = b[i];
     i += 1;
-    let addr_octets = (addr_digits + 1) / 2;
+    let addr_octets = addr_digits.div_ceil(2);
     let sender = format!(
         "{}{}",
         ton_prefix(addr_type),
@@ -166,7 +166,7 @@ pub fn decode_pdu(index: i64, status: i64, pdu: &str) -> Result<Sms, String> {
         ),
         0x04 => (String::from_utf8_lossy(ud).to_string(), "8BIT".to_string()),
         _ => {
-            let skip_bits = (udh_octets * 8 + 6) / 7;
+            let skip_bits = (udh_octets * 8).div_ceil(7);
             let septets = pack_count(ud, udl);
             let all = gsm7::unpack7(ud, septets);
             let body = if skip_bits < all.len() {
@@ -261,19 +261,17 @@ pub fn build_submit_pdu(number: &str, text: &str) -> Result<(String, usize), Str
     let mut k = 0usize;
     while k < chars.len() {
         let hi = chars[k].to_digit(10).unwrap_or(0) as u8;
-        let lo = chars
-            .get(k + 1)
-            .and_then(|c| c.to_digit(10))
-            .unwrap_or(0xF) as u8;
+        let lo = chars.get(k + 1).and_then(|c| c.to_digit(10)).unwrap_or(0xF) as u8;
         addr_bytes.push((lo << 4) | hi);
         k += 2;
     }
 
-    let mut tpdu: Vec<u8> = Vec::new();
-    tpdu.push(0x01); // SMS-SUBMIT，无有效期、无 UDH
-    tpdu.push(0x00); // TP-MR
-    tpdu.push(digits.len() as u8); // 地址长度（数字个数）
-    tpdu.push(addr_type);
+    let mut tpdu: Vec<u8> = vec![
+        0x01,               // SMS-SUBMIT，无有效期、无 UDH
+        0x00,               // TP-MR
+        digits.len() as u8, // 地址长度（数字个数）
+        addr_type,
+    ];
     tpdu.extend_from_slice(&addr_bytes);
     tpdu.push(0x00); // TP-PID
 
@@ -439,11 +437,7 @@ mod tests {
         pdu.push(2);
         pdu.extend_from_slice(&ud);
         // 实机形态：头行给出 PDU 字节数，PDU 十六进制串在**下一行**
-        let resp = format!(
-            "+CMGL: 1,0,,{}\r\n{}\r\nOK",
-            pdu.len(),
-            hex_encode(&pdu)
-        );
+        let resp = format!("+CMGL: 1,0,,{}\r\n{}\r\nOK", pdu.len(), hex_encode(&pdu));
         let list = parse_list(&resp);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].index, 1);

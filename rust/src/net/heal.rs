@@ -121,7 +121,11 @@ pub fn route_guard(cfg: &Config) -> bool {
             // 每个目的地址直接发 NS，完全依赖模组做 NDP 代理。
             // dhcpv6 模式下 odhcp6c 装的是 `default from <prefix> via fe80::2
             // metric 512`，同样必须让兜底路由排在它后面。
-            let metric6 = if ra || dhcp { V6_FALLBACK_METRIC } else { cfg.metric };
+            let metric6 = if ra || dhcp {
+                V6_FALLBACK_METRIC
+            } else {
+                cfg.metric
+            };
             let wanted6 = format!("default dev {} metric {}", dev, metric6);
             let has_wanted = routes6
                 .lines()
@@ -308,10 +312,11 @@ pub fn bounce_iface_v6(cfg: &Config) -> bool {
 /// 拨号成功后一次性把网络拉起。
 ///
 /// 地址族校验规则：
-///   * 给了 v4 —— 必须出现在内核里；
-///   * 给了 v6 且为 **static 模式** —— 也必须出现（地址由我们自己写）；
-///   * ra / dhcpv6 模式 —— v6 由内核 RA / odhcp6c 后续下发，不在此卡关，
-///     缺失由守护的 `needs_refresh` / 恢复分支自愈。
+/// - 给了 v4 —— 必须出现在内核里；
+/// - 给了 v6 且为 **static 模式** —— 也必须出现（地址由我们自己写）；
+/// - ra / dhcpv6 模式 —— v6 由内核 RA / odhcp6c 后续下发，不在此卡关，
+///   缺失由守护的 `needs_refresh` / 恢复分支自愈。
+///
 /// 两个族都为空才直接报错（v6-only 会话曾被「必须有 v4」的门槛挡死，守护在
 /// active 分支里无限空转）。
 pub fn apply_after_dial(
@@ -397,8 +402,8 @@ mod tests {
     /// 兜底 metric 必须严格大于 RA 的 1024 与 odhcp6c 的 512，否则会压过它们。
     #[test]
     fn fallback_metric_outranks_both_ra_and_dhcpv6() {
-        assert!(V6_FALLBACK_METRIC > 1024, "RA 默认路由 metric 为 1024");
-        assert!(V6_FALLBACK_METRIC > 512, "odhcp6c 默认路由 metric 为 512");
+        const { assert!(V6_FALLBACK_METRIC > 1024, "RA 默认路由 metric 为 1024") };
+        const { assert!(V6_FALLBACK_METRIC > 512, "odhcp6c 默认路由 metric 为 512") };
         assert_eq!(V6_FALLBACK_METRIC, 2048);
     }
 }

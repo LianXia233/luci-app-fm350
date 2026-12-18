@@ -213,9 +213,8 @@ mod tests {
         assert!(crate::modem::set_usb_mode(&at, &cfg, 40).is_ok());
         assert_eq!(info(&at, &cfg).firmware, "81600.0000.00.29.23.28");
         assert_eq!(reads.load(Ordering::Relaxed), 5);
-        let (other, other_slave, other_reads, other_device) = attach(&[
-            "\r\n81600.0000.00.29.24.02\r\nOK\r\n",
-        ]);
+        let (other, other_slave, other_reads, other_device) =
+            attach(&["\r\n81600.0000.00.29.24.02\r\nOK\r\n"]);
         assert_eq!(info(&at, &other).firmware, "81600.0000.00.29.24.02");
         assert_eq!(other_reads.load(Ordering::Relaxed), 1);
         at.close();
@@ -228,10 +227,7 @@ mod tests {
     #[test]
     fn prefixed_values_are_extracted() {
         assert_eq!(clean_value("+CGMI: Fibocom\nOK", "AT+CGMI"), "Fibocom");
-        assert_eq!(
-            clean_value("+GTUSBMODE: 40\nOK", "AT+GTUSBMODE?"),
-            "40"
-        );
+        assert_eq!(clean_value("+GTUSBMODE: 40\nOK", "AT+GTUSBMODE?"), "40");
     }
 
     #[test]
