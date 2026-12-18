@@ -890,6 +890,8 @@ return view.extend({
 			api.cell(),
 			api.net(),
 			api.signal()
+	,
+			api.cssReady()
 		]);
 	},
 

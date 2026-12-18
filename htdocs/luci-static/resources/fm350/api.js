@@ -41,7 +41,40 @@ var OBJ_SMS = 'luci.fm350.sms';
 /* 静态样式缓存版本戳：uhttpd 对静态资源长期缓存，改样式必须同步递增。 */
 var FM350_CSS_VERSION = '1.0.0';
 var DIALOG_CSS_VERSION = '1.0.0';
-var MOBILE_CSS_VERSION = '1.0.5';
+var MOBILE_CSS_VERSION = '1.0.6';
+
+function cssLinkReady(link) {
+	if (!link) return Promise.resolve();
+	if (link._fm350Ready) return link._fm350Ready;
+	if (link.sheet) {
+		link._fm350Ready = Promise.resolve();
+		return link._fm350Ready;
+	}
+	link._fm350Ready = new Promise(function(resolve) {
+		var done = function() { resolve(); };
+		link.addEventListener('load', done, { once: true });
+		link.addEventListener('error', done, { once: true });
+	});
+	return link._fm350Ready;
+}
+
+function ensureCssLink(id, href) {
+	if (!document.getElementById(id)) {
+		var link = document.createElement('link');
+		link.id = id;
+		link.rel = 'stylesheet';
+		link.type = 'text/css';
+		link.href = href;
+		document.head.appendChild(link);
+		return cssLinkReady(link);
+	}
+	var existing = document.getElementById(id);
+	if (existing.getAttribute('href') !== href) {
+		existing.setAttribute('href', href);
+		existing._fm350Ready = null;
+	}
+	return cssLinkReady(existing);
+}
 
 /* 移动端修订层注入：重复调用会把已有 link 移到 <head> 末尾，
  * 保证晚于各页面内联 <style> 生效（改完页面主题样式后调用一次）。 */
@@ -53,16 +86,23 @@ function injectMobileCss() {
 	var href = '/luci-static/resources/fm350/css/mobile.css?v=' + MOBILE_CSS_VERSION;
 	var link = document.getElementById('fm350-mobile-css');
 	if (!link) {
-		link = document.createElement('link');
-		link.id = 'fm350-mobile-css';
-		link.rel = 'stylesheet';
-		link.type = 'text/css';
-		link.href = href;
-		document.head.appendChild(link);
-		return;
+		return ensureCssLink('fm350-mobile-css', href);
 	}
-	if (link.getAttribute('href') !== href) link.setAttribute('href', href);
+	if (link.getAttribute('href') !== href) {
+		link.setAttribute('href', href);
+		link._fm350Ready = null;
+	}
+	var ready = cssLinkReady(link);
 	if (document.head.lastElementChild !== link) document.head.appendChild(link);
+	return ready;
+}
+
+function injectAllCss() {
+	return Promise.all([
+		ensureCssLink('fm350-css', L.resource('fm350/css/fm350.css') + '?v=' + FM350_CSS_VERSION),
+		ensureCssLink('fm350-dialog-css', L.resource('fm350/css/dialog.css') + '?v=' + DIALOG_CSS_VERSION),
+		injectMobileCss()
+	]);
 }
 
 function decl(object, method, params) {
@@ -186,9 +226,12 @@ function timeout(p, ms) {
 	dl.id = 'fm350-dialog-css';
 	dl.rel = 'stylesheet';
 	dl.type = 'text/css';
-	dl.href = L.resource('fm350/css/dialog.css');
+	dl.href = L.resource('fm350/css/dialog.css') + '?v=' + DIALOG_CSS_VERSION;
 	document.head.appendChild(dl);
 })();
+
+/* 模块求值即预加载样式表（早于任何视图 load/render），降低首屏闪烁。 */
+try { injectAllCss(); } catch (e) {}
 
 return baseclass.extend({
 	/* ---- 只读 ---- */
@@ -286,29 +329,16 @@ return baseclass.extend({
 	smsSend: wrap(OBJ_SMS, 'send', [ 'number', 'text' ], 'result', 95000),
 	smsDelete: wrap(OBJ_SMS, 'delete', [ 'index' ], 'result'),
 
-	/* 载入独立样式表（只注入一次），页面本身不写内联样式 */
+	/* 载入独立样式表（只注入一次），页面本身不写内联样式。
+	 * 返回 Promise：视图在 load() 中 await 本函数，样式表就绪后才渲染,
+	 * 避免先按主题默认样式绘制、随后窄屏层到达触发布局跳动的闪烁。 */
 	injectCss: function() {
-		if (!document.getElementById('fm350-css')) {
-			var link = document.createElement('link');
-			link.id = 'fm350-css';
-			link.rel = 'stylesheet';
-			link.type = 'text/css';
-			link.href = L.resource('fm350/css/fm350.css') + '?v=' + FM350_CSS_VERSION;
-			document.head.appendChild(link);
-		}
-		/* 全局弹窗样式（MT5700 骨架）：本模块被全部页面 require，
-		 * 在这里注入一次即覆盖整个 LuCI 的弹窗（PC + 手机端）。 */
-		if (!document.getElementById('fm350-dialog-css')) {
-			var dl = document.createElement('link');
-			dl.id = 'fm350-dialog-css';
-			dl.rel = 'stylesheet';
-			dl.type = 'text/css';
-			dl.href = L.resource('fm350/css/dialog.css') + '?v=' + DIALOG_CSS_VERSION;
-			document.head.appendChild(dl);
-		}
-		/* 移动端修订层兜底注入；各页面在注入完内联主题后还会再调一次
-		 * injectMobileCss()，把本层移到 <head> 末尾以压过页面内联样式。 */
-		injectMobileCss();
+		return injectAllCss();
+	},
+
+	/* 供视图 load() 使用：等全部样式表就绪（模块加载时已提前发起请求）。 */
+	cssReady: function() {
+		return injectAllCss();
 	},
 
 	injectMobileCss: injectMobileCss,

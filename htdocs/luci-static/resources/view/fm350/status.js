@@ -718,7 +718,7 @@ return view.extend({
 		   后端已修复（去空等 + 命令间隔限速），status 现约 1.0 s，但这里仍保留骨架化：
 		   一是 AT 通道本身会波动（模组重注册、信号差时单条命令可达数百毫秒），
 		   二是界面先可见、再原地补数据，比「整页等一个 Promise」体验稳定得多。 */
-		return Promise.resolve(null);
+		return api.cssReady().then(function() { return null; });
 	},
 
 	render: function() {

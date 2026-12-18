@@ -457,6 +457,8 @@ return view.extend({
 		return Promise.all([
 			uci.load('fm350'),
 			api.pdp()
+	,
+			api.cssReady()
 		]);
 	},
 

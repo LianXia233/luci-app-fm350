@@ -591,6 +591,10 @@ function injectFrostedGlassTheme() {
 }
 
 return view.extend({
+	load: function() {
+		return api.cssReady();
+	},
+
 	render: function() {
 		api.injectCss();
 		injectFrostedGlassTheme();
@@ -627,7 +631,6 @@ return view.extend({
 					+ '如需维护原厂串号，请至「服务设置」中开启写入开关并使用受控专用接口操作。')
 			])
 		]);
-		wrap.appendChild(secNotice);
 
 		/* ---------------- 三、终端屏幕构建 ---------------- */
 		var termViewport = E('div', { 'class': 'fm350-terminal-viewport' }, [
@@ -704,12 +707,14 @@ return view.extend({
 			]),
 			termViewport
 		]);
+		/* 终端置于首屏上部，紧邻指令输入区；快捷库与 SSH 转发折叠到下方，避免把终端顶出首屏。 */
+		wrap.appendChild(termCard);
 
 		/* ---------------- 四、指令输入卡片 ---------------- */
 		var input = E('input', {
 			'class': 'fm350-at-input',
 			'type': 'text',
-			'placeholder': _('输入 AT 指令（例如 AT+CSQ、ATI、AT+GTCCINFO?）'),
+			'placeholder': _('输入 AT 指令，如 AT+CSQ、ATI'),
 			'autocomplete': 'off',
 			'spellcheck': 'false'
 		});
@@ -781,6 +786,7 @@ return view.extend({
 			btnRun
 		]);
 		wrap.appendChild(inputCard);
+		wrap.appendChild(secNotice);
 
 		/* ---------------- 五、常用指令快捷药丸分组 ---------------- */
 		var groupCols = PRESET_GROUPS.map(function(grp) {
@@ -812,9 +818,6 @@ return view.extend({
 			E('div', { 'class': 'fm350-group-grid' }, groupCols)
 		]);
 		wrap.appendChild(presetsCard);
-
-		/* ---------------- 六、终端视窗挂载 ---------------- */
-		wrap.appendChild(termCard);
 
 		/* ---------------- 七、模组 SSH 转发（ADB 通道） ----------------
 		 * 异步加载：卡片骨架先上屏，api.sshfwd() 独立请求、到达后填充；

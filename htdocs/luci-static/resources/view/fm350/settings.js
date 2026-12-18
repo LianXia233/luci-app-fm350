@@ -76,6 +76,13 @@ function fmtOffsetMs(v) {
 	return (v >= 0 ? '+' : '') + v.toFixed(1) + ' ms';
 }
 
+function splitNtpServers(value) {
+	return String(value == null ? '' : value)
+		.split(/[\s,]+/)
+		.map(function(v) { return v.trim(); })
+		.filter(function(v) { return v.length > 0; });
+}
+
 function ntpStatusNode(t) {
 	t = t || {};
 	var synced = t.synced === true;
@@ -102,8 +109,11 @@ function ntpStatusNode(t) {
 	}
 	if (t.lastError)
 		parts.push(_('最近错误：') + t.lastError);
-	return E('div', { 'class': 'fm350-hold-badge' + (warn || t.lastError ? ' is-warn' : '') },
-		[ E('strong', {}, title), E('br'), parts.join(' ｜ ') ]);
+	var kids = [ E('strong', { 'class': 'fm350-ntp-title' }, title) ];
+	parts.forEach(function(line) {
+		kids.push(E('div', { 'class': 'fm350-ntp-line' }, line));
+	});
+	return E('div', { 'class': 'fm350-hold-badge fm350-ntp-status' + (warn || t.lastError ? ' is-warn' : '') }, kids);
 }
 
 function updateNtpStatusNode(t) {
@@ -713,7 +723,51 @@ function injectFrostedGlassTheme() {
 			font-size: 0.79rem !important;
 			color: var(--fm-text-muted) !important;
 			margin-top: 6px !important;
-			line-height: 1.45 !important;
+			line-height: 1.5 !important;
+			white-space: normal !important;
+			overflow-wrap: anywhere;
+		}
+		.fm350-service-page textarea.cbi-input-textarea,
+		.fm350-service-page textarea {
+			width: 100% !important;
+			max-width: 100% !important;
+			min-height: 108px;
+			box-sizing: border-box !important;
+			background: rgba(255, 255, 255, 0.94) !important;
+			border: 1px solid var(--fm-glass-border-subtle) !important;
+			border-radius: 11px !important;
+			padding: 10px 12px !important;
+			font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+			font-size: 0.86rem !important;
+			line-height: 1.6 !important;
+			color: #1e293b !important;
+			resize: vertical;
+		}
+		.fm350-service-page textarea:focus {
+			border-color: var(--fm-primary) !important;
+			box-shadow: 0 0 0 3.5px rgba(37, 99, 235, 0.15) !important;
+			background: #fff !important;
+			outline: none !important;
+		}
+		.fm350-service-page .fm350-ntp-status {
+			display: block !important;
+			width: 100%;
+			max-width: 100%;
+			white-space: normal !important;
+			overflow-wrap: anywhere;
+			word-break: break-word;
+			line-height: 1.65 !important;
+			padding: 10px 14px !important;
+		}
+		.fm350-service-page .fm350-ntp-title {
+			display: block;
+			margin-bottom: 4px;
+			font-size: 0.88rem;
+		}
+		.fm350-service-page .fm350-ntp-line {
+			font-size: 0.79rem;
+			line-height: 1.6;
+			overflow-wrap: anywhere;
 		}
 
 		/* ---------------- 现代化按钮体系 (美观毛玻璃与交互) ---------------- */
@@ -931,7 +985,9 @@ function injectFrostedGlassTheme() {
 		@media (max-width: 767px) {
 			.fm350-serv-hero { padding: 18px 20px; gap: 14px; }
 			.fm350-service-page .cbi-section { padding: 18px 18px !important; }
-			.fm350-service-page .cbi-value-title { width: 100% !important; min-width: 0 !important; margin-bottom: 6px; }
+			.fm350-service-page .cbi-value { align-items: flex-start !important; padding: 11px 0 !important; }
+			.fm350-service-page .cbi-value-title { width: 100% !important; min-width: 0 !important; margin-bottom: 6px; line-height: 1.35; }
+			.fm350-service-page .cbi-value-description { margin-top: 6px !important; line-height: 1.55 !important; }
 			.fm350-service-page .cbi-section-legend { flex-wrap: wrap; }
 			.fm350-hero-meta h3 { flex-wrap: wrap; }
 			.fm350-hold-badge { word-break: break-all; }
@@ -960,6 +1016,8 @@ return view.extend({
 			api.imeiRead(),
 			api.ports('0'),
 			api.time()
+	,
+			api.cssReady()
 		]);
 	},
 
@@ -1130,17 +1188,33 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.option(form.Value, 'ntp_servers', _('NTP 服务器'),
-			_('逗号分隔，按顺序尝试，最多 8 个；支持域名、IP 或 host:port。默认使用 '
+		o = s.option(form.TextValue, 'ntp_servers', _('NTP 服务器'),
+			_('每行一个服务器（也支持逗号分隔），按顺序尝试，最多 8 个；支持域名、IP 或 host:port。默认使用 '
 				+ 'ntp.tencent.com、time.cloudflare.com、ntp.aliyun.com'));
+		o.rows = 4;
+		o.cols = 36;
+		o.monospace = true;
+		o.wrap = 'soft';
+		o.placeholder = 'ntp.tencent.com\ntime.cloudflare.com\nntp.aliyun.com';
 		o.default = 'ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com';
 		o.rmempty = false;
 		o.depends('ntp_enable', '1');
+		/* 后端与 UCI 保存的是逗号分隔字符串；界面按行编辑，保存时再归一化，
+		 * 避免窄屏单行输入框把长服务器列表截断得看不全。 */
+		o.cfgvalue = function(section_id) {
+			var raw = uci.get('fm350', section_id || 'main', 'ntp_servers');
+			if (raw == null || raw === '')
+				raw = this.default;
+			return splitNtpServers(raw).join('\n');
+		};
+		o.write = function(section_id, formvalue) {
+			var normalized = splitNtpServers(formvalue).join(',');
+			uci.set('fm350', section_id || 'main', 'ntp_servers', normalized);
+		};
 		o.validate = function(section_id, value) {
-			var items = ('' + value).split(',').map(function(v) { return v.trim(); })
-				.filter(function(v) { return v.length > 0; });
+			var items = splitNtpServers(value);
 			if (items.length < 1 || items.length > 8)
-				return _('请输入 1-8 个服务器地址（逗号分隔）');
+				return _('请输入 1-8 个服务器地址（每行一个或逗号分隔）');
 			for (var i = 0; i < items.length; i++) {
 				if (!/^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9][A-Za-z0-9.-]*)(:\d{1,5})?$/.test(items[i]))
 					return _('服务器地址格式非法：') + items[i];
