@@ -228,6 +228,30 @@ for (var a = 1000; a <= 2016000; a += 1000) {
 }
 t('前后端频段/ARFCN 对拍不一致数为 0', mismatches === 0, mismatches + ' 处不一致');
 
+/* ---------------- 7. 状态页 SIM 卡槽显示格式化 ---------------- */
+// 从 status.js 抽取纯函数区段（simSlotText），提供 gettext stub 后 eval。
+var STATUS_SRC = fs.readFileSync(
+  path.join(ROOT, 'htdocs/luci-static/resources/view/fm350/status.js'), 'utf8');
+var ss = STATUS_SRC.indexOf('function simSlotText');
+var se = STATUS_SRC.indexOf('/* 传感器元数据映射', ss);
+if (ss < 0 || se < 0 || se < ss) {
+  console.error('抽取锚点失效，status.js 结构已变化');
+  process.exit(2);
+}
+var simSlotText = (0, eval)('(function(){ var _ = function(s){ return s; }; ' +
+  STATUS_SRC.slice(ss, se) + '\n return simSlotText; })()');
+eq('SIM 卡槽 0/SUB1/无服务', simSlotText('0,"SUB1","NO SERVICE"'),
+  '卡槽0（物理SIM） · SUB1 · 无服务');
+eq('SIM 卡槽 1/SUB2/5G', simSlotText('1, "SUB2", "N"'),
+  '卡槽1（eSIM） · SUB2 · 5G');
+eq('SIM 卡槽 L=4G', simSlotText('0,"SUB1","L"'), '卡槽0（物理SIM） · SUB1 · 4G');
+eq('SIM 卡槽 W=3G', simSlotText('0,"SUB1","W"'), '卡槽0（物理SIM） · SUB1 · 3G');
+eq('SIM 卡槽未知服务态保留原文', simSlotText('0,"SUB1","ROAMING"'),
+  '卡槽0（物理SIM） · SUB1 · ROAMING');
+eq('SIM 卡槽空值', simSlotText(''), '');
+eq('SIM 卡槽非法值保留原文', simSlotText('garbage'), 'garbage');
+eq('SIM 卡槽非法卡槽号保留原文', simSlotText('2,"SUB1","L"'), '2,"SUB1","L"');
+
 console.log('');
 console.log('test_network.js: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

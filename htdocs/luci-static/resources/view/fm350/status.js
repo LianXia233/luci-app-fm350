@@ -202,6 +202,35 @@ function operatorText(sig) {
 	return sig.operator_name + (sig.operator ? ' (' + sig.operator + ')' : '');
 }
 
+/* 把 AT+GTDUALSIM? 的原始三段响应转成可读文案。
+ *
+ * 官方格式（FM350 AT Commands User Manual V2.10 §4.3）：
+ *   +GTDUALSIM: <sim_app>,<sub_app>,<sys_mode>
+ *   <sim_app>   0 = SIM1（物理卡，默认），1 = SIM2（eSIM）
+ *   <sub_app>   SUB1 / SUB2（订阅标识）
+ *   <sys_mode>  No Service / N(5G) / L(4G) / W(3G)
+ *
+ * 后端原样透传 `0,"SUB1","NO SERVICE"`；这里按语义翻译，未知取值保留原文，
+ * 避免把无法识别的状态误译成已知含义。 */
+function simSlotText(raw) {
+	var s = ('' + (raw == null ? '' : raw)).trim();
+	if (!s) return '';
+	var parts = s.split(',').map(function(x) {
+		return x.trim().replace(/^"+|"+$/g, '').trim();
+	});
+	if (parts.length < 2 || (parts[0] !== '0' && parts[0] !== '1')) return s;
+	var slot = parts[0] === '0' ? _('卡槽0（物理SIM）') : _('卡槽1（eSIM）');
+	var sub = parts[1] || '';
+	var mode = (parts[2] || '').toUpperCase();
+	var service = {
+		'NO SERVICE': _('无服务'),
+		'N': _('5G'),
+		'L': _('4G'),
+		'W': _('3G')
+	}[mode] || parts[2] || '';
+	return [slot, sub, service].filter(function(x) { return x; }).join(' · ');
+}
+
 /* 传感器元数据映射：代码与人类友好的中文释义
  *
  * 完整 23 路以手册 §18.3 的表为权威依据（`AT+GTSENRDTEMP=0` 一次就回全部
@@ -1002,7 +1031,7 @@ return view.extend({
 					row('IMSI', info.imsi),
 					row('ICCID', info.iccid),
 					row(_('USB 模式'), info.usb_mode),
-					row(_('SIM 卡槽'), info.sim_slot),
+					row(_('SIM 卡槽'), simSlotText(info.sim_slot)),
 					row(_('短信中心'), info.sms_center)
 				])
 			])
