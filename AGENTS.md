@@ -1,143 +1,106 @@
-# AGENTS.md — 项目维护规则（AI 编程代理必读）
+# AGENTS.md — luci-app-fm350 维护指南
 
-本文件约定 `luci-app-fm350` 的开发、测试、样式、后端与推送规则。维护与自动化改动均应遵守；与其他说明冲突时，以作者署名保护与推送前脱敏检查为最高优先级。
+本文件面向维护者与 AI 编程代理，描述仓库当前真实结构、构建测试方式与不可破坏的行为约束。具体行为以源码与 `CHANGELOG.md` 为准；发生冲突时，安全/脱敏与作者署名保护优先。
 
-## 一、仓库基本约定
+## 1. 项目概况与目录
 
-- **主仓库**：<https://github.com/LianXia233/luci-app-fm350>。
-- **许可证**：SPDX `GPL-3.0-only`（与根目录 `LICENSE`、`Makefile` 的 `PKG_LICENSE` 一致），不得改成 `GPL-3.0-or-later` 或其他表达式。
-- **作者与署名**：`LianXia233` 是本项目指定作者与维护者（`Makefile` 的 `PKG_MAINTAINER`）。任何 UI 重构、样式优化或代码迁移都必须保留现有作者标识、README/Makefile 元数据及版权声明；除非维护者明确要求，不得删除、隐藏、替换或弱化。
-- **目录与职责**：
-  - 前端视图：`htdocs/luci-static/resources/view/fm350/*.js`（`status`、`dial`、`network`、`settings`、`at`、`sms`）。
-  - 前端公共模块与样式：`htdocs/luci-static/resources/fm350/`。
-  - 菜单与 ACL：`root/usr/share/luci/menu.d/luci-app-fm350.json`。
-  - rpcd/ucode 代理：`root/usr/share/rpcd/ucode/fm350.uc`；服务脚本：`root/etc/init.d/fm350d`。
-  - Rust/Tokio 后端：`rust/`（入口 `rust/src/main.rs`）。
-  - 静态检查与发布脚本：`scripts/`；CI：`.github/workflows/ci.yml`、`.github/workflows/release.yml`。
-- **行尾强制 LF**：`.gitattributes` 已声明 `* text=auto eol=lf`，禁止提交 CRLF（CI 会逐文件检查 CR 计数）。
-- **更新日志同步**：任何进入 `main` 的功能、修复、样式或行为改动必须同步更新 `CHANGELOG.md`，并在需要时提升 `Makefile` 的 `PKG_RELEASE`。纯注释拼写、仅维护规则文档等不改运行时与渲染结果的改动可豁免，但提交说明仍要写清原因。
-- **版本一致性**：发版或提升版本时，以下引用必须一致：`Makefile` 的 `PKG_VERSION`、`rust/Cargo.toml` 的 `version`、`CHANGELOG.md` 对应小节，以及 `htdocs/luci-static/resources/fm350/compat.js` 的 `MT5700_UI_VERSION`（历史命名，沿用以免破坏缓存 key；格式为 `<PKG_VERSION>-r<PKG_RELEASE>`，每次构建发布都必须递增，手机浏览器无法硬刷新时靠它失效旧 JS 缓存）。仅在代码注释里改版本号不算同步。
-- **CI 运行时约定**：GitHub Actions 一律使用 Node.js 24 原生版本：`actions/checkout@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8`、`actions/cache/restore@v6` / `actions/cache/save@v6`；禁止回退到任何 Node 20 版本。改动 workflow 后必须通过 `static-checks` 中的行动作运行时检查。
-- **CI 缓存边界**：Release 用 `actions/cache/restore@v6` / `save@v6` 缓存持久化 OpenWrt SDK/feeds（键由两份 SDK `sha256sums` 派生），Rust 编译缓存由 `setup-rust-toolchain@v2` 的 `cache: true` 负责；缓存目录中严禁残留 `private-key.pem` / `key-build*`，`scripts/build-release.sh` 与 workflow 都必须保留清理和保存前校验。
-- **前端静态语法检查**：LuCI 模块允许顶层 `return view.extend(...)`，必须用 `vm.compileFunction` 检查，不能用 `node --check` 直接判脚本语法。
+- **仓库**：<https://github.com/LianXia233/luci-app-fm350>
+- **许可证**：`GPL-3.0-only`（与根目录 `LICENSE`、`Makefile` 的 `PKG_LICENSE`、`rust/Cargo.toml` 一致），不得改写为其他表达式。
+- **作者与署名**：`LianXia233` 是项目维护者（`Makefile` 的 `PKG_MAINTAINER`）。UI 重写、样式调整和代码迁移必须保留作者标识、版权声明与仓库元数据，除非维护者明确要求，不得删除或弱化。
+- **产品形态**：适用于 Fibocom FM350-GL 5G 模组的 LuCI JS 前端 + Rust 静态二进制后端 `fm350d`（同时提供 CLI）。无 Lua/Python 后端；前端直连 LuCI/ubus。
+- **主要目录**：
+  - `htdocs/luci-static/resources/view/fm350/`：6 个页面 `status.js`、`dial.js`、`network.js`、`sms.js`、`at.js`、`settings.js`。
+  - `htdocs/luci-static/resources/fm350/`：公共模块 `api.js`（RPC 封装、样式注入、小提示增强）、`compat.js`（LuCI 兼容垫片、移动端视口、缓存版本）、`rpc.js`（短信 AtWs 适配）、`parse.js`、`theme.js`、`ui.js`、`mt5700.js`、`tabmenu.js`；样式 `mt5700.css`、`global.css`、`at.css`、`css/{fm350,dialog,mobile,sms,vantage-compat}.css`；以及 `bg/*.webp`、头像、`mascot.png` 等静态资源。
+  - `root/`：`etc/config/fm350`（UCI 默认配置）、`etc/init.d/fm350d`（procd 服务）、`etc/uci-defaults/99-fm350-network`（首次安装预置 `network.fm350` / `fm350v6` 骨架并设 `auto=1`）、`usr/share/luci/menu.d/luci-app-fm350.json`、`usr/share/rpcd/acl.d/luci-app-fm350.json`、`usr/share/rpcd/ucode/fm350.uc`。
+  - `rust/`：单 crate `fm350d`（lib + 薄 bin）。模块包括 `at/`（端口探测、独占 worker、优先级队列、AT 解析/URC/守卫）、`api/`（HTTP 路由、预算）、`rpc/`（本地 newline-JSON RPC）、`daemon/`（拨号、IPv6、数据/公网守卫、端口看护、热插拔、SSH 转发）、`modem/`、`net/`（接口、DNS、网关、v6、自愈）、`nettime.rs`、`sms/`、`imei.rs`、`config.rs`、`state_cache.rs`、`async_runtime.rs`、`rt/`、`cli.rs`。
+  - `scripts/`：`build-release.sh`（双格式发布构建）、`clean-release-assets.sh`、`test_network.js`（前端解析回归）及若干实机诊断/部署脚本。
+  - `f22-atproxy/`：可选的模组侧 F22 固件改造（atproxy/USB ADB/dropbear），**不参与主插件 Makefile 构建**；其红线见该目录 `README.md`（atproxy 只允许下发 EMBIND，不得下发 CGDCONT/APN 或任何 IMEI 命令）。
+  - `docs/`、`keys/`、`.github/workflows/{ci,release}.yml`。
+- **行尾**：`.gitattributes` 强制所有文本文件 LF；CI 会逐文件检查 CR。二进制与 `*.apk/*.ipk` 等已在 `.gitignore` 排除。
 
-### 样式归属与缓存版本戳
+## 2. 构建、测试与发布
 
-`uhttpd` 对静态资源长期缓存，浏览器不会因文件修改自动失效；样式表和 JS 模块的更新依赖 URL 上的 `?v=` 与 `compat.js` 注入的 `resource_version`。修改样式后必须同步递增下表中的版本常量：
-
-| 文件 | 注入入口 | 版本常量 | 何时递增 |
-| :--- | :--- | :--- | :--- |
-| `fm350/mt5700.css` | `fm350/mt5700.js` | `MT5700_CSS_VERSION`（`mt5700.js`） | 修改 `mt5700.css` 时 |
-| `fm350/global.css` | `fm350/mt5700.js` | `GLOBAL_CSS_VERSION`（`mt5700.js`） | 修改 `global.css` 时 |
-| `fm350/at.css` | `fm350/ui.js`（按需） | `AT_CSS_VERSION`（`ui.js`） | 修改 `at.css` 时 |
-| `fm350/css/fm350.css` | `fm350/api.js` `injectCss()` | `FM350_CSS_VERSION`（`api.js`） | 修改 `fm350.css` 时 |
-| `fm350/css/dialog.css` | `api.js` 与 `mt5700.js` | `DIALOG_CSS_VERSION`（两处均声明 `1.0.0`，保持一致） | 修改 `dialog.css` 时同步递增两处 |
-| `fm350/css/vantage-compat.css` | `fm350/mt5700.js` | `VANTAGE_COMPAT_CSS_VERSION`（`mt5700.js`） | 修改兼容层时 |
-| `fm350/css/sms.css` | `view/fm350/sms.js` | `SMS_CSS_VERSION`（`sms.js`） | 修改 `sms.css` 时 |
-| `fm350/css/mobile.css` | `view/fm350/*.js` 调 `api.injectMobileCss()`；短信页由 `sms.js` 注入 | `MOBILE_CSS_VERSION`（`api.js` 与 `sms.js` 各一处，必须一致） | 修改 `mobile.css` 时同步递增两处 |
-| 全部 JS 模块 | `compat.js` 把 `MT5700_UI_VERSION` 并入 `L.env.resource_version` | `MT5700_UI_VERSION`（`compat.js`） | 每次发版与 JS 模块改动时递增，格式与 `PKG_VERSION-rPKG_RELEASE` 保持一致 |
-
-样式分层约定：
-
-- `css/fm350.css`：旧页（状态/拨号/网络/设置/AT）共用的基础样式与弹窗样式的兜底。
-- `css/mobile.css`：**跨页面移动端修订层**，由 `api.js`/`sms.js` 在所有页面内联样式之后注入；只放窄屏布局、安全区、触控命中、软键盘防缩放规则，不得改桌面端视觉。
-- `css/dialog.css`：全站弹窗（`.mt5700-modal` / `.cbi-modal` / `.modal`）的 PC 与手机端样式。
-- `css/sms.css`：短信页专用视觉层，页面级前缀，加载顺序在公共样式后。
-- 新增全局生效的移动端规则必须落到 `mobile.css` 或 `dialog.css`，不要依赖“某页恰好 require 了某个模块”；单页特有布局才写进该页的内联样式或专用 CSS。
-
-### 移动端与响应式规范
-
-- **视口统一**：`compat.js` 的 `ensureMobile()` 会幂等补齐 `<meta name="viewport" content="width=device-width, initial-scale=1.0">` 并给 `<html>` 添加 `fm350-ui` 类。新页面不得移除或覆盖该初始化，也不得硬编码固定宽度导致横向溢出。
-- **断点**：沿用现有体系：`≤767px` 手机/窄屏主适配，`≤480px` 小屏微调，`≤359px` 极窄降级；短信页沿用 `≤820px` 单栏会话布局。修改时桌面端（`≥768px`）必须保持原有布局。
-- **触控命中**：移动端按钮/输入/选择器最小高度不低于 `40px`（主操作建议 `44px`），控件间距不小于 `8px`；禁止仅靠 hover 暴露关键操作。
-- **输入防缩放**：`≤767px` 的表单输入框字号必须为 `16px`，否则 iOS Safari 聚焦时会自动放大页面。
-- **安全区**：底部操作条、弹窗底部、页面根容器必须适配 `env(safe-area-inset-bottom)`，避免被手势条/悬浮条遮挡；有固定底部操作条时要给内容留出等价底部内边距。
-- **长内容与横向滚动**：卡片、KPI、徽章、地址/IMEI 等长值允许换行（`overflow-wrap: anywhere` / `word-break: break-word`）；仅宽表格使用外层容器 `overflow-x: auto` + `-webkit-overflow-scrolling: touch`，禁止让整个页面横向滚动。
-- **移动端弹窗**：`≤767px` 的危险确认框与配置弹窗采用底部面板或满宽卡片，按钮纵向满宽（主确认在上/取消在下或 `column-reverse`），并适配 `safe-area-inset-bottom`；弹窗内容过长时自身纵向滚动（`max-height: 85dvh`）。
-- **短信页**：保留 IM 双栏（桌面）/单栏切换（≤820px）、空态、输入区禁用联动与底部操作条隐藏逻辑；改 `sms.css` 后同步递增 `SMS_CSS_VERSION`。
-
-## 二、推送前脱敏检查规则
-
-每次执行 git push 前（包括推送功能分支、更新已有分支、推送标签或 force-push），必须先完成脱敏检查。此规则适用于人工维护者与所有 AI 编程代理，不得因改动规模小、仅修改文档、使用自动化工具或紧急修复而跳过。
-
-### 检查范围
-
-检查本次准备推送的全部提交差异，而不只是最后一次提交；同时检查暂存区、未暂存改动及新加入的文件。
-
-检查源码、配置文件、脚本、工作流、文档、测试样例、日志、构建产物和提交说明中的敏感信息。
-
-重点排查：API Key、Access Token、密码、私钥/证书私钥、Cookie、Session、Authorization 请求头、数据库连接凭据、云服务密钥、Webhook/机器人令牌，以及真实用户的手机号、邮箱、公网 IP、设备标识和其他不应公开的个人或环境信息。
-
-不得因内容位于示例、注释、测试数据或日志中就默认其安全；确认是公开且不可用于认证的示例值后，才可保留。
-
-### 必须执行的脱敏流程
-
-确认本次推送目标分支及其远端基准，审查从该基准到待推送 HEAD 的全部提交差异，并检查工作区与暂存区。
-
-使用 Gitleaks 等凭据扫描工具检查工作区和待推送提交历史；扫描工具不可用时，必须进行等效的人工与文本模式检查，并在推送前明确记录这一限制。
-
-对发现的真实凭据或隐私数据，先从待提交内容中移除，改用环境变量、运行时配置、LuCI/UCI 配置项或明确的占位符（例如 YOUR_API_TOKEN）。不得把真实值仅做部分遮挡后继续提交。
-
-复查修改后的完整差异，确认没有在其他文件、注释、日志、测试样例、构建产物或提交信息中留下副本；重新执行扫描，直到没有未处理的有效发现。
-
-检查通过后才允许推送。若凭据已经进入 Git 历史、日志、Release 或其他公开位置，应立即轮换/吊销该凭据；仅从当前文件删除并不能消除泄露风险。
-
-### 阻断条件与例外
-
-发现疑似真实凭据、个人隐私或无法确认是否敏感的数据时，一律暂停推送，先核实并处理，不得自行判定为误报后放行。
-
-扫描误报只有在确认其为无效凭据或公开示例后才可排除；排除范围必须精确到具体规则/指纹，并说明原因，禁止通过关闭整个规则、忽略整个目录或大范围白名单规避检查。
-
-不得为了通过扫描而破坏功能、篡改真实配置语义或把敏感值转移到另一个仍会提交/公开的位置。
-
-脱敏检查是每次推送前的必经步骤；上一次检查通过不代表本次推送可以跳过。
-
-## 三、Rust/Tokio 后端健康规则
-
-`rust/` 是 Tokio 多线程运行时的常驻守护进程 `fm350d`。每次优化或更新都必须保证它是真正的异步实现，不允许“名义上 async、实际在 reactor 线程上阻塞”。
-
-### 必须守住的不变量
-
-- **测试全绿**：改动 `rust/` 后执行 `cargo test --locked --manifest-path rust/Cargo.toml`，0 失败。当前基线为 331 项通过；新增逻辑必须补单测，不得只靠手工验证。
-- **零告警**：`cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings` 必须通过。确需抑制告警只允许精确到具体规则并写明理由，禁止整模块关闭。
-- **格式化**：本仓库已启用 `cargo fmt --manifest-path rust/Cargo.toml --check` 门禁，提交前必须通过。
-- **async 路径不得阻塞**：`async fn` 内禁止 `std::process::Command`、`std::fs::*`、`std::net::TcpStream`、`std::thread::sleep` 等同步/阻塞 API；确需同步依赖（`uci`、`/sys`、串口枚举等）时必须整段包进 `tokio::task::spawn_blocking` 并注释原因。
-- **锁的选择**：跨 `await` 持锁必须用 `tokio::sync::Mutex`；`std::sync::Mutex` 只允许“无 `await`、临界区仅内存操作”的短临界区，不得把阻塞 IO 放进锁内。
-- **AT 通道串行语义不得破坏**：AT 队列是单通道互斥，任何时刻只允许一条命令在途；短信/拨号等占线事务不得被其它命令插队。AT 命令集全部沿用 FM350 自身命令手册，禁止照搬 `luci-app-mt5700` 的命令或协议语义。
-- **无模组快速路径不得回归**：守护进程检测到无模组（`ModemPresence::Absent` / `PortMismatch`）时应进入待机：跳过拨号、路由守卫、自愈巡检与 SSH 转发轮询，仅保留热插拔唤醒；通过 `/tmp/fm350-modem-absent` 让 rpcd ucode 对状态/网络请求直接合成只读快照、其余依赖 AT 的请求快速失败。不要在无模组时恢复阻塞式 AT 轮询或反复扫描宿主网卡。
-- **缓存与热插拔一致性**：写请求与 USB/串口热插拔必须使 `state_cache` 对应键失效，并阻止在途旧结果回填；新增读接口接入缓存/预热时必须明确 TTL、single-flight 与失效路径。
-- **任务生命周期**：新增或修改 `tokio::spawn` 时必须写清：谁取消它、退出后谁 `await`、失败是否被吞掉。禁止无人持有 `JoinHandle` 且无取消信号的常驻任务。
-- **启动与关闭路径**：保持 `main.rs` 的启动顺序与信号关闭流程；退出时先广播取消信号，再在限定时间内 `await` 后台任务收尾并记录日志，不得把阻塞调用塞回启动路径或删掉收尾逻辑。
-- **rpcd ucode 代理边界**：当前 `root/usr/share/rpcd/ucode/fm350.uc` 通过 `timeout + nc` 桥接 `fm350d` 本地 TCP API，并带有 `/tmp/fm350-modem-absent` 快速路径；不要盲目照搬“仅允许 ubus”的规则。如需替换传输，先补兼容方案与完整回归测试，且无模组快速失败必须保留。修改该文件后执行 `ucode -c -s root/usr/share/rpcd/ucode/fm350.uc`（设备 ucode 不支持 `-c` 时至少 `ucode -s`）。
-- **Rust 版本自报**：Rust 后端版本来源为 `rust/Cargo.toml` 的 `version`，必须与 `Makefile` 的 `PKG_VERSION` 保持一致；不要在代码里新增写死的分叉版本常量。
-
-### 复核命令
+### 本地门禁命令
 
 ```sh
+export PATH="$HOME/.cargo/bin:$PATH"   # 视本机 Rust 安装位置而定
 cargo fmt --manifest-path rust/Cargo.toml --check
 cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
-cargo test --locked --manifest-path rust/Cargo.toml
-node scripts/test_network.js
+cargo test --locked --manifest-path rust/Cargo.toml   # 当前基线 335 项通过
+node scripts/test_network.js                          # 当前 85 项通过
 ```
 
-改动前端 JS 后还应按 CI 方式用 `vm.compileFunction` 编译检查 `htdocs/luci-static/resources/view/fm350/*.js` 与 `htdocs/luci-static/resources/fm350/*.js`。
+- 改动前端 JS 后，用 Node `vm.compileFunction` 编译检查 `htdocs/**/*.js`（LuCI 视图允许顶层 `return`，不能用 `node --check` 判脚本语法）。
+- 改动 `root/usr/share/rpcd/ucode/fm350.uc` 后执行 `ucode -s root/usr/share/rpcd/ucode/fm350.uc`（设备 ucode 不一定支持 `-c`）。
+- `rust/Cargo.toml` 已对 `serialport` 关闭默认 feature（不使用 libudev 端口枚举，端口由 `at::port` 扫描 sysfs）；CI 仍保留 `pkg-config libudev-dev` 安装步骤作为兼容保险，本地缺它通常不影响测试。
+- Rust 发布档交叉编译走 `rust-lld` 静态链接 `aarch64-unknown-linux-musl`；`scripts/build-release.sh` 只在 CI/Linux 上运行，需要两个 ImmortalWrt SDK：`snapshots/targets/mediatek/filogic`（apk）与 `24.10.3/targets/mediatek/filogic`（ipk）。
+- `rust/target/`、`dist-release/` 不入库。
 
-## 四、第三方依赖、资产与安全边界
+### CI 与 Release 实际流程
 
-- 项目自有代码采用 `GPL-3.0-only`；这不改变任何第三方依赖、固件文件、插画素材或图标各自的许可证与权利归属。
-- 新增、删除、升级或替换 Cargo 依赖时，必须同步审查 `rust/Cargo.toml`、`rust/Cargo.lock` 与上游许可证文件及兼容性；当前仓库未配置 `deny.toml`/cargo-deny 门禁，若引入务必把许可证审计纳入 CI 并在 PR 说明中记录结论，不得用未知许可证或未核实来源的 crate 发版。
-- 固件文件、`docs/` 下的厂商资料与参考内容、`htdocs/luci-static/resources/fm350/bg/*.webp` 背景素材及 `mascot.png` 不属于本仓库许可证可重新授权的范围；不得擅自替换、移除声明或改归权利人。新增第三方素材必须同时记录来源与许可证/授权状态。
-- `keys/` 只允许提交公开验证材料；**私钥、APK 签名私钥与发布令牌严禁入库**，签名私钥只能存放在 GitHub Actions Secret 中（参见 `CHANGELOG.md` 固定签名密钥说明），CI 产物与配置不得回显密钥内容。
-- 任何本地配置、日志、测试夹具或示例中不得出现真实用户手机号、邮箱、公网 IP、IMEI/设备标识或可认证凭据。
+- **`.github/workflows/ci.yml`**
+  - `static-checks`：LF/CR 检查；GitHub Actions 运行时必须是 Node.js 24；`root/**/*.json` 可解析；前端 JS `vm.compileFunction` 语法；`node scripts/test_network.js`；`root/etc/init.d/*` 与 `scripts/*.{sh,py,js}` 语法及 `100755` 可执行位；`Makefile` 的 `PKG_VERSION/PKG_RELEASE` 与 `CHANGELOG.md` 顶部版本一致；IMEI 安全不变式（见 §4）。
+  - `rust-tests`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --locked`、`aarch64-unknown-linux-musl` release 交叉编译校验。
+  - 同一分支新推送会取消旧运行（`cancel-in-progress: true`）。
+- **`.github/workflows/release.yml`**（tag `v*` 或手动 `workflow_dispatch`，输入 `version` 可选）
+  - 校验发布版本与 `PKG_VERSION` 一致、`CHANGELOG.md` 存在 `## <PKG_VERSION>-r<PKG_RELEASE>` 段落。
+  - 以两份 SDK 的 `sha256sums` 联合哈希作为 OpenWrt SDK 缓存键，`actions/cache/restore@v6` / `save@v6` 缓存 `FM350_CACHE_DIR/sdk`；Rust 编译缓存由 `actions-rust-lang/setup-rust-toolchain@v2` 的 `cache: true` 负责。
+  - `build-release.sh` 用固定私钥签名 apk（私钥来自 GitHub Secret `FM350_APK_SIGNING_KEY`，仓库仅保存公钥 `keys/fm350-package-signing.pem`）；缓存保存前与脚本退出 trap 都会清理 `private-key.pem` / `key-build*`。
+  - 产物：`luci-app-fm350-<ver>-r<rel>.apk`（SNAPSHOT）、`luci-app-fm350_<ver>-r<rel>_aarch64_cortex-a53.ipk`（24.10.3）、`SHA256SUMS`、`openwrt-sdk-build.pem`；同一 Release tag（如 `v1.2.0`）下会清理旧 `rN` 资产，只保留最新 Release 包。
+- **Actions 版本约束**：所有 action 必须使用 Node.js 24 原生版本：`actions/checkout@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8`、`actions/cache/restore@v6` / `actions/cache/save@v6`、`actions-rust-lang/setup-rust-toolchain@v2`。禁止回退到任何 Node 20 版本（`static-checks` 会拦截旧主版本）。
+- **版本同步**：任何进入 `main` 的运行时/界面/构建改动需提升 `Makefile` 的 `PKG_RELEASE`，在 `CHANGELOG.md` 顶部新增 `## <PKG_VERSION>-r<PKG_RELEASE> (日期)` 段落，并同步 `compat.js` 的 `MT5700_UI_VERSION = '<PKG_VERSION>-r<PKG_RELEASE>'`。仅改 `AGENTS.md` 等纯维护文档可豁免版本提升，但不要破坏 CI 现有版本一致性检查。
 
-## 五、时间口径与前端时间展示
+## 3. 运行时架构与后端不变量
 
-本仓库内置独立权威 NTP/时间同步模块 `rust/src/nettime.rs`（NTP v4 客户端，NTP 优先、失败回退设备时钟）：
+### 执行模型（当前实际实现）
 
-- **入口**：后端墙上时间统一调用 `crate::nettime::now_ms()` / `now_ts()` / `now_local_string()`；状态查询走 `nettime::status(&cfg)` / `/api/time`；手动同步走 `/api/time/sync`。禁止在业务代码里裸调 `SystemTime::now()` 或 `libc::time()`（`nettime.rs` 内部除外）。
-- **配置**：UCI `ntp_enable`（默认 1）、`ntp_servers`（默认 `ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com`）、`ntp_sync_interval`（60-86400 秒，默认 1800）；daemon 启动后台 task 立即同步一次并按周期校准，通过 shutdown watch 退出，不占 AT 口、不阻塞巡检。
-- **回退语义**：从未同步/同步失败时 `source="device"`、`synced=false`，业务时间回退设备时钟；曾成功后保留上次偏移量，失败只记录 `lastError`，超过两个周期标 `stale`。短信发件归档在已同步时写 `time_approx=false`，未同步或历史记录仍为 `true`。
-- **间隔与超时**：超时、节流、速率、租约、AT 看门狗等耗时测量一律用 `Instant` / `tokio::time::Instant` / 前端 `performance.now()`，禁止用墙上时间相减（NTP 校时会跳变）。
-- **展示时区**：插件默认显示北京时间（`Asia/Shanghai`，UTC+8）；后端读取系统 `system.@system[0].zonename` / `timezone`，非 UTC 时优先系统时区，未配置或仍为 OpenWrt 默认 UTC 时回退北京时间。`/api/time` 暴露 `timezone`、`timezoneSource`、`utcOffsetMinutes`、`nowLocal`；设置页用 `Intl` 按该 IANA 时区格式化并以后端偏移兜底，状态中标注「系统时区 / 默认北京时间」。后端 `now_local_string()` 同样遵循该时区口径。
-- **前端展示**：只格式化后端返回的 epoch/原始时间文本；无法解析时显示占位（如「时间未知」），**禁止无参 `new Date()` 兜底伪造当前时间**（见 `fm350/parse.js` 与设置页 `fmtBackendTime(ms, t)`）。
-- 修改时间解析、NTP 配置或展示链路后，复跑 `cargo test`、`node scripts/test_network.js` 与相关前端语法检查；测试覆盖回退、坏包拒收、偏移计算与本地 UDP 端到端，不要在代码或日志里泄露设备时间以外的隐私信息。
+- `fm350d` 是**单一静态二进制**，lib 与 bin 共享实现；main 只转发到 `fm350d::cli::run()`。
+- Tokio 采用 **`current_thread` 单线程事件循环**（`rt::start` 手动构建，feature 仅启用 `rt/net/time/sync/io-util/signal`，不含 `rt-multi-thread`/`macros`）。事件循环只跑 RPC/API accept、报文读写、定时器、请求预算与轻量编排，**禁止在事件循环里直接阻塞**。
+- 业务层（`modem`/`net`/`sms`/各巡检器）目前保持同步实现，统一经 `rt::blocking_scope(...)`（内部 `tokio::task::spawn_blocking`）派发到阻塞池；`config::load()` 每次巡检也通过 `blocking_scope` 执行。不要把同步 IO/`Command`/`std::thread::sleep`/`TcpStream` 直接放进 `async fn` 或事件循环任务；必要的同步依赖包进 `blocking_scope`/`spawn_blocking` 并注释原因。
+- **AT 通道**：全进程只有一个专用 AT 工作线程（`at::worker`），串口由 `at::port` 独占打开并持久持有；业务与 API 通过 `AtHandle` 邮箱提交任务。AT 队列为 `at::queue::PriQueue`，`AtPriority` 从高到低为 Critical(P0) > High(P1) > Normal(P2) > Low(P3) > Background(P4)，同级 FIFO，等待过久会按 `AGING_TICK` 提升有效优先级（防饿死），每级有容量上限并快速失败；取消只对排队中任务有效，开始执行后的 AT 半双工会话绝不能被丢弃（否则后续问答错位）。禁止照搬 `luci-app-mt5700` 的命令或协议语义。
+- **请求超时预算对齐**：daemon `api::budget` 读类 `READ=10s`，`WRITE_PATHS` 中的写接口按 `at_timeout` 钳位到 `60..85s`；rpcd `fm350.uc` 读 `TMO_READ=12s` / 写 `TMO_WRITE=90s`；前端 `api.js` 读 30s / 写 95s。修改任一层必须保持 `daemon < rpcd < 前端`，已有单测守护读预算。
+- **任务生命周期与关闭**：`daemon::run` 通过 `watch` 关闭信号响应 SIGTERM/SIGINT；新增 `tokio::spawn` 必须明确谁取消、退出时谁等待收尾、失败如何记录。保持该关闭流程，不能把阻塞调用塞回启动路径或删除收尾逻辑。
+- **无模组快速路径**：`at::modem_presence` 识别 `Present` / `PortMismatch` / `Absent`；无模组时写 `/tmp/fm350-modem-absent`，跳过拨号、路由守卫、自愈巡检与 SSH 转发轮询，只保留热插拔唤醒；`fm350.uc` 命中该标记时对依赖 AT 的请求毫秒级失败。不要在无模组时恢复 AT 轮询或反复扫描网卡。
+- **状态缓存**：`state_cache.rs` 对 `status/info/signal/pdp/cell/lock/rat/imei/net` 提供 TTL、single-flight 和活跃键后台预热；写请求前后与热插拔必须 `invalidate_all`，并用 `epoch` 阻止在途旧结果回填；`/api/ports`、`/api/events`、`/api/ping` 不缓存。新增读缓存需明确 TTL、活跃窗口、失效路径。
+- **AT 端口探测**：配置值优先使用 sysfs 稳定路径（如 `usb-usb2-2-1:1.6`），`at::port` 扫描 `/sys/class/tty` + `/dev` 生成候选并按 current → `at_ok == Some(true)` → likely FM350 → 名称排序；`probe=1` 时并行探测，只对 likely FM350 的**非当前口**发 `\rAT\r` 判断 `at_ok`，当前 daemon 独占持有的口标记“当前配置端口（占用中）”而不探测；`ports.p` 有缓存。前端标签语义为 `★ ttyUSB3 · 接口 1.6 · 当前使用` / `ttyUSB0 · 接口 1.2 · 未应答 AT`。
+- **rpcd ucode 边界**：`fm350.uc` 是薄代理：按 `api_port` 读 `/proc/net/tcp` 预检监听，`timeout + nc` 连接 `127.0.0.1:<port>` 发送一行 JSON、读回一行 JSON；不依赖 ucode `json` 模块（响应原样放入 `raw`，前端 `JSON.parse`）。保留：0600 临时文件、`_rid` 白名单、15s 后端熔断标记、6s 读缓存、无模组快速失败、带参方法必须声明 `args`（字符串类型，`items/all` 等例外按现有约定）。不要盲目改成阻塞更久的同步调用。
+- **进程与配置**：`/etc/init.d/fm350d` 用 procd 拉起 `fm350d daemon`；`stop_service` **不得**执行 `hangup`（否则会持久化删除 `network.fm350/fm350v6`），显式断链只走 `fm350d hangup`/LuCI/API；卸载清理由 Makefile `prerm` 负责。UCI 默认值集中在 `config.rs` 的 `impl Default`，`root/etc/config/fm350` 与之保持语义一致。
+
+### 时间、网络与安全约束
+
+- **权威时间**：业务墙上时间统一走 `crate::nettime::now_ms()` / `now_ts()` / `now_local_string()`；配置 `ntp_enable`、`ntp_servers`（默认 `ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com`，最多 8 个）、`ntp_sync_interval`（60–86400s）；NTP 失败如实 `source="device"`/`synced=false`，曾成功则保留偏移并标 stale。业务代码禁止裸调 `SystemTime::now()`/`libc::time()`（`nettime.rs` 内部除外）；耗时统一用 `Instant`/`tokio::time::Instant`/`performance.now()`。
+- **时间展示**：默认 `Asia/Shanghai`，优先系统 `system.@system[0].zonename/timezone`，OpenWrt 默认 UTC 时回退北京时间；后端 `/api/time` 暴露时区字段。前端只格式化后端时间或明确已知时间，禁止无参 `new Date()` 伪造当前时间。
+- **DNS 与 IPv6**：`dns_force=1` 时把 `dns4_*`/`dns6_*` 写入 `network.<iface>.dns` 与 IPv6 子接口并 `peerdns=0`；同时把受管 IPv6 DNS 合并写入 `dhcp.lan.dns`（强制值优先，保留其他 LAN DNS 条目；首次写入前备份到 `/etc/fm350-lan-dns.bak`），重载时**优先 `odhcpd`，未运行时兜底 `dnsmasq`**；关闭强制 DNS 或 IPv6 时回滚并删除备份。IPv6 默认 `v6_mode=dhcpv6`（odhcp6c + extendprefix），不要破坏双栈独立探测/恢复（v6 单栈故障不触发整体重拨）。
+- **IMEI 安全不变式（CI 强制）**：只读路径 `AT+EGMREXT=0,7` 必须存在；写入必须有 `if !cfg.imei_write` 门禁和 `at/guard.rs::is_imei_write` 拦截；`root/etc/config/fm350` 必须保持 `option imei_write '0'`，前端写入需二次确认。默认配置与文案不得把写入描述成普通操作。
+- **密钥与隐私**：`keys/` 只允许公开验证材料；apk 签名私钥只能放 GitHub Secret `FM350_APK_SIGNING_KEY`，禁止入库或进入 Actions cache。任何源码、日志、测试夹具、示例、提交说明都不得出现真实用户手机号、邮箱、公网 IP、IMEI/设备标识或可认证凭据。
+
+## 4. 前端 LuCI 规范
+
+### 模块与缓存
+
+- `compat.js` 提供 `String.prototype.format` 兼容、`ensureMobile()` 幂等补齐 viewport 并给 `<html>` 加 `fm350-ui`，并把 `MT5700_UI_VERSION` 并入 `L.env.resource_version`；不要移除或覆盖这些初始化。
+- `api.js` 必须 `return baseclass.extend(...)` 导出一个 `L.Class` 子类（LuCI 模块加载器要求），不能直接 return 普通对象。统一通过 `rpc.declare({ object: 'luci.fm350' / 'luci.fm350.sms', ... })` 调用，`parseRaw` 兼容 `{ok,raw}`、ubus 错误数组与空响应；前端有 30s（读）/95s（写）超时护栏。
+- 静态资源被 uhttpd 长期缓存，修改样式或 JS 必须同步递增对应版本常量：
+
+| 资源 | 注入/声明位置 | 版本常量 |
+| --- | --- | --- |
+| `fm350/mt5700.css`、`global.css`、`css/dialog.css`、`css/vantage-compat.css` | `fm350/mt5700.js` | `MT5700_CSS_VERSION` / `GLOBAL_CSS_VERSION` / `DIALOG_CSS_VERSION` / `VANTAGE_COMPAT_CSS_VERSION` |
+| `fm350/at.css` | `fm350/ui.js` | `AT_CSS_VERSION` |
+| `fm350/css/fm350.css`、`css/dialog.css`、`css/mobile.css` | `fm350/api.js`（`injectAllCss`/`injectMobileCss`） | `FM350_CSS_VERSION` / `DIALOG_CSS_VERSION` / `MOBILE_CSS_VERSION` |
+| `fm350/css/sms.css`、`css/mobile.css` | `view/fm350/sms.js` | `SMS_CSS_VERSION` / `MOBILE_CSS_VERSION` |
+| 所有 JS 模块 | `compat.js` 注入 `resource_version` | `MT5700_UI_VERSION`（与 `PKG_VERSION-rPKG_RELEASE` 一致） |
+
+  `DIALOG_CSS_VERSION`（`api.js` 与 `mt5700.js` 两处）和 `MOBILE_CSS_VERSION`（`api.js` 与 `sms.js` 两处）必须各自保持一致；改对应文件时两处同时递增。只要改 JS 模块或发版就递增 `MT5700_UI_VERSION`。改 CSS 后先确认加载顺序：`at.css`/`mt5700.css` → `global.css` → 页面专用 → `mobile.css` 修订层最后。
+
+### 响应式、提示与近期约定
+
+- **移动端**：沿用断点 `≤767px` 主适配、`≤480px` 小屏、`≤359px` 极窄；短信页 `≤820px` 单栏 IM。可交互控件触控高度不低于 40px（主操作建议 44px），间距≥8px；`≤767px` 输入框字号 16px 防 iOS 缩放；底部固定操作条必须适配 `safe-area-inset-bottom` 并给内容留出底部空间；禁止页面横向溢出（长值 `overflow-wrap:anywhere`，仅宽表格用局部 `overflow-x:auto`）。改完用 390×844 等手机视口实际验证横向溢出为 0，桌面端（≥768px）保持原布局。
+- **全站小提示**：`api.js` 的 `startHints/scanHints/enhanceHint` 会接管 `.cbi-value-description`、`.cbi-map-descr`、`.cbi-section-descr`：默认折叠为单行（仅在内容确实溢出时显示 ⓘ），点击右侧 `.fm350-hint-toggle` 原地展开/收起，MutationObserver 处理异步/隐藏 depends 项，ResizeObserver 重测宽度；`mobile.css` 隐藏 Vantage 自带 `.vt-help`/`.vt-help-pop`。新增说明直接使用这些标准 class 即可，不要手写 `.vt-help` 浮层或依赖主题异步帮助脚本；提示文案要完整，避免被截断后无展开入口。
+- **CBI DynamicList 陷阱（NTP 服务器列表）**：`settings.js` 中 `ntp_servers` 用 `form.DynamicList`，`cfgvalue` 返回字符串数组，`write` 去重/限 8 项后 `uci.set` 逗号串。LuCI 把 `validate` 挂到列表容器 `div` 上，触发时传入的 `value` 恒为空串；`validate` 必须在该情况下通过 `this.getUIElement(section_id).getValue()` 读取完整数组，只有新增单行输入框的即时校验才收到字符串并应拒绝空白/逗号。回归验证：添加/删除通过触摸 `×`、非法格式拦截、保存并应用回写 UCI。
+- **AT 端口选择前端**：`settings.js` 的选项 value 使用稳定路径；后台 `api.ports('1')` 自动探测并刷新下拉，刷新时必须定位真实 `<select>`（优先 `document.getElementById('widget.cbid.fm350.main.at_port')`，找不到再从 widget 容器找 `select`），**不能**把 `<option>` 写进 `ui.Select.node` 外层容器（会导致下拉框消失）；异步回调捕获当前选项引用，避免被后续表单选项覆盖。首屏仍用 `probe=0` 秒开，render 后延迟后台 probe。
+- **解析回归**：`scripts/test_network.js` 通过 `function fmtNum` 到 `function parseEmmchlock` 的文本锚点抽取 `network.js` 纯函数并与内嵌 Rust 等价实现逐项对拍；改动该区段时不要破坏锚点，并同步更新测试。
+- 其余注意：移动端弹窗在 `css/dialog.css` 统一；短信页有独立 `sms.css` 与 `MOBILE_CSS_VERSION`；所有页面公共能力放 `api.js`/`compat.js`/`ui.js`，不要依赖某页偶然加载的模块；不要改作者标识与版权声明。
+
+## 5. 提交、推送与脱敏
+
+每次 push（含分支、标签、force-push）前必须检查待推送范围：远端基准到 HEAD 的全部提交差异 + 暂存区 + 未暂存改动 + 新文件；重点排查 API Key、Token、密码、私钥、Cookie、Authorization、云服务密钥、Webhook、真实手机号/邮箱/公网 IP/IMEI/设备标识。发现真实凭据或隐私数据必须先从待提交内容移除并改用环境变量/UCI/占位符（如 `YOUR_API_TOKEN`），不得只做局部遮挡；若已进入公开历史/Release，应轮换/吊销凭据。工具扫描不可用时执行等效人工与文本检查并在推送前记录限制；误报排除必须精确到具体规则/指纹，禁止关闭整条规则或大范围白名单。Token 仅通过环境变量或一次性凭据助手传给 git/API，禁止写入仓库、`.git/config` 或日志。提交前同时执行 `git diff --check`、相应语言门禁测试与前端语法检查；提交者与作者信息保持为项目维护者身份，不改写历史中的作者署名。
