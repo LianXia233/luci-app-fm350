@@ -41,8 +41,8 @@ var OBJ_SMS = 'luci.fm350.sms';
 /* 静态样式缓存版本戳：uhttpd 对静态资源长期缓存，改样式必须同步递增。 */
 var FM350_CSS_VERSION = '1.0.0';
 var DIALOG_CSS_VERSION = '1.0.0';
-var CONTROLS_CSS_VERSION = '1.0.0';
-var MOBILE_CSS_VERSION = '1.0.8';
+var CONTROLS_CSS_VERSION = '1.0.1';
+var MOBILE_CSS_VERSION = '1.0.9';
 
 function cssLinkReady(link) {
 	if (!link) return Promise.resolve();

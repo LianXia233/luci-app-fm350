@@ -1019,35 +1019,43 @@ html.fm350-ui .fm350-hint-toggle[aria-expanded="true"] {
 	}
 }
 
-/* NTP / DNS 动态列表输入（服务设置页，样式对齐 LuCI DynamicList） */
+/* NTP / DNS 动态列表输入（服务设置页，与同页 360px 输入框完全对齐） */
 html.fm350-ui .fm350-service-page .cbi-dynlist {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
 	width: 100%;
-	max-width: 100%;
+	max-width: 360px;
 	box-sizing: border-box;
 }
 html.fm350-ui .fm350-service-page .cbi-dynlist > .item {
 	position: relative;
 	display: flex;
 	align-items: center;
-	min-height: 46px;
+	width: 100%;
+	max-width: 100%;
+	min-height: 40px;
 	margin: 0 !important;
-	padding: 0 46px 0 14px;
-	border: 1px solid #d7dce3;
-	border-radius: 10px;
-	background: #fff;
-	box-shadow: none !important;
+	padding: 0 42px 0 13px;
+	border: 1px solid rgba(203, 213, 225, .95);
+	border-radius: 12px;
+	background: rgba(255, 255, 255, .92);
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .03) !important;
 	box-sizing: border-box;
-	font-size: 15px;
-	color: #111827;
+	font-size: .875rem;
+	font-weight: 500;
+	color: #1e293b;
+	transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease;
+}
+html.fm350-ui .fm350-service-page .cbi-dynlist > .item:hover {
+	border-color: rgba(37, 99, 235, .35);
+	background: #ffffff;
 }
 html.fm350-ui .fm350-service-page .cbi-dynlist > .item > span {
 	flex: 1 1 auto;
 	min-width: 0;
-	padding: 10px 0;
-	line-height: 1.4;
+	padding: 8px 0;
+	line-height: 1.45;
 	overflow-wrap: anywhere;
 	word-break: break-word;
 }
@@ -1057,89 +1065,103 @@ html.fm350-ui .fm350-service-page .cbi-dynlist > .item::after {
 	top: 0;
 	right: 0;
 	bottom: 0;
-	width: 44px;
+	width: 42px;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	border-left: 1px solid #d7dce3;
-	border-radius: 0 9px 9px 0;
-	background: #f3f4f6;
-	color: #64748b;
-	font-size: 22px;
+	border-left: 1px solid rgba(226, 232, 240, .92);
+	border-radius: 0 11px 11px 0;
+	background: rgba(248, 250, 252, .72);
+	color: #94a3b8;
+	font-size: 20px;
 	line-height: 1;
+	transition: background-color .18s ease, color .18s ease;
+}
+html.fm350-ui .fm350-service-page .cbi-dynlist > .item:hover::after {
+	background: rgba(239, 68, 68, .08);
+	color: #dc2626;
 }
 html.fm350-ui .fm350-service-page .cbi-dynlist > .add-item {
 	display: flex;
 	align-items: stretch;
 	width: 100%;
+	max-width: 100%;
 	margin: 0 !important;
 	padding: 0;
 	gap: 0;
 }
 html.fm350-ui .fm350-service-page .cbi-dynlist > .add-item > input[type="text"] {
-	flex: 1 1 auto;
-	min-width: 0;
-	min-height: 46px;
+	flex: 1 1 0 !important;
+	width: auto !important;
+	max-width: none !important;
+	min-width: 0 !important;
+	min-height: 40px;
 	margin: 0 !important;
-	padding: 0 14px !important;
-	border: 1px solid #d7dce3;
-	border-right: 0;
-	border-radius: 10px 0 0 10px !important;
-	background: #fff;
-	color: #111827;
-	font-size: 16px !important;
+	padding: 8px 13px !important;
+	border: 1px solid rgba(203, 213, 225, .95) !important;
+	border-right: 0 !important;
+	border-radius: 12px 0 0 12px !important;
+	background: rgba(255, 255, 255, .92) !important;
+	color: #1e293b !important;
+	font-size: .875rem !important;
+	font-weight: 500 !important;
+	line-height: 1.45;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .03) !important;
 	box-sizing: border-box;
 }
+html.fm350-ui .fm350-service-page .cbi-dynlist > .add-item > input[type="text"]:focus {
+	border-color: #2563eb !important;
+	background: #ffffff !important;
+	box-shadow: 0 0 0 3px rgba(37, 99, 235, .16) !important;
+}
 html.fm350-ui .fm350-service-page .cbi-dynlist > .add-item > .cbi-button-add {
-	flex: 0 0 46px;
-	width: 46px;
-	min-height: 46px;
+	flex: 0 0 42px;
+	width: 42px;
+	max-width: none;
+	min-height: 40px;
 	margin: 0 !important;
-	padding: 0;
+	padding: 0 !important;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	border: 1px solid #d7dce3;
-	border-radius: 0 10px 10px 0 !important;
-	background: #f3f4f6;
-	color: #111827;
-	font-size: 22px;
+	border: 1px solid rgba(203, 213, 225, .95) !important;
+	border-radius: 0 12px 12px 0 !important;
+	background: rgba(248, 250, 252, .85) !important;
+	color: #64748b !important;
+	font-size: 20px !important;
+	font-weight: 500 !important;
 	line-height: 1;
+	box-shadow: none !important;
 	cursor: pointer;
 	box-sizing: border-box;
+	transition: background-color .18s ease, color .18s ease, border-color .18s ease;
+}
+html.fm350-ui .fm350-service-page .cbi-dynlist > .add-item > .cbi-button-add:hover {
+	background: rgba(37, 99, 235, .08) !important;
+	border-color: rgba(37, 99, 235, .35) !important;
+	color: #2563eb !important;
+}
+@media (min-width: 768px) {
+	html.fm350-ui .fm350-service-page .cbi-dynlist > .item:hover {
+		border-color: rgba(37, 99, 235, .45);
+		box-shadow: 0 4px 12px -6px rgba(37, 99, 235, .28) !important;
+	}
+}
+@media (max-width: 767px) {
+	html.fm350-ui .fm350-service-page .cbi-dynlist {
+		max-width: 100%;
+		gap: 7px;
+	}
+	html.fm350-ui .fm350-service-page .cbi-dynlist > .item,
+	html.fm350-ui .fm350-service-page .cbi-dynlist > .add-item > input[type="text"],
+	html.fm350-ui .fm350-service-page .cbi-dynlist > .add-item > .cbi-button-add {
+		min-height: 42px;
+	}
+	html.fm350-ui .fm350-service-page .cbi-dynlist > .add-item > input[type="text"] {
+		font-size: 16px !important;
+	}
 }
 
-/* NTP 服务器多行输入与同步状态（服务设置页） */
-html.fm350-ui :is(.fm350-dial-page, .fm350-service-page) .cbi-value-field textarea {
-	min-height: 108px;
-	height: auto;
-	line-height: 1.6 !important;
-	padding: 10px 12px !important;
-	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
-	resize: vertical;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-}
-html.fm350-ui .fm350-service-page .fm350-ntp-status {
-	display: block !important;
-	width: 100%;
-	max-width: 100%;
-	box-sizing: border-box;
-	white-space: normal !important;
-	overflow-wrap: anywhere;
-	word-break: break-word;
-	line-height: 1.65 !important;
-}
-html.fm350-ui .fm350-service-page .fm350-ntp-line {
-	font-size: 0.79rem;
-	line-height: 1.6;
-	overflow-wrap: anywhere;
-}
-html.fm350-ui .fm350-service-page .fm350-hold-badge {
-	white-space: normal !important;
-	max-width: 100%;
-	overflow-wrap: anywhere;
-}
 
 /* 服务设置 / 拨号页表单：说明完整显示，避免长提示被裁切 */
 html.fm350-ui :is(.fm350-dial-page, .fm350-service-page) .cbi-value-description,

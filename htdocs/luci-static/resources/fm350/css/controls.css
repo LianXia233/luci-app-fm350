@@ -360,8 +360,8 @@ body.fm350-legacy input[type="checkbox"]:checked {
 body.fm350-legacy input[type="checkbox"]::before {
 	content: "" !important;
 	display: block !important;
-	width: 9px !important;
-	height: 5px !important;
+	width: 5px !important;
+	height: 9px !important;
 	margin: 0 !important;
 	border: solid #ffffff !important;
 	border-width: 0 2px 2px 0 !important;
@@ -374,20 +374,34 @@ body.fm350-legacy input[type="checkbox"]:checked::before {
 	opacity: 1 !important;
 }
 
-/* 动态列表（NTP/DNS）保持矩形拼接，仅统一边框与高度 */
+/* 动态列表（NTP/DNS）与同页输入框共用高度、圆角与边框，桌面端对齐 360px 列宽 */
+body.fm350-legacy .cbi-dynlist {
+	width: 100%;
+	max-width: 360px;
+}
 body.fm350-legacy .cbi-dynlist .cbi-button-add {
-	min-height: 46px !important;
-	width: 46px !important;
+	min-height: 40px !important;
+	height: auto !important;
+	width: 42px !important;
 	padding: 0 !important;
 	border: 1px solid var(--fm-ctl-border) !important;
-	border-radius: 0 10px 10px 0 !important;
-	background: #f3f4f6 !important;
-	color: #1e293b !important;
-	font-size: 22px !important;
+	border-radius: 0 12px 12px 0 !important;
+	background: rgba(248, 250, 252, .85) !important;
+	color: #64748b !important;
+	font-size: 20px !important;
+	font-weight: 500 !important;
 	box-shadow: none !important;
 }
+body.fm350-legacy .cbi-dynlist .cbi-button-add:hover {
+	background: rgba(37, 99, 235, .08) !important;
+	border-color: rgba(37, 99, 235, .35) !important;
+	color: #2563eb !important;
+}
 body.fm350-legacy .cbi-dynlist > .add-item > input[type="text"] {
-	border-radius: 10px 0 0 10px !important;
+	flex: 1 1 0 !important;
+	width: auto !important;
+	max-width: none !important;
+	border-radius: 12px 0 0 12px !important;
 	border-right: 0 !important;
 }
 
