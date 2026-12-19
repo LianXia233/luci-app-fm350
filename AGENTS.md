@@ -39,7 +39,7 @@ node scripts/test_network.js                          # 当前 85 项通过
 ### CI 与 Release 实际流程
 
 - **`.github/workflows/ci.yml`**
-  - `static-checks`：LF/CR 检查；GitHub Actions 运行时必须是 Node.js 24；`root/**/*.json` 可解析；前端 JS `vm.compileFunction` 语法；`node scripts/test_network.js`；`root/etc/init.d/*` 与 `scripts/*.{sh,py,js}` 语法及 `100755` 可执行位；`Makefile` 的 `PKG_VERSION/PKG_RELEASE` 与 `CHANGELOG.md` 顶部版本一致；IMEI 安全不变式（见 §4）。
+  - `static-checks`：LF/CR 检查；GitHub Actions 运行时必须是 Node.js 24；`root/**/*.json` 可解析；前端 JS `vm.compileFunction` 语法；`node scripts/test_network.js`；`root/etc/init.d/*` 与 `scripts/*.{sh,py,js}` 语法及 `100755` 可执行位；`Makefile` 的 `PKG_VERSION/PKG_RELEASE` 与 `CHANGELOG.md` 顶部版本一致；IMEI 安全不变式（见 §3）。
   - `rust-tests`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --locked`、`aarch64-unknown-linux-musl` release 交叉编译校验。
   - 同一分支新推送会取消旧运行（`cancel-in-progress: true`）。
 - **`.github/workflows/release.yml`**（tag `v*` 或手动 `workflow_dispatch`，输入 `version` 可选）
@@ -62,7 +62,7 @@ node scripts/test_network.js                          # 当前 85 项通过
 - **任务生命周期与关闭**：`daemon::run` 通过 `watch` 关闭信号响应 SIGTERM/SIGINT；新增 `tokio::spawn` 必须明确谁取消、退出时谁等待收尾、失败如何记录。保持该关闭流程，不能把阻塞调用塞回启动路径或删除收尾逻辑。
 - **无模组快速路径**：`at::modem_presence` 识别 `Present` / `PortMismatch` / `Absent`；无模组时写 `/tmp/fm350-modem-absent`，跳过拨号、路由守卫、自愈巡检与 SSH 转发轮询，只保留热插拔唤醒；`fm350.uc` 命中该标记时对依赖 AT 的请求毫秒级失败。不要在无模组时恢复 AT 轮询或反复扫描网卡。
 - **状态缓存**：`state_cache.rs` 对 `status/info/signal/pdp/cell/lock/rat/imei/net` 提供 TTL、single-flight 和活跃键后台预热；写请求前后与热插拔必须 `invalidate_all`，并用 `epoch` 阻止在途旧结果回填；`/api/ports`、`/api/events`、`/api/ping` 不缓存。新增读缓存需明确 TTL、活跃窗口、失效路径。
-- **AT 端口探测**：配置值优先使用 sysfs 稳定路径（如 `usb-usb2-2-1:1.6`），`at::port` 扫描 `/sys/class/tty` + `/dev` 生成候选并按 current → `at_ok == Some(true)` → likely FM350 → 名称排序；`probe=1` 时并行探测，只对 likely FM350 的**非当前口**发 `\rAT\r` 判断 `at_ok`，当前 daemon 独占持有的口标记“当前配置端口（占用中）”而不探测；`ports.p` 有缓存。前端标签语义为 `★ ttyUSB3 · 接口 1.6 · 当前使用` / `ttyUSB0 · 接口 1.2 · 未应答 AT`。
+- **AT 端口探测**：配置值优先使用 sysfs 稳定路径（如 `usb-usb2-2-1:1.6`），`at::port` 扫描 `/sys/class/tty` + `/dev` 生成候选并按 current → `at_ok == Some(true)` → likely FM350 → 名称排序；`probe=1` 时并行探测，只对 likely FM350 的**非当前口**发 `\rAT\r` 判断 `at_ok`，当前 daemon 独占持有的口标记“当前配置端口（占用中）”而不探测；`probe=1` 结果由 ucode 以 `ports.p` 键做 6s 读缓存（`probe=0` 走 `ports.np`）。前端标签语义为 `★ ttyUSB3 · 接口 1.6 · 当前使用` / `ttyUSB0 · 接口 1.2 · 未应答 AT`。
 - **rpcd ucode 边界**：`fm350.uc` 是薄代理：按 `api_port` 读 `/proc/net/tcp` 预检监听，`timeout + nc` 连接 `127.0.0.1:<port>` 发送一行 JSON、读回一行 JSON；不依赖 ucode `json` 模块（响应原样放入 `raw`，前端 `JSON.parse`）。保留：0600 临时文件、`_rid` 白名单、15s 后端熔断标记、6s 读缓存、无模组快速失败、带参方法必须声明 `args`（字符串类型，`items/all` 等例外按现有约定）。不要盲目改成阻塞更久的同步调用。
 - **进程与配置**：`/etc/init.d/fm350d` 用 procd 拉起 `fm350d daemon`；`stop_service` **不得**执行 `hangup`（否则会持久化删除 `network.fm350/fm350v6`），显式断链只走 `fm350d hangup`/LuCI/API；卸载清理由 Makefile `prerm` 负责。UCI 默认值集中在 `config.rs` 的 `impl Default`，`root/etc/config/fm350` 与之保持语义一致。
 
@@ -70,7 +70,7 @@ node scripts/test_network.js                          # 当前 85 项通过
 
 - **权威时间**：业务墙上时间统一走 `crate::nettime::now_ms()` / `now_ts()` / `now_local_string()`；配置 `ntp_enable`、`ntp_servers`（默认 `ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com`，最多 8 个）、`ntp_sync_interval`（60–86400s）；NTP 失败如实 `source="device"`/`synced=false`，曾成功则保留偏移并标 stale。业务代码禁止裸调 `SystemTime::now()`/`libc::time()`（`nettime.rs` 内部除外）；耗时统一用 `Instant`/`tokio::time::Instant`/`performance.now()`。
 - **时间展示**：默认 `Asia/Shanghai`，优先系统 `system.@system[0].zonename/timezone`，OpenWrt 默认 UTC 时回退北京时间；后端 `/api/time` 暴露时区字段。前端只格式化后端时间或明确已知时间，禁止无参 `new Date()` 伪造当前时间。
-- **DNS 与 IPv6**：`dns_force=1` 时把 `dns4_*`/`dns6_*` 写入 `network.<iface>.dns` 与 IPv6 子接口并 `peerdns=0`；同时把受管 IPv6 DNS 合并写入 `dhcp.lan.dns`（强制值优先，保留其他 LAN DNS 条目；首次写入前备份到 `/etc/fm350-lan-dns.bak`），重载时**优先 `odhcpd`，未运行时兜底 `dnsmasq`**；关闭强制 DNS 或 IPv6 时回滚并删除备份。IPv6 默认 `v6_mode=dhcpv6`（odhcp6c + extendprefix），不要破坏双栈独立探测/恢复（v6 单栈故障不触发整体重拨）。
+- **DNS 与 IPv6**：`dns_force=1` 时把 `dns4_*`/`dns6_*` 写入 `network.<iface>.dns` 与 IPv6 子接口并 `peerdns=0`；同时把受管 IPv6 DNS 合并写入 `dhcp.lan.dns`（强制值优先，保留其他 LAN DNS 条目；首次写入前备份到 `/etc/fm350-lan-dns.bak`），重载时**优先 `odhcpd`，未运行时兜底 `dnsmasq`**；关闭强制 DNS 或 IPv6 时回滚并删除备份。IPv6 默认 `v6_mode=dhcpv6`（netifd 拉起 odhcp6c，并在 `fm350v6` 接口写 `extendprefix=1`；插件侧 `extendprefix` 选项自 1.0.3 起已废弃、后端不再消费，仅兼容旧配置读取），不要破坏双栈独立探测/恢复（v6 单栈故障不触发整体重拨）。
 - **IMEI 安全不变式（CI 强制）**：只读路径 `AT+EGMREXT=0,7` 必须存在；写入必须有 `if !cfg.imei_write` 门禁和 `at/guard.rs::is_imei_write` 拦截；`root/etc/config/fm350` 必须保持 `option imei_write '0'`，前端写入需二次确认。默认配置与文案不得把写入描述成普通操作。
 - **密钥与隐私**：`keys/` 只允许公开验证材料；apk 签名私钥只能放 GitHub Secret `FM350_APK_SIGNING_KEY`，禁止入库或进入 Actions cache。任何源码、日志、测试夹具、示例、提交说明都不得出现真实用户手机号、邮箱、公网 IP、IMEI/设备标识或可认证凭据。
 
