@@ -113,6 +113,35 @@ pub fn same_servers(a: &[String], b: &[String]) -> bool {
     a.len() == b.len() && a.iter().all(|x| b.contains(x))
 }
 
+/// 下游（LAN）IPv6 DNS 通告值：强制 DNS 开启且存在受管 IPv6 时返回
+/// 强制 IPv6 列表；否则返回空（用于回滚/清理插件写入的通告值）。
+pub fn lan_dns6(cfg: &Config) -> Vec<String> {
+    forced_v6(cfg)
+}
+
+/// 选择负责 LAN IPv6 DNS 通告并需要重载的服务：
+/// **优先 odhcpd，odhcpd 未运行时兜底 dnsmasq**。
+/// 两者在 OpenWrt 上共用 `dhcp.lan.dns`（odhcpd 用于 RA RDNSS / DHCPv6，
+/// dnsmasq 用于 DHCPv6 option6:dns-server）。
+pub fn preferred_dhcp_server(odhcpd_running: bool, dnsmasq_running: bool) -> Option<&'static str> {
+    if odhcpd_running {
+        Some("odhcpd")
+    } else if dnsmasq_running {
+        Some("dnsmasq")
+    } else {
+        None
+    }
+}
+
+/// 合并 LAN 原有 DNS 列表与强制 IPv6 DNS：强制值在前（优先使用），
+/// 原有条目保留在后并去重。原列表为空时即强制值本身。
+pub fn merge_lan_dns(base: &[String], forced: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    all.extend(forced.iter().cloned());
+    all.extend(base.iter().cloned());
+    dedup(all)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +237,39 @@ mod tests {
             &["1.1.1.1".to_string()],
             &["1.1.1.1".to_string(), "2.2.2.2".to_string()]
         ));
+    }
+    #[test]
+    fn preferred_dhcp_prefers_odhcpd_and_falls_back_to_dnsmasq() {
+        assert_eq!(preferred_dhcp_server(true, true), Some("odhcpd"));
+        assert_eq!(preferred_dhcp_server(true, false), Some("odhcpd"));
+        assert_eq!(preferred_dhcp_server(false, true), Some("dnsmasq"));
+        assert_eq!(preferred_dhcp_server(false, false), None);
+    }
+
+    #[test]
+    fn lan_dns_merges_forced_first_and_dedups() {
+        let base = vec!["2001:db8::53".to_string(), "2402:4e00::".to_string()];
+        let forced = vec!["2402:4e00::".to_string(), "2400:3200::1".to_string()];
+        assert_eq!(
+            merge_lan_dns(&base, &forced),
+            vec![
+                "2402:4e00::".to_string(),
+                "2400:3200::1".to_string(),
+                "2001:db8::53".to_string()
+            ]
+        );
+        assert_eq!(merge_lan_dns(&[], &forced), forced);
+    }
+
+    #[test]
+    fn lan_dns6_follows_force_and_ipv6_switch() {
+        let c = cfg();
+        assert_eq!(lan_dns6(&c), forced_v6(&c));
+        let mut off = cfg();
+        off.dns_force = false;
+        assert!(lan_dns6(&off).is_empty());
+        let mut no_v6 = cfg();
+        no_v6.v6_mode = "off".into();
+        assert!(lan_dns6(&no_v6).is_empty());
     }
 }

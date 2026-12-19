@@ -25,6 +25,7 @@ use super::v6::{
     trigger_rs, usable_global_v6_from_addr_line, v6_dhcp_mode, v6_managed, v6_ra_mode,
 };
 use crate::config::Config;
+use std::fs;
 use std::process::Command;
 
 /// 网络运行状态（供前端与守护判据使用）。
@@ -538,8 +539,11 @@ pub fn ensure_iface(
 /// 返回是否实际写入。DNS 一致时只做 2~3 次 `uci get`，不 `ifup`，
 /// 不会打断已建立的会话。
 pub fn enforce_forced_dns(cfg: &Config) -> Result<bool, String> {
+    // 先同步 LAN IPv6 DNS 通告（优先 odhcpd，兜底 dnsmasq）；关闭强制 DNS
+    // 时要负责回滚插件写入的通告值，因此放在 dns_force 判断之前。
+    let lan_changed = sync_lan_dns6(cfg)?;
     if !cfg.dns_force {
-        return Ok(false);
+        return Ok(lan_changed);
     }
     let main = super::dns::forced_all(cfg);
     if main.is_empty() {
@@ -569,7 +573,7 @@ pub fn enforce_forced_dns(cfg: &Config) -> Result<bool, String> {
     };
 
     if main_ok && v6_ok {
-        return Ok(false);
+        return Ok(lan_changed);
     }
 
     let mut changed_main = false;
@@ -617,6 +621,102 @@ pub fn enforce_forced_dns(cfg: &Config) -> Result<bool, String> {
         let _ = real(&format!("ifup {}", cfg.iface_v6));
     }
     Ok(true)
+}
+
+/// 将强制 IPv6 DNS 同步为 LAN 的 IPv6 DNS 通告值（`dhcp.lan.dns`）。
+///
+/// OpenWrt 上 odhcpd（RA RDNSS / DHCPv6）与 dnsmasq（DHCPv6 option6）
+/// 都读取 `dhcp.lan.dns`；这里只在强制 DNS 开启且存在受管 IPv6 时写入，
+/// 并保留用户原有条目（强制值在前）。重载时优先 odhcpd，未运行则兜底
+/// dnsmasq。首次写入前把原列表备份到 `/etc/fm350-lan-dns.bak`，关闭强制
+/// DNS 或 IPv6 后自动回滚。
+fn sync_lan_dns6(cfg: &Config) -> Result<bool, String> {
+    const BAK: &str = "/etc/fm350-lan-dns.bak";
+    // 没有 dhcp.lan 段（非标准固件）时不碰 dhcp 配置。
+    if uci_read("dhcp.lan").is_none() {
+        return Ok(false);
+    }
+    let want = super::dns::lan_dns6(cfg);
+    let cur = uci_list("dhcp.lan.dns");
+    let bak = fs::read_to_string(BAK).ok().map(|s| {
+        s.split_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<String>>()
+    });
+
+    if want.is_empty() {
+        let Some(base) = bak else {
+            return Ok(false);
+        };
+        if cur != base {
+            if base.is_empty() {
+                let (ok, _) =
+                    real("uci -q delete dhcp.lan.dns 2>/dev/null || true; uci -q commit dhcp");
+                if !ok {
+                    let _ = real("uci -q revert dhcp");
+                    return Err("清理 dhcp.lan.dns 失败".to_string());
+                }
+            } else {
+                write_lan_dns(&base)?;
+            }
+            reload_lan_dhcp();
+            let _ = fs::remove_file(BAK);
+            return Ok(true);
+        }
+        let _ = fs::remove_file(BAK);
+        return Ok(false);
+    }
+
+    let base = bak.unwrap_or_else(|| cur.clone());
+    let want_total = super::dns::merge_lan_dns(&base, &want);
+    if cur == want_total {
+        return Ok(false);
+    }
+    // 首次接管前保存原值；后续一直以它作为基线，避免把插件值当作用户值。
+    if !std::path::Path::new(BAK).exists() {
+        let _ = fs::write(BAK, base.join(" "));
+    }
+    write_lan_dns(&want_total)?;
+    reload_lan_dhcp();
+    Ok(true)
+}
+
+/// 用 UCI list 语法整体替换 `dhcp.lan.dns`，失败时 revert 防止半套写入。
+fn write_lan_dns(list: &[String]) -> Result<(), String> {
+    let mut script = String::from("uci -q delete dhcp.lan.dns 2>/dev/null || true\n");
+    for v in list {
+        script.push_str(&format!(
+            "uci -q add_list dhcp.lan.dns={} || exit 1\n",
+            sq(v)
+        ));
+    }
+    script.push_str("uci -q commit dhcp || exit 1\n");
+    let (ok, _) = real(&script);
+    if !ok {
+        let _ = real("uci -q revert dhcp");
+        return Err("写入 dhcp.lan.dns 失败".to_string());
+    }
+    Ok(())
+}
+
+/// 重载负责 LAN IPv6 的服务：优先 odhcpd，未运行则兜底 dnsmasq。
+/// 返回实际重载的服务名（均未运行时返回空串，UCI 会在下次启动生效）。
+fn reload_lan_dhcp() -> &'static str {
+    let (_, o) = real("pidof odhcpd");
+    let odhcpd_on = !o.trim().is_empty();
+    let (_, d) = real("pidof dnsmasq");
+    let dnsmasq_on = !d.trim().is_empty();
+    match super::dns::preferred_dhcp_server(odhcpd_on, dnsmasq_on) {
+        Some("odhcpd") => {
+            let _ = real("/etc/init.d/odhcpd reload >/dev/null 2>&1");
+            "odhcpd"
+        }
+        Some("dnsmasq") => {
+            let _ = real("/etc/init.d/dnsmasq reload >/dev/null 2>&1");
+            "dnsmasq"
+        }
+        _ => "",
+    }
 }
 
 /// 直接调用 `uci`（不经过 `sh -c`，省掉每读一次就多起的 shell 进程）。

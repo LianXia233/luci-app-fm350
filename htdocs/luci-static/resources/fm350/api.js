@@ -41,7 +41,7 @@ var OBJ_SMS = 'luci.fm350.sms';
 /* 静态样式缓存版本戳：uhttpd 对静态资源长期缓存，改样式必须同步递增。 */
 var FM350_CSS_VERSION = '1.0.0';
 var DIALOG_CSS_VERSION = '1.0.0';
-var MOBILE_CSS_VERSION = '1.0.6';
+var MOBILE_CSS_VERSION = '1.0.7';
 
 function cssLinkReady(link) {
 	if (!link) return Promise.resolve();
@@ -103,6 +103,100 @@ function injectAllCss() {
 		ensureCssLink('fm350-dialog-css', L.resource('fm350/css/dialog.css') + '?v=' + DIALOG_CSS_VERSION),
 		injectMobileCss()
 	]);
+}
+
+/* ---------------- 可展开小提示（点击 ⓘ 展开 / 收起） ----------------
+ * Vantage 主题自带的帮助折叠异步执行且点击在部分手机浏览器不稳定；
+ * 这里对所有 cbi 说明文本做同步增强：默认单行折叠，右侧 ⓘ 按钮点击后
+ * 原地展开完整说明，再次点击收起。隐藏的 depends 项在显示时由
+ * ResizeObserver 自动重新测量。 */
+var _hintObserver = null;
+var _hintScanQueued = false;
+
+function enhanceHint(desc) {
+	if (!desc || desc._fm350Hint) return;
+	if (desc.closest && desc.closest('.vt-app')) return;
+	if (desc.parentElement && desc.parentElement.classList.contains('fm350-hint-wrap')) return;
+	if (!desc.parentNode) return;
+
+	var wrap = document.createElement('div');
+	wrap.className = 'fm350-hint-wrap is-collapsed';
+	desc.parentNode.insertBefore(wrap, desc);
+	wrap.appendChild(desc);
+	desc.classList.add('fm350-hint-text');
+
+	var btn = document.createElement('button');
+	btn.type = 'button';
+	btn.className = 'fm350-hint-toggle';
+	btn.setAttribute('aria-expanded', 'false');
+	btn.setAttribute('aria-label', _('展开提示'));
+	btn.title = _('展开提示');
+	btn.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5.5"></path><circle cx="12" cy="7.6" r=".7" fill="currentColor" stroke="none"></circle></svg>';
+	wrap.appendChild(btn);
+
+	var userExpanded = false;
+	var rafId = null;
+
+	function applyState() {
+		rafId = null;
+		if (!desc.isConnected) return;
+		var cs = window.getComputedStyle(desc);
+		var lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 14) * 1.55;
+		wrap.style.setProperty('--fm-hint-lh', lh + 'px');
+		var visible = desc.clientWidth > 0;
+		var overflow = visible && desc.scrollHeight > lh * 1.45 + 2;
+		if (!overflow) {
+			wrap.classList.remove('is-collapsed');
+			btn.hidden = true;
+			return;
+		}
+		btn.hidden = false;
+		if (!userExpanded) wrap.classList.add('is-collapsed');
+		else wrap.classList.remove('is-collapsed');
+		btn.setAttribute('aria-expanded', userExpanded ? 'true' : 'false');
+		btn.setAttribute('aria-label', userExpanded ? _('收起提示') : _('展开提示'));
+		btn.title = userExpanded ? _('收起提示') : _('展开提示');
+	}
+
+	function schedule() {
+		if (rafId) return;
+		rafId = window.requestAnimationFrame(applyState);
+	}
+
+	btn.addEventListener('click', function(ev) {
+		ev.preventDefault();
+		ev.stopPropagation();
+		userExpanded = !userExpanded;
+		applyState();
+	});
+
+	desc._fm350Hint = { wrap: wrap, btn: btn, schedule: schedule };
+	if (window.ResizeObserver) {
+		var ro = new ResizeObserver(schedule);
+		ro.observe(desc);
+		ro.observe(wrap);
+	}
+	applyState();
+}
+
+function scanHints(root) {
+	if (!root || !root.querySelectorAll) return;
+	root.querySelectorAll('.cbi-value-description, .cbi-map-descr, .cbi-section-descr').forEach(enhanceHint);
+}
+
+function startHints() {
+	if (typeof document === 'undefined' || !document.body) return;
+	scanHints(document);
+	if (_hintObserver || !window.MutationObserver) return;
+	_hintObserver = new MutationObserver(function() {
+		if (_hintScanQueued) return;
+		_hintScanQueued = true;
+		window.requestAnimationFrame(function() {
+			_hintScanQueued = false;
+			scanHints(document);
+		});
+	});
+	_hintObserver.observe(document.body, { childList: true, subtree: true });
 }
 
 function decl(object, method, params) {
@@ -232,6 +326,12 @@ function timeout(p, ms) {
 
 /* 模块求值即预加载样式表（早于任何视图 load/render），降低首屏闪烁。 */
 try { injectAllCss(); } catch (e) {}
+try {
+	if (typeof document !== 'undefined') {
+		if (document.body) startHints();
+		else document.addEventListener('DOMContentLoaded', startHints, { once: true });
+	}
+} catch (e) {}
 
 return baseclass.extend({
 	/* ---- 只读 ---- */
@@ -333,6 +433,7 @@ return baseclass.extend({
 	 * 返回 Promise：视图在 load() 中 await 本函数，样式表就绪后才渲染,
 	 * 避免先按主题默认样式绘制、随后窄屏层到达触发布局跳动的闪烁。 */
 	injectCss: function() {
+		try { startHints(); } catch (e) {}
 		return injectAllCss();
 	},
 

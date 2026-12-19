@@ -77,6 +77,8 @@ function fmtOffsetMs(v) {
 }
 
 function splitNtpServers(value) {
+	if (Array.isArray(value))
+		return value.map(function(v) { return String(v).trim(); }).filter(function(v) { return v.length > 0; });
 	return String(value == null ? '' : value)
 		.split(/[\s,]+/)
 		.map(function(v) { return v.trim(); })
@@ -1139,7 +1141,9 @@ return view.extend({
 		s = m.section(form.NamedSection, 'main', 'fm350', _('强制 DNS'));
 		s.description = _('拨号成功后，插件会把下面四组公共 DNS 直接写入自己创建的 '
 			+ 'fm350 / fm350v6 接口，并关闭 peerdns，覆盖运营商通过 AT+GTDNS / '
-			+ 'AT+CGCONTRDP 上报的 DNS。修改保存后由守护在下一轮巡检自动下发，无需重拨；'
+			+ 'AT+CGCONTRDP 上报的 DNS。IPv6 DNS 同时写入 dhcp.lan.dns 通告给局域网，'
+			+ '优先由 odhcpd 下发，odhcpd 未运行时由 dnsmasq 兜底。'
+			+ '修改保存后由守护在下一轮巡检自动下发，无需重拨；'
 			+ '关闭开关后则从下次拨号起恢复运营商 DNS；某一项留空则跳过该项。');
 		s.anonymous = false;
 
@@ -1188,34 +1192,43 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.option(form.TextValue, 'ntp_servers', _('NTP 服务器'),
-			_('每行一个服务器（也支持逗号分隔），按顺序尝试，最多 8 个；支持域名、IP 或 host:port。默认使用 '
+		o = s.option(form.DynamicList, 'ntp_servers', _('NTP 服务器'),
+			_('按顺序尝试，最多 8 个；支持域名、IP 或 host:port。默认使用 '
 				+ 'ntp.tencent.com、time.cloudflare.com、ntp.aliyun.com'));
-		o.rows = 4;
-		o.cols = 36;
-		o.monospace = true;
-		o.wrap = 'soft';
-		o.placeholder = 'ntp.tencent.com\ntime.cloudflare.com\nntp.aliyun.com';
+		o.placeholder = _('输入地址后点击 + 添加');
 		o.default = 'ntp.tencent.com,time.cloudflare.com,ntp.aliyun.com';
 		o.rmempty = false;
+		o.allowduplicates = false;
 		o.depends('ntp_enable', '1');
-		/* 后端与 UCI 保存的是逗号分隔字符串；界面按行编辑，保存时再归一化，
-		 * 避免窄屏单行输入框把长服务器列表截断得看不全。 */
+		/* 后端与 UCI 保存逗号分隔字符串；界面使用可增删的地址列表（与 DNS 列表一致），
+		 * 每项独立输入框 + × 删除，底部输入框 + 添加。 */
 		o.cfgvalue = function(section_id) {
 			var raw = uci.get('fm350', section_id || 'main', 'ntp_servers');
 			if (raw == null || raw === '')
 				raw = this.default;
-			return splitNtpServers(raw).join('\n');
+			return splitNtpServers(raw);
+		};
+		o.onchange = function(ev, section_id, value) {
+			if (Array.isArray(value) && value.length > 8)
+				ui.addNotification(_('NTP 服务器最多 8 个，超出部分保存时会被忽略'), 'warning');
 		};
 		o.write = function(section_id, formvalue) {
-			var normalized = splitNtpServers(formvalue).join(',');
-			uci.set('fm350', section_id || 'main', 'ntp_servers', normalized);
+			var items = splitNtpServers(formvalue);
+			var cleaned = [];
+			items.forEach(function(v) {
+				if (cleaned.indexOf(v) === -1 && cleaned.length < 8) cleaned.push(v);
+			});
+			uci.set('fm350', section_id || 'main', 'ntp_servers', cleaned.join(','));
 		};
 		o.validate = function(section_id, value) {
 			var items = splitNtpServers(value);
 			if (items.length < 1 || items.length > 8)
-				return _('请输入 1-8 个服务器地址（每行一个或逗号分隔）');
+				return _('请输入 1-8 个服务器地址');
+			var seen = {};
 			for (var i = 0; i < items.length; i++) {
+				if (seen[items[i]])
+					return _('服务器地址重复：') + items[i];
+				seen[items[i]] = true;
 				if (!/^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9][A-Za-z0-9.-]*)(:\d{1,5})?$/.test(items[i]))
 					return _('服务器地址格式非法：') + items[i];
 				var m = /:(\d{1,5})$/.exec(items[i]);
@@ -1362,77 +1375,150 @@ return view.extend({
 			};
 		}
 
-		function portLabel(p) {
-			var parts = [];
-			if (p.driver) parts.push(p.driver);
-			if (p.vid && p.pid) parts.push(p.vid + ':' + p.pid);
-			if (p.product) parts.push(p.product);
-			if (p.interface) parts.push(p.interface);
+		var latestPortList = portList.slice();
 
-			var tail = parts.length ? ' · ' + parts.join(' · ') : '';
-			var state = '';
-
-			if (p.current)
-				state = _('（当前配置）');
-			else if (p.busy === true)
-				state = _('（被其他程序占用）');
-			else if (p.busy === false)
-				state = _('（空闲可用）');
-
-			if (p.likely_fm350 && !p.current)
-				state += _(' [疑似 FM350]');
-
-			return p.path + tail + state;
+		function portValue(p) {
+			return p.by_id || p.stable || p.path;
+		}
+		function findPortForValue(list, value) {
+			if (!value) return null;
+			for (var i = 0; i < list.length; i++) {
+				var p = list[i];
+				if (p.path === value || p.by_id === value || p.stable === value || portValue(p) === value)
+					return p;
+			}
+			return null;
+		}
+		function portIfaceTag(p) {
+			var m = /:(\d+\.\d+)$/.exec(p.stable || '');
+			if (m) return _('接口 ') + m[1];
+			if (p.interface && p.interface !== 'USB COM Port') return p.interface;
+			return '';
+		}
+		function portStatusText(p, isCur) {
+			if (isCur) return p.at_ok === true ? _('当前使用 · AT 已应答') : _('当前使用');
+			if (p.at_ok === true) return _('AT 已应答');
+			if (p.at_ok === false) return _('未应答 AT');
+			if (p.busy === true) return _('被占用');
+			if (p.busy === false) return _('空闲');
+			return _('待探测');
+		}
+		function portLabel(p, selected) {
+			var isCur = p.current || (selected && (
+				selected === p.path || selected === p.by_id ||
+				selected === p.stable || selected === portValue(p)));
+			var parts = [ (isCur ? '★ ' : '') + (p.name || p.path.replace(/^\/dev\//, '')) ];
+			var iface = portIfaceTag(p);
+			if (iface) parts.push(iface);
+			parts.push(portStatusText(p, isCur));
+			if (!p.likely_fm350) parts.push(_('非 FM350'));
+			return parts.join(' · ');
+		}
+		function buildPortItems(list, selected) {
+			var items = [];
+			var seen = {};
+			var ordered = list.slice().sort(function(a, b) {
+				var ac = (a.current || portValue(a) === selected || a.path === selected) ? 1 : 0;
+				var bc = (b.current || portValue(b) === selected || b.path === selected) ? 1 : 0;
+				if (ac !== bc) return bc - ac;
+				var at = a.at_ok === true ? 1 : 0, bt = b.at_ok === true ? 1 : 0;
+				if (at !== bt) return bt - at;
+				return (a.name || '').localeCompare(b.name || '');
+			});
+			ordered.forEach(function(p) {
+				var v = portValue(p);
+				if (seen[v]) return;
+				seen[v] = true;
+				items.push([ v, portLabel(p, selected) ]);
+			});
+			if (selected && selected !== '__custom__' && !seen[selected])
+				items.unshift([ selected, selected + _('（当前配置）') ]);
+			items.push([ '__custom__', _('手动输入其他路径…') ]);
+			return items;
+		}
+		function currentPortValue() {
+			var saved = uci.get('fm350', 'main', 'at_port') || pdata.current || '/dev/ttyUSB1';
+			var match = findPortForValue(latestPortList, saved);
+			return match ? portValue(match) : saved;
 		}
 
+		var curPortValue = currentPortValue();
+		var curPort = curPortValue;
+
 		o = s.option(form.ListValue, 'at_port', _('AT 端口选择'),
-			_('候选端口来自后端扫描 /sys/class/tty（内核注册表，权威）与 /dev/ttyUSB*、'
-				+ '/dev/ttyACM*，带内核驱动标识与占用探测'));
+			_('候选端口来自后端扫描；每项显示接口号与 AT 应答状态，'
+				+ 'AT 应答正常的口会排在前面。点击「重新探测扫描」可刷新识别结果'));
 		o.default = '/dev/ttyUSB1';
 		o.rmempty = false;
+		o.forcewrite = true;
 		o.cfgvalue = function(section_id) {
-			return uci.get('fm350', section_id, 'at_port') || '/dev/ttyUSB1';
+			return currentPortValue();
 		};
 
-		var seen = {};
-		/* 稳定路径可用性：by_id（udev，含序列号）优于拓扑标识（内核 sysfs，
-		   无 udev 也可用）。两者都没有时，说明后端拿不到稳定标识。 */
-		var hasAnyStable = false;
-
-		portList.forEach(function(p) {
-			o.value(p.path, portLabel(p));
-			seen[p.path] = true;
-
-			/* 1) by-id 稳定别名（udev 生成，含 USB 序列号，最稳）。
-			      udev 以 USB 序列号 + 接口序号命名，重启 / 重枚举不变。
-			      后端自动改选已优先写入 by-id 路径，这里同步暴露给手动选择。 */
-			if (p.by_id && !seen[p.by_id]) {
-				o.value(p.by_id, '★ ' + p.by_id + '（' + (p.product || p.name) + _('，稳定路径）'));
-				seen[p.by_id] = true;
-				hasAnyStable = true;
-			}
-
-			/* 2) 拓扑稳定标识（不依赖 udev）：精简固件（OpenWrt / ImmortalWrt
-			      默认 procd，不装 udev）上 /dev/serial/by-id 根本不存在，
-			      此前「稳定路径」在这些设备上是空功能。后端由 sysfs 的
-			      USB 物理拓扑推导出 usb-<bus>-<deviface> 形式标识，只要
-			      模组插在同一物理口就恒定，编号漂移也不受影响。 */
-			if (p.stable && !seen[p.stable]) {
-				o.value(p.stable, '★ ' + p.stable + '（' + (p.product || p.name)
-					+ _('，稳定路径·无需 udev）'));
-				seen[p.stable] = true;
-				hasAnyStable = true;
-			}
+		buildPortItems(latestPortList, curPortValue).forEach(function(it) {
+			o.value(it[0], it[1]);
 		});
 
-		if (!seen[curPort])
-			o.value(curPort, curPort + _('（当前配置）'));
+		o.write = function(section_id, formvalue) {
+			if (formvalue === '__custom__')
+				formvalue = (this.section.getOption('_at_port_manual').formvalue(section_id) || '').trim();
 
-		o.value('__custom__', _('手动输入其他路径…'));
+			if (!formvalue)
+				return;
+
+			var matched = findPortForValue(latestPortList, formvalue);
+			if (matched)
+				formvalue = portValue(matched);
+
+			uci.set('fm350', section_id, 'at_port', formvalue);
+		};
+
+		function refreshPortSelect(list) {
+			if (!Array.isArray(list) || list.length === 0)
+				return;
+			latestPortList = list.slice();
+			var widget = o.getUIElement(s.section);
+			var el = widget && widget.node;
+			if (!el)
+				el = document.getElementById('widget.cbid.fm350.main.at_port');
+			if (!el)
+				return;
+			var selected = el.value;
+			var items = buildPortItems(latestPortList, selected);
+			el.innerHTML = '';
+			items.forEach(function(it) {
+				var optEl = document.createElement('option');
+				optEl.value = it[0];
+				optEl.textContent = it[1];
+				el.appendChild(optEl);
+			});
+			var valid = false;
+			for (var i = 0; i < items.length; i++) {
+				if (items[i][0] === selected) { valid = true; break; }
+			}
+			if (!valid && items.length)
+				selected = items[0][0];
+			el.value = selected;
+			if (typeof el.dispatchEvent === 'function')
+				el.dispatchEvent(new Event('change', { bubbles: true }));
+		}
+
+		/* 页面先用 probe=0 秒开，随后后台静默发 AT 识别真正的 AT 口，
+		 * 结果回来后就地刷新下拉选项（不阻塞首屏、不改已选端口）。 */
+		function autoProbePorts() {
+			api.ports('1').then(function(res) {
+				if (res && res.ok && res.value && Array.isArray(res.value.ports) && res.value.ports.length)
+					refreshPortSelect(res.value.ports);
+			}).catch(function() {});
+		}
+
+		var hasAnyStable = latestPortList.some(function(p) {
+			return !!(p.by_id || p.stable);
+		});
 
 		/* 稳定路径不可用时的显式说明：不要让用户面对一个「推荐选 ★」
 		   却永远看不到 ★ 的下拉框。给出后端实际能力与替代方案。 */
-		if (!hasAnyStable && portList.length > 0) {
+		if (!hasAnyStable && latestPortList.length > 0) {
 			var stableHint = s.option(form.DummyValue, '_stable_hint', _('稳定路径可用性'));
 			stableHint.rawhtml = true;
 			stableHint.cfgvalue = function() {
@@ -1443,16 +1529,6 @@ return view.extend({
 						+ 'ttyUSB 编号漂移导致失联，重新保存一次端口即可。'));
 			};
 		}
-
-		o.write = function(section_id, formvalue) {
-			if (formvalue === '__custom__')
-				formvalue = (this.section.getOption('_at_port_manual').formvalue(section_id) || '').trim();
-
-			if (!formvalue)
-				return;
-
-			uci.set('fm350', section_id, 'at_port', formvalue);
-		};
 
 		o = s.option(form.Value, '_at_port_manual', _('自定义 AT 端口'),
 			_('仅在上方选择「手动输入其他路径…」时生效。填写绝对路径，例如 /dev/ttyUSB2'));
@@ -1472,14 +1548,21 @@ return view.extend({
 					return;
 				}
 
-				var list = (res.ports || []).map(function(p) {
-					var st = p.current ? _('当前配置')
-						: (p.busy === true ? _('被占用') : (p.busy === false ? _('空闲') : _('未探测')));
-					return p.path + '（' + (p.driver || _('未知驱动')) + '，' + st + '）';
+				var plist = res.ports || [];
+				var atPorts = plist.filter(function(p) { return p.current || p.at_ok === true; });
+				refreshPortSelect(plist);
+
+				var list = plist.map(function(p) {
+					return portLabel(p, null);
 				});
 
-				ui.addNotification(null, E('p', _('探测完成：')
-					+ (list.length ? list.join('；') : _('未发现候选端口'))), 'info');
+				ui.addNotification(null, E('div', {}, [
+					E('p', {}, _('探测完成：') + (atPorts.length
+						? _('已识别 ') + atPorts.length + _(' 个 AT 应答口，已刷新下拉选项')
+						: _('未发现应答 AT 的端口'))),
+					E('p', { 'style': 'font-size:0.85em;opacity:0.85;' },
+						list.length ? list.join('；') : _('未发现候选端口'))
+				]), atPorts.length ? 'info' : 'warning');
 			});
 		};
 
@@ -1742,6 +1825,9 @@ return view.extend({
 			if (btnNtpSync) {
 				btnNtpSync.insertBefore(SVG_ICONS.clock(), btnNtpSync.firstChild);
 			}
+
+			/* 首屏渲染完成后后台识别 AT 端口（不阻塞 load） */
+			window.setTimeout(autoProbePorts, 600);
 
 			var isDaemonActive = uci.get('fm350', 'main', 'enabled') !== '0';
 

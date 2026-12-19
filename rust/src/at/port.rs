@@ -308,6 +308,10 @@ pub struct PortCandidate {
     pub current: bool,
     /// 探测结果：`true` = 打不开（多半被独占），`false` = 可用。
     pub busy: Option<bool>,
+    /// AT 应答探测结果：`Some(true)` = 已确认为 AT 口（发 AT 收到结果码），
+    /// `Some(false)` = 能打开但未应答 AT（多半是 DIAG/GNSS/MODEM 等非 AT 口），
+    /// `None` = 未做 AT 探测（`probe=0`、当前被独占的口或非 FM350 设备）。
+    pub at_ok: Option<bool>,
     /// 探测失败原因或状态说明。
     pub note: String,
 }
@@ -397,18 +401,65 @@ fn collect_candidate_names() -> Vec<String> {
     merge_candidate_names([sys, dev, link])
 }
 
-/// 尝试独占打开一次以判断端口是否空闲。不发送任何数据，随即释放。
-fn probe_busy(path: &str, baudrate: u32) -> (Option<bool>, String) {
-    match serialport::new(path, baudrate)
+/// 独占打开候选口并探测：`busy`（是否打不开）、`at_ok`（是否应答 AT）与说明。
+///
+/// `try_at=true` 时向端口发送一条 `AT`，收到 `OK` / `ERROR` / `+CME` /
+/// `+CMS` 任一结果码即认定「这是 AT 口」——FM350 会导出 7 个同 VID/PID、
+/// 同描述符的 ttyUSB，仅靠 USB 描述符无法区分 AT / DIAG / GNSS / MODEM，
+/// 必须实际发 AT 才能识别。只读占用探测（`try_at=false`）不写串口。
+fn probe_port(path: &str, baudrate: u32, try_at: bool) -> (Option<bool>, Option<bool>, String) {
+    #[cfg(unix)]
+    let builder = serialport::new(path, baudrate)
         .timeout(Duration::from_millis(100))
-        .open()
-    {
-        Ok(p) => {
-            drop(p);
-            (Some(false), "空闲，可独占打开".to_string())
-        }
-        Err(e) => (Some(true), format!("无法打开：{}", e)),
+        .exclusive(true);
+    #[cfg(not(unix))]
+    let builder = serialport::new(path, baudrate).timeout(Duration::from_millis(100));
+
+    let mut port = match builder.open() {
+        Ok(p) => p,
+        Err(e) => return (Some(true), None, format!("无法打开：{}", e)),
+    };
+    if !try_at {
+        drop(port);
+        return (Some(false), None, "空闲，可独占打开".to_string());
     }
+
+    if port.write_all(b"\rAT\r").is_err() {
+        return (
+            Some(false),
+            Some(false),
+            "端口可打开但写入 AT 失败".to_string(),
+        );
+    }
+    // 不 flush（tcdrain）：候选口也可能是 wedge 端点，见 at::AtPort::handshake
+    let deadline = Instant::now() + Duration::from_millis(800);
+    let mut buf = String::new();
+    let mut chunk = [0u8; 64];
+    while Instant::now() < deadline {
+        match port.read(&mut chunk) {
+            Ok(0) => std::thread::sleep(Duration::from_millis(50)),
+            Ok(n) => {
+                buf.push_str(&String::from_utf8_lossy(&chunk[..n]));
+                if buf.contains("OK")
+                    || buf.contains("ERROR")
+                    || buf.contains("+CME")
+                    || buf.contains("+CMS")
+                {
+                    return (
+                        Some(false),
+                        Some(true),
+                        "AT 应答正常，已识别为 AT 口".to_string(),
+                    );
+                }
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    (
+        Some(false),
+        Some(false),
+        "空闲，但未应答 AT（可能不是 AT 口）".to_string(),
+    )
 }
 
 /// 按「当前端口 → 疑似 FM350 → 名称」排序，便于前端把最可能的选项放最前。
@@ -416,6 +467,7 @@ fn sort_ports(v: &mut [PortCandidate]) {
     v.sort_by(|a, b| {
         b.current
             .cmp(&a.current)
+            .then((b.at_ok == Some(true)).cmp(&(a.at_ok == Some(true))))
             .then(b.likely_fm350.cmp(&a.likely_fm350))
             .then(a.name.cmp(&b.name))
     });
@@ -449,6 +501,15 @@ pub fn list_ports(cfg: &Config, probe: bool) -> Vec<PortCandidate> {
             continue;
         }
 
+        // 当前配置口由 fm350d 自己独占持有，主动 probe 只会得到
+        // “Unable to acquire exclusive lock” 而误报成「被其他程序占用」。
+        if p.current {
+            p.busy = None;
+            p.at_ok = None;
+            p.note = "当前配置端口（fm350d 独占持有中）".to_string();
+            continue;
+        }
+
         // 节点不存在时不探测（open 必然失败，报「被占用」反而误导），如实
         // 标注「等待重枚举」—— 正对应「sysfs 已注册但 devtmpfs 节点尚未创建」
         // 的热插拔瞬间，前端可据此区分。
@@ -457,11 +518,11 @@ pub fn list_ports(cfg: &Config, probe: bool) -> Vec<PortCandidate> {
             continue;
         }
 
-        let (busy, mut note) = probe_busy(&p.path, cfg.baudrate);
-        if p.current {
-            note = format!("{}（当前配置端口）", note);
-        }
+        // 只对同厂疑似 FM350 的口发 AT 识别（避免向无关串口设备写数据）；
+        // 其它串口只做占用探测。
+        let (busy, at_ok, note) = probe_port(&p.path, cfg.baudrate, p.likely_fm350);
         p.busy = busy;
+        p.at_ok = at_ok;
         p.note = note;
     }
 
@@ -528,6 +589,7 @@ fn scan_ports() -> Vec<PortCandidate> {
             product,
             current: false,
             busy: None,
+            at_ok: None,
             note: String::new(),
         });
     }
@@ -648,39 +710,7 @@ pub fn identify_at_port(cfg: &Config) -> Option<String> {
 /// `OK` / `ERROR` / `+CME ERROR` 任一都算「这是 AT 口」（口本身状态不佳
 /// 不代表选错了设备）；超时无应答则判否。
 fn probe_at_ok(path: &str, baudrate: u32) -> bool {
-    #[cfg(unix)]
-    let builder = serialport::new(path, baudrate)
-        .timeout(Duration::from_millis(100))
-        .exclusive(true);
-    #[cfg(not(unix))]
-    let builder = serialport::new(path, baudrate).timeout(Duration::from_millis(100));
-
-    let mut port = match builder.open() {
-        Ok(p) => p,
-        Err(_) => return false,
-    };
-    let _ = port.write_all(b"\rAT\r");
-    // 不 flush（tcdrain）：候选口也可能是 wedge 端点，见 at::AtPort::handshake
-    let deadline = Instant::now() + Duration::from_millis(800);
-    let mut buf = String::new();
-    let mut chunk = [0u8; 64];
-    while Instant::now() < deadline {
-        match port.read(&mut chunk) {
-            Ok(0) => std::thread::sleep(Duration::from_millis(50)),
-            Ok(n) => {
-                buf.push_str(&String::from_utf8_lossy(&chunk[..n]));
-                if buf.contains("OK")
-                    || buf.contains("ERROR")
-                    || buf.contains("+CME")
-                    || buf.contains("+CMS")
-                {
-                    return true;
-                }
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
-        }
-    }
-    false
+    probe_port(path, baudrate, true).1 == Some(true)
 }
 
 #[cfg(test)]
@@ -954,6 +984,7 @@ mod tests {
                 likely_fm350: fm,
                 current,
                 busy: None,
+                at_ok: None,
                 note: String::new(),
             }
         }
@@ -969,6 +1000,49 @@ mod tests {
         assert_eq!(v[2].name, "ttyUSB2");
         assert_eq!(v[3].name, "ttyUSB3");
     }
+    /// AT 应答成功的口必须排在仅「疑似 FM350」的口之前，便于前端直接选中最可能的 AT 口。
+    #[test]
+    fn port_sort_puts_at_responding_before_other_fm350() {
+        let mut v = vec![
+            PortCandidate {
+                path: "/dev/ttyUSB0".into(),
+                by_id: String::new(),
+                stable: "usb-usb2-2-1:1.2".into(),
+                name: "ttyUSB0".into(),
+                driver: "option1".into(),
+                interface: "USB COM Port".into(),
+                vid: "0e8d".into(),
+                pid: "7127".into(),
+                vendor: "Fibocom Wireless Inc.".into(),
+                product: "FM350-GL".into(),
+                likely_fm350: true,
+                current: false,
+                busy: Some(false),
+                at_ok: Some(false),
+                note: String::new(),
+            },
+            PortCandidate {
+                path: "/dev/ttyUSB3".into(),
+                by_id: String::new(),
+                stable: "usb-usb2-2-1:1.6".into(),
+                name: "ttyUSB3".into(),
+                driver: "option1".into(),
+                interface: "USB COM Port".into(),
+                vid: "0e8d".into(),
+                pid: "7127".into(),
+                vendor: "Fibocom Wireless Inc.".into(),
+                product: "FM350-GL".into(),
+                likely_fm350: true,
+                current: false,
+                busy: Some(false),
+                at_ok: Some(true),
+                note: String::new(),
+            },
+        ];
+        sort_ports(&mut v);
+        assert_eq!(v[0].name, "ttyUSB3");
+    }
+
     #[test]
     fn modem_presence_detects_existing_port() {
         let cfg = Config {
