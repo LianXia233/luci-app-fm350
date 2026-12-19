@@ -1221,7 +1221,21 @@ return view.extend({
 			uci.set('fm350', section_id || 'main', 'ntp_servers', cleaned.join(','));
 		};
 		o.validate = function(section_id, value) {
-			var items = splitNtpServers(value);
+			/* CBI 校验器挂在列表容器 div 上，触发校验时传入的 value 恒为空串；
+			 * 此时应从控件实例读取完整条目数组。新增输入框的即时校验传入的是
+			 * 字符串，直接按单项校验并拒绝空白/逗号。 */
+			var items;
+			if (Array.isArray(value)) {
+				items = splitNtpServers(value);
+			} else if (value != null && String(value).trim() !== '') {
+				if (/[\s,]/.test(String(value).trim()))
+					return _('服务器地址格式非法：') + String(value).trim();
+				items = splitNtpServers(value);
+			} else {
+				var elem = this.getUIElement(section_id);
+				items = splitNtpServers(elem && typeof elem.getValue === 'function'
+					? elem.getValue() : this.cfgvalue(section_id));
+			}
 			if (items.length < 1 || items.length > 8)
 				return _('请输入 1-8 个服务器地址');
 			var seen = {};

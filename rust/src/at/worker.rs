@@ -503,17 +503,45 @@ mod tests {
     /// 高优先级任务必须先于先入队的低优先级任务执行（调度器核心语义）。
     #[test]
     fn queue_runs_high_priority_first() {
+        // 先用一个阻塞任务占住 worker，确保 Low/High 都在排队后才开始取下一个，
+        // 避免依赖线程启动时序导致测试偶发抖动。
+        struct Gate {
+            started: std::sync::mpsc::Sender<()>,
+            release: std::sync::mpsc::Receiver<()>,
+        }
+        impl Job for Gate {
+            fn run(self: Box<Self>, _st: &mut Slot) {
+                let _ = self.started.send(());
+                let _ = self.release.recv();
+            }
+        }
+
         let w = spawn();
         let log = Arc::new(Mutex::new(Vec::new()));
+        let (tstarted, rstarted) = std::sync::mpsc::channel();
+        let (trelease, rrelease) = std::sync::mpsc::channel();
+        w.queue
+            .push(
+                Box::new(Gate {
+                    started: tstarted,
+                    release: rrelease,
+                }),
+                crate::at::queue::AtPriority::Critical,
+                crate::at::queue::fresh_ticket(),
+            )
+            .unwrap();
+        rstarted
+            .recv_timeout(Duration::from_secs(5))
+            .expect("阻塞任务应先开始执行");
 
-        // 先入队一个慢的 Low（P3），再入队快的 High（P1）
+        // 阻塞期间入队：先排慢的 Low（P3），再排快的 High（P1）。
         let (tl, rl) = std::sync::mpsc::channel();
         w.queue
             .push(
                 Box::new(Mark {
                     log: Arc::clone(&log),
                     id: 1,
-                    delay: Duration::from_millis(120),
+                    delay: Duration::from_millis(40),
                     reply: tl,
                 }),
                 crate::at::queue::AtPriority::Low,
@@ -524,7 +552,7 @@ mod tests {
         w.queue
             .push(
                 Box::new(Mark {
-                    log: Arc::new(Mutex::new(Vec::new())),
+                    log: Arc::clone(&log),
                     id: 2,
                     delay: Duration::ZERO,
                     reply: th,
@@ -534,15 +562,17 @@ mod tests {
             )
             .unwrap();
 
-        // High 的快任务必须先返回，且此刻 Low 还没写日志
+        // 放行阻塞任务，队列应优先取出 High，再执行 Low。
+        let _ = trelease.send(());
         rh.recv_timeout(Duration::from_secs(5))
             .expect("High 应先完成");
-        assert!(
-            log.lock().unwrap().is_empty(),
-            "Low 尚在执行，High 必须已先完成"
+        rl.recv_timeout(Duration::from_secs(5))
+            .expect("Low 随后完成");
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![2, 1],
+            "高优先级必须先于低优先级执行"
         );
-        let _ = rl.recv().ok();
-        assert_eq!(*log.lock().unwrap(), vec![1], "Low 随后完成");
     }
 
     /// 快照在每次任务后更新：执行过任务后 opens 至少为 1。
