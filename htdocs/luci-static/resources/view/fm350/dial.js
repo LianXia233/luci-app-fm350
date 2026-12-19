@@ -14,7 +14,12 @@ function notify(res, okMsg) {
 function parseSvg(svgStr) {
 	var div = document.createElement('div');
 	div.innerHTML = svgStr.trim();
-	return div.firstElementChild;
+	var svg = div.firstElementChild;
+	if (svg) {
+		svg.setAttribute('aria-hidden', 'true');
+		svg.setAttribute('focusable', 'false');
+	}
+	return svg;
 }
 
 var SVG_ICONS = {
@@ -54,6 +59,7 @@ var SVG_ICONS = {
 	disconnect: function() {
 		return parseSvg(`
 			<svg class="fm350-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+				<circle class="fm350-svg-ping" cx="12" cy="13" r="8.5" stroke-opacity="0.28"/>
 				<path d="M18.36 6.64a9 9 0 1 1-12.73 0M12 2v10" stroke-linecap="round"/>
 			</svg>
 		`);
@@ -67,10 +73,30 @@ var SVG_ICONS = {
 			</svg>
 		`);
 	},
+	// 配置滑块（PDP 上下文配置卡片）
+	sliders: function() {
+		return parseSvg(`
+			<svg class="fm350-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+				<path d="M4 6h16M4 12h16M4 18h16" stroke-opacity="0.45"/>
+				<circle class="fm350-svg-breathe" cx="9" cy="6" r="2.2" fill="currentColor" stroke="none"/>
+				<circle class="fm350-svg-breathe" cx="15" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+				<circle class="fm350-svg-breathe" cx="8" cy="18" r="2.2" fill="currentColor" stroke="none"/>
+			</svg>
+		`);
+	},
+	// 链路实时心电波形（链路运行细节卡片）
+	activity: function() {
+		return parseSvg(`
+			<svg class="fm350-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+				<path class="fm350-svg-dash" d="M2 12h4l2.5-7 5 14 2.5-7h6" stroke-dasharray="5 3"/>
+				<circle class="fm350-svg-breathe" cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>
+			</svg>
+		`);
+	},
 	// 闪电快捷标识
 	bolt: function() {
 		return parseSvg(`
-			<svg style="width:13px;height:13px;display:inline-block;vertical-align:-2px;margin-right:3px;" viewBox="0 0 24 24" fill="currentColor">
+			<svg class="fm350-svg-glow" style="width:13px;height:13px;display:inline-block;vertical-align:-2px;margin-right:3px;" viewBox="0 0 24 24" fill="currentColor">
 				<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
 			</svg>
 		`);
@@ -253,7 +279,8 @@ function injectFrostedGlassTheme() {
 			background: var(--fm-glass-bg-hover) !important;
 			box-shadow: 0 16px 36px 0 rgba(31, 38, 135, 0.08) !important;
 		}
-		.fm350-dial-page .cbi-section-legend {
+		.fm350-dial-page .cbi-section-legend,
+		.fm350-dial-page .cbi-section > h3 {
 			font-size: 1.05rem !important;
 			font-weight: 700 !important;
 			color: #1e293b !important;
@@ -437,7 +464,8 @@ function injectFrostedGlassTheme() {
 			.fm350-pdp-hero { padding: 16px 18px; gap: 14px; }
 			.fm350-dial-page .cbi-section { padding: 16px 16px !important; }
 			.fm350-dial-page .cbi-value-title { width: 100% !important; min-width: 0 !important; }
-			.fm350-dial-page .cbi-section-legend { flex-wrap: wrap; }
+			.fm350-dial-page .cbi-section-legend,
+			.fm350-dial-page .cbi-section > h3 { flex-wrap: wrap; }
 			.fm350-hero-details h3 { flex-wrap: wrap; }
 			.fm350-hero-badges { gap: 6px; }
 		}
@@ -621,6 +649,21 @@ return view.extend({
 
 		/* 渲染整体容器并前置插入 PDP Hero 实时态势看板 */
 		return m.render().then(function(mapNode) {
+			var sectionIcons = [
+				[ 'PDP 上下文配置', 'sliders' ],
+				[ '链路运行细节', 'activity' ],
+				[ '链路操作', 'rocket' ]
+			];
+			sectionIcons.forEach(function(spec) {
+				var secs = mapNode.querySelectorAll('.cbi-section');
+				for (var i = 0; i < secs.length; i++) {
+					var head = secs[i].querySelector('.cbi-section-legend, h3');
+					if (!head || head.textContent.indexOf(spec[0]) < 0 || head.querySelector('.fm350-legend-icon'))
+						continue;
+					head.insertBefore(E('span', { 'class': 'fm350-legend-icon' }, [ SVG_ICONS[spec[1]]() ]), head.firstChild);
+					break;
+				}
+			});
 			var ipList = [];
 			if (isActive && pdp.ipv4) ipList.push(E('div', { 'class': 'fm350-chip-pill' }, [ 'IPv4', E('code', {}, pdp.ipv4) ]));
 			if (isActive && pdp.ipv6) ipList.push(E('div', { 'class': 'fm350-chip-pill' }, [ 'IPv6', E('code', {}, pdp.ipv6) ]));

@@ -87,6 +87,7 @@ node scripts/test_network.js                          # 当前 85 项通过
 | `fm350/mt5700.css`、`global.css`、`css/dialog.css`、`css/vantage-compat.css` | `fm350/mt5700.js` | `MT5700_CSS_VERSION` / `GLOBAL_CSS_VERSION` / `DIALOG_CSS_VERSION` / `VANTAGE_COMPAT_CSS_VERSION` |
 | `fm350/at.css` | `fm350/ui.js` | `AT_CSS_VERSION` |
 | `fm350/css/fm350.css`、`css/dialog.css`、`css/mobile.css` | `fm350/api.js`（`injectAllCss`/`injectMobileCss`） | `FM350_CSS_VERSION` / `DIALOG_CSS_VERSION` / `MOBILE_CSS_VERSION` |
+| `fm350/css/controls.css` | `fm350/api.js`（`injectMobileCss` → `injectControlsCss`，晚于页面内联样式、早于 `mobile.css`） | `CONTROLS_CSS_VERSION` |
 | `fm350/css/sms.css`、`css/mobile.css` | `view/fm350/sms.js` | `SMS_CSS_VERSION` / `MOBILE_CSS_VERSION` |
 | 所有 JS 模块 | `compat.js` 注入 `resource_version` | `MT5700_UI_VERSION`（与 `PKG_VERSION-rPKG_RELEASE` 一致） |
 

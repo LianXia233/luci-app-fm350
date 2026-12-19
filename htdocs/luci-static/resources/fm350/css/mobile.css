@@ -230,6 +230,11 @@ html.fm350-ui .fm350-net2-wrap * {
 		padding: 10px 0 !important;
 		align-items: stretch !important;
 	}
+	html.fm350-ui .fm350-service-page .cbi-value.fm350-danger-row {
+		padding: 13px 13px !important;
+		align-items: flex-start !important;
+		gap: 11px !important;
+	}
 	html.fm350-ui :is(.fm350-dial-page, .fm350-service-page) .cbi-value-title {
 		width: 100% !important;
 		min-width: 0 !important;
@@ -366,13 +371,25 @@ html.fm350-ui .fm350-net2-wrap * {
 		overflow-wrap: anywhere;
 		word-break: break-word;
 	}
+	html.fm350-ui .fm350-net2-wrap .fm350-kpi-grid .fm350-kpi-box:nth-child(7),
+	html.fm350-ui .fm350-net2-wrap .fm350-kpi-grid .fm350-kpi-box:nth-child(8) {
+		grid-column: 1 / -1;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-kpi-box.is-wide .fm350-kpi-val {
+		font-size: 14px !important;
+		line-height: 1.45 !important;
+	}
 	html.fm350-ui .fm350-net2-wrap .fm350-badge {
 		font-size: 10px;
 		line-height: 1.35;
 		padding: 2px 6px;
 		gap: 4px;
-		white-space: normal;
+		white-space: nowrap;
 		max-width: 100%;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-net2-table .fm350-badge {
+		white-space: nowrap !important;
+		flex: 0 0 auto;
 	}
 	html.fm350-ui .fm350-net2-wrap .fm350-net2-trend {
 		height: 76px;
@@ -445,6 +462,72 @@ html.fm350-ui .fm350-net2-wrap * {
 	html.fm350-ui .fm350-net2-wrap .fm350-ctrl-row .fm350-btn-ghost {
 		flex: 1 1 auto;
 		min-height: 42px;
+		justify-content: center;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-neighbor-toolbar {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 9px;
+		align-items: end;
+		margin: 10px 0 4px;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-neighbor-toolbar > .fm350-btn-glass {
+		grid-column: 1 / -1;
+		width: 100%;
+		min-height: 42px;
+		justify-content: center;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-neighbor-toolbar .fm350-control-field:last-child {
+		grid-column: 1 / -1;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-control-label,
+	html.fm350-ui .fm350-net2-wrap .fm350-field-label {
+		font-size: 11.5px !important;
+		line-height: 1.35;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-neighbor-toolbar .fm350-glass-input,
+	html.fm350-ui .fm350-net2-wrap .fm350-cell-form .fm350-glass-input {
+		width: 100% !important;
+		max-width: 100% !important;
+		min-width: 0;
+		min-height: 42px;
+		font-size: 16px !important;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-table-scroll-hint {
+		display: flex;
+		justify-content: flex-end;
+		margin: 7px 2px -2px;
+		font-size: 10.5px;
+		color: var(--fm-text-muted);
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-action-row {
+		gap: 8px !important;
+		margin-top: 14px !important;
+		padding-top: 12px !important;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-action-row .fm350-btn-glass,
+	html.fm350-ui .fm350-net2-wrap .fm350-action-row .fm350-btn-ghost {
+		flex: 1 1 auto;
+		min-height: 42px;
+		justify-content: center;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-action-row .fm350-ctrl-status {
+		flex: 1 1 100%;
+		font-size: 12px !important;
+		line-height: 1.4;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-cell-form {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+		align-items: end;
+	}
+	html.fm350-ui .fm350-net2-wrap .fm350-cell-form .fm350-btn-glass,
+	html.fm350-ui .fm350-net2-wrap .fm350-cell-form .fm350-btn-ghost {
+		width: 100%;
+		min-height: 42px;
+		padding: 8px 10px !important;
+		font-size: 13px !important;
 		justify-content: center;
 	}
 	html.fm350-ui .fm350-net2-wrap .fm350-chips-flex {
@@ -795,6 +878,16 @@ html.fm350-ui .fm350-net2-wrap * {
 	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) button {
 		flex: 1 1 auto !important;
 		font-size: 0.78rem !important;
+	}
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) .cbi-dropdown.cbi-button-apply {
+		flex: 1.45 1 0 !important;
+		padding-left: 8px !important;
+		padding-right: 8px !important;
+	}
+	html.fm350-ui body:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) .cbi-dropdown.cbi-button-apply > ul > li {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	html.fm350-ui .fm350-dashboard .fm350-hero-action {
 		justify-content: flex-start;

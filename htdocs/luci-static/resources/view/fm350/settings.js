@@ -255,7 +255,12 @@ function createRadioSwitch(initial) {
 function parseSvg(svgStr) {
 	var div = document.createElement('div');
 	div.innerHTML = svgStr.trim();
-	return div.firstElementChild;
+	var svg = div.firstElementChild;
+	if (svg) {
+		svg.setAttribute('aria-hidden', 'true');
+		svg.setAttribute('focusable', 'false');
+	}
+	return svg;
 }
 
 var SVG_ICONS = {
@@ -315,7 +320,7 @@ var SVG_ICONS = {
 		return parseSvg(`
 			<svg class="fm350-svg-icon ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
 				<rect x="5" y="5" width="14" height="14" rx="2.5"/>
-				<rect class="fm350-anim-chip-die" x="9" y="9" width="6" height="6" rx="1" fill="currentColor" fill-opacity="0.15"/>
+				<rect class="fm350-anim-chip-die fm350-svg-breathe" x="9" y="9" width="6" height="6" rx="1" fill="currentColor" fill-opacity="0.15"/>
 				<path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" stroke-linecap="round"/>
 			</svg>
 		`);
@@ -324,8 +329,10 @@ var SVG_ICONS = {
 	clock: function(cls) {
 		return parseSvg(`
 			<svg class="fm350-svg-icon ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+				<circle class="fm350-svg-ping" cx="12" cy="12" r="9.2" stroke-opacity="0.3"/>
 				<circle cx="12" cy="12" r="9.2"/>
 				<path d="M12 6.8V12l3.4 2.1" stroke-linecap="round" stroke-linejoin="round"/>
+				<circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/>
 				<path d="M12 2.8v1.4M21.2 12h-1.4M12 21.2v-1.4M2.8 12h1.4" stroke-linecap="round" opacity="0.55"/>
 			</svg>
 		`);
@@ -335,8 +342,8 @@ var SVG_ICONS = {
 		return parseSvg(`
 			<svg class="fm350-btn-icon ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 				<circle cx="12" cy="12" r="9.5" stroke-opacity="0.3"/>
-				<path class="fm350-anim-spin-cw" d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke-linecap="round"/>
-				<circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+				<path class="fm350-anim-spin-cw fm350-svg-spin" d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke-linecap="round"/>
+				<circle class="fm350-svg-breathe" cx="12" cy="12" r="2.2" fill="currentColor"/>
 			</svg>
 		`);
 	},
@@ -611,7 +618,8 @@ function injectFrostedGlassTheme() {
 		}
 
 		/* 卡片标题与图标栏 */
-		.fm350-service-page .cbi-section-legend {
+		.fm350-service-page .cbi-section-legend,
+		.fm350-service-page .cbi-section > h3 {
 			font-size: 1.1rem !important;
 			font-weight: 700 !important;
 			color: var(--fm-text-title) !important;
@@ -692,14 +700,71 @@ function injectFrostedGlassTheme() {
 			color: #e11d48;
 		}
 
-		/* 冷复位危险行隔离 */
-		.fm350-danger-row {
-			background: linear-gradient(135deg, rgba(255, 251, 245, 0.94), rgba(255, 241, 242, 0.88)) !important;
-			border: 1px solid rgba(239, 68, 68, 0.25) !important;
-			border-left: 4px solid var(--fm-danger) !important;
-			border-radius: 14px !important;
-			padding: 14px 16px !important;
-			margin-top: 12px !important;
+		/* 冷复位危险操作卡片：图标 + 标题/说明 + 右侧按钮，窄屏纵向堆叠 */
+		.fm350-service-page .fm350-danger-row {
+			display: flex !important;
+			align-items: center !important;
+			gap: 14px !important;
+			background: linear-gradient(135deg, rgba(255, 251, 245, 0.97), rgba(255, 241, 242, 0.92)) !important;
+			border: 1px solid rgba(244, 63, 94, 0.26) !important;
+			border-left: 1px solid rgba(244, 63, 94, 0.26) !important;
+			border-radius: 16px !important;
+			padding: 15px 17px !important;
+			margin-top: 14px !important;
+			box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 8px 20px -12px rgba(225, 29, 72, 0.22) !important;
+		}
+		.fm350-service-page .fm350-danger-row:hover,
+		.fm350-service-page .fm350-danger-row:focus-within {
+			background: linear-gradient(135deg, rgba(255, 252, 247, 0.99), rgba(255, 238, 240, 0.96)) !important;
+			border-color: rgba(244, 63, 94, 0.38) !important;
+		}
+		.fm350-danger-icon {
+			width: 40px;
+			height: 40px;
+			border-radius: 12px;
+			background: rgba(244, 63, 94, 0.10);
+			border: 1px solid rgba(244, 63, 94, 0.18);
+			color: #e11d48;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			flex: 0 0 auto;
+		}
+		.fm350-danger-icon svg {
+			width: 19px;
+			height: 19px;
+			display: block;
+		}
+		.fm350-danger-meta {
+			flex: 1 1 auto;
+			min-width: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+		}
+		.fm350-danger-title {
+			font-size: 0.92rem;
+			font-weight: 700;
+			color: #9f1239;
+			line-height: 1.35;
+			letter-spacing: -0.01em;
+		}
+		.fm350-danger-desc {
+			font-size: 0.79rem;
+			color: #64748b;
+			line-height: 1.55;
+			overflow-wrap: anywhere;
+			white-space: normal;
+		}
+		.fm350-danger-action {
+			flex: 0 0 auto;
+			display: flex;
+			align-items: center;
+		}
+		.fm350-danger-action .cbi-button-reset {
+			min-width: 138px;
+			min-height: 40px !important;
+			padding: 8px 16px !important;
 		}
 
 		/* 输入框与选择控件优化 */
@@ -990,10 +1055,15 @@ function injectFrostedGlassTheme() {
 			.fm350-service-page .cbi-value { align-items: flex-start !important; padding: 11px 0 !important; }
 			.fm350-service-page .cbi-value-title { width: 100% !important; min-width: 0 !important; margin-bottom: 6px; line-height: 1.35; }
 			.fm350-service-page .cbi-value-description { margin-top: 6px !important; line-height: 1.55 !important; }
-			.fm350-service-page .cbi-section-legend { flex-wrap: wrap; }
+			.fm350-service-page .cbi-section-legend,
+			.fm350-service-page .cbi-section > h3 { flex-wrap: wrap; }
 			.fm350-hero-meta h3 { flex-wrap: wrap; }
 			.fm350-hold-badge { word-break: break-all; }
 			.fm350-service-page .cbi-button { width: 100%; margin-top: 4px; }
+			.fm350-service-page .fm350-danger-row { flex-wrap: wrap; align-items: flex-start !important; gap: 11px !important; padding: 13px 13px !important; }
+			.fm350-danger-meta { flex: 1 1 calc(100% - 56px); }
+			.fm350-danger-action { flex: 1 1 100%; }
+			.fm350-danger-action .cbi-button-reset { width: 100%; margin-top: 0 !important; }
 		}
 		@media (max-width: 480px) {
 			.fm350-serv-hero { padding: 14px 16px; border-radius: 16px; }
@@ -1788,7 +1858,7 @@ return view.extend({
 			sectionStyles.forEach(function(spec) {
 				var title = spec[0], iconName = spec[1], extraClass = spec[2];
 				for (var i = 0; i < sections.length; i++) {
-					var leg = sections[i].querySelector('.cbi-section-legend');
+					var leg = sections[i].querySelector('.cbi-section-legend, h3');
 					if (!leg || leg.textContent.indexOf(title) < 0)
 						continue;
 					if (extraClass)
@@ -1799,12 +1869,33 @@ return view.extend({
 				}
 			});
 
-			// 冷复位危险行视觉隔离
+			// 冷复位危险操作卡片：重组为「图标 + 标题/说明 + 右侧按钮」，保持按钮事件引用
 			var rebootAnchor = mapNode.querySelector('[id$="-_reboot"]');
 			if (rebootAnchor) {
 				var rebootRow = rebootAnchor.closest('.cbi-value');
-				if (rebootRow)
+				if (rebootRow) {
 					rebootRow.classList.add('fm350-danger-row');
+					var rebootBtn = rebootRow.querySelector('button');
+					var rebootTitleEl = rebootRow.querySelector('.cbi-value-title');
+					var rebootDescEl = rebootRow.querySelector('.cbi-value-description');
+					var rebootTitleText = rebootTitleEl ? rebootTitleEl.textContent.trim() : _('模组冷复位');
+					var rebootDescText = rebootDescEl ? rebootDescEl.textContent.trim() : '';
+					var keepInputs = rebootRow.querySelectorAll('input, select, textarea');
+					var dangerMeta = E('div', { 'class': 'fm350-danger-meta' }, [
+						E('div', { 'class': 'fm350-danger-title' }, rebootTitleText),
+						rebootDescText ? E('div', { 'class': 'fm350-danger-desc' }, rebootDescText) : ''
+					]);
+					while (rebootRow.firstChild)
+						rebootRow.removeChild(rebootRow.firstChild);
+					rebootRow.appendChild(E('span', { 'class': 'fm350-danger-icon' }, [ SVG_ICONS.reboot() ]));
+					rebootRow.appendChild(dangerMeta);
+					if (rebootBtn) {
+						rebootBtn.classList.add('fm350-danger-btn');
+						rebootRow.appendChild(E('div', { 'class': 'fm350-danger-action' }, [ rebootBtn ]));
+					}
+					for (var ri = 0; ri < keepInputs.length; ri++)
+						rebootRow.appendChild(keepInputs[ri]);
+				}
 			}
 
 			// 为各个操作按钮注入动态 SVG 图标

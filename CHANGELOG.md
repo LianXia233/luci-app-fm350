@@ -1,3 +1,13 @@
+## 1.2.0-r33 (2026-12-19)
+
+全站 UI/UX 统一与 network / 危险操作行优化：
+
+- network 页面排版重构：KPI 改为桌面 4×2、窄屏 2 列 + 后两项通栏的完整网格；邻区扫描工具条、锁小区表单、动作行改为标签化网格布局；频段矩阵分组、移动端横向滚动提示与表头徽章不换行；修复图标重复 gradient id，所有动态 SVG 改用 currentColor 并补充扫描/呼吸动效。
+- 新增全站共享控件层 `fm350/css/controls.css`（由 `api.js` 在页面内联样式之后、`mobile.css` 之前注入）：统一旧版五页的主/次/危险按钮、Vantage Save & Apply 下拉按钮、输入框/下拉框/复选框的尺寸与主色蓝样式；页面操作条改为文档流收尾，消除 Vantage sticky 浮条遮挡卡片；兼容 LuCI 本构建的 `.cbi-section > h3` 标题并修复设置/拨号页卡片图标与 IMEI 高危卡片样式未生效。
+- 模组冷复位危险行重排为「图标 + 标题/说明 + 右侧/窄屏通栏按钮」的危险操作卡片；IMEI 高危卡片标题图标恢复危险色。
+- 全站动态 SVG 补齐（拨号、设置、AT 快捷库 / SSH 转发、状态刷新、短信搜索与空态），统一 aria-hidden 与 prefers-reduced-motion 降级。
+- 缓存版本戳：`MT5700_UI_VERSION` → `1.2.0-r33`，`CONTROLS_CSS_VERSION=1.0.0`，`MOBILE_CSS_VERSION` → `1.0.8`（api.js / sms.js），`SMS_CSS_VERSION` → `1.0.5`。
+
 ## 1.2.0-r32 (2026-12-19)
 
 修复 r31 实机验收发现的问题：

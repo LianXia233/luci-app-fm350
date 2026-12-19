@@ -60,7 +60,12 @@
 function parseSvg(svgStr) {
 	var div = document.createElement('div');
 	div.innerHTML = svgStr.trim();
-	return div.firstElementChild;
+	var svg = div.firstElementChild;
+	if (svg) {
+		svg.setAttribute('aria-hidden', 'true');
+		svg.setAttribute('focusable', 'false');
+	}
+	return svg;
 }
 
 /* 数值格式化：无效值统一显示为占位，避免输出 NaN / Infinity */
@@ -545,129 +550,137 @@ function injectTheme() {
 	if (document.getElementById(styleId)) return;
 	var css = [
 		':root {',
-		'  --fm-glass-bg: rgba(255, 255, 255, 0.72);',
-		'  --fm-glass-bg-hover: rgba(255, 255, 255, 0.85);',
-		'  --fm-glass-border: rgba(255, 255, 255, 0.85);',
-		'  --fm-glass-border-subtle: rgba(0, 0, 0, 0.06);',
+		'  --fm-glass-bg: rgba(255, 255, 255, 0.78);',
+		'  --fm-glass-bg-hover: rgba(255, 255, 255, 0.92);',
+		'  --fm-glass-border: rgba(255, 255, 255, 0.88);',
+		'  --fm-glass-border-subtle: rgba(203, 213, 225, 0.62);',
 		'  --fm-glass-shadow: 0 10px 30px -5px rgba(0, 20, 60, 0.06), 0 2px 8px rgba(0, 0, 0, 0.03);',
 		'  --fm-glass-blur: blur(18px) saturate(180%);',
-		'  --fm-primary: #0284c7;',
-		'  --fm-primary-dark: #0369a1;',
-		'  --fm-primary-light: rgba(2, 132, 199, 0.1);',
+		'  --fm-primary: #2563eb;',
+		'  --fm-primary-dark: #1d4ed8;',
+		'  --fm-primary-light: rgba(37, 99, 235, 0.1);',
+		'  --fm-primary-gradient: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);',
 		'  --fm-accent-nr: #7c3aed;',
-		'  --fm-text-main: #1e293b;',
+		'  --fm-text-main: #0f172a;',
+		'  --fm-text-body: #334155;',
 		'  --fm-text-muted: #64748b;',
 		'}',
 		'@media (prefers-color-scheme: dark) {',
 		'  :root {',
-		'    --fm-glass-bg: rgba(30, 41, 59, 0.75);',
-		'    --fm-glass-bg-hover: rgba(40, 53, 75, 0.85);',
+		'    --fm-glass-bg: rgba(30, 41, 59, 0.78);',
+		'    --fm-glass-bg-hover: rgba(40, 53, 75, 0.9);',
 		'    --fm-glass-border: rgba(255, 255, 255, 0.12);',
-		'    --fm-glass-border-subtle: rgba(255, 255, 255, 0.08);',
+		'    --fm-glass-border-subtle: rgba(255, 255, 255, 0.11);',
 		'    --fm-glass-shadow: 0 12px 35px -5px rgba(0, 0, 0, 0.35);',
 		'    --fm-text-main: #f8fafc;',
+		'    --fm-text-body: #cbd5e1;',
 		'    --fm-text-muted: #94a3b8;',
 		'  }',
 		'}',
-		'.fm350-net2-wrap { max-width: 1240px; margin: 0 auto; padding: 4px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--fm-text-main); }',
-		
-		/* 顶部标题与态势大卡 */
+		'.fm350-net2-wrap { max-width: 1240px; margin: 0 auto; padding: 2px 0 30px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--fm-text-main); }',
+
+		/* 卡片：与其他页面一致的白色毛玻璃 + 圆角 */
 		'.fm350-glass-card {',
 		'  background: var(--fm-glass-bg);',
 		'  backdrop-filter: var(--fm-glass-blur);',
 		'  -webkit-backdrop-filter: var(--fm-glass-blur);',
 		'  border: 1px solid var(--fm-glass-border);',
-		'  box-shadow: var(--fm-glass-shadow);',
+		'  box-shadow: var(--fm-glass-shadow), inset 0 1px 0 rgba(255, 255, 255, .92);',
 		'  border-radius: 20px;',
 		'  padding: 22px 24px;',
-		'  margin-bottom: 20px;',
-		'  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s;',
+		'  margin-bottom: 22px;',
+		'  transition: box-shadow 0.25s ease, background-color 0.25s ease;',
 		'  position: relative;',
 		'  overflow: hidden;',
 		'}',
 		'.fm350-glass-card::before {',
 		'  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1.5px;',
-		'  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.8), transparent);',
+		'  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.9), transparent);',
 		'  pointer-events: none;',
 		'}',
-		
-		/* 标题与副标 */
-		'.fm350-card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }',
-		'.fm350-net2-title { margin: 0; font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 10px; color: var(--fm-text-main); letter-spacing: -0.2px; }',
-		'.fm350-net2-sub { margin: -6px 0 16px; font-size: 12.5px; color: var(--fm-text-muted); line-height: 1.6; }',
-		
-		/* KPI 仪表盘网格 */
-		'.fm350-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }',
+		'.fm350-card-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 14px; }',
+		'.fm350-net2-title { margin: 0; font-size: 16.5px; font-weight: 700; display: flex; align-items: center; gap: 10px; color: var(--fm-text-main); letter-spacing: -0.01em; line-height: 1.35; min-width: 0; }',
+		'.fm350-net2-title .fm350-svg-icon { width: 22px; height: 22px; color: var(--fm-primary); flex: 0 0 auto; }',
+		'.fm350-net2-title .fm350-icon-band { color: #7c3aed; }',
+		'.fm350-net2-title .fm350-icon-target { color: var(--fm-primary); }',
+		'.fm350-net2-title .fm350-icon-gear { color: #059669; }',
+		'.fm350-card-header > .fm350-badge { flex: 0 1 auto; max-width: 100%; white-space: normal; line-height: 1.4; }',
+		'.fm350-net2-sub { margin: -2px 0 16px; font-size: 12.5px; color: var(--fm-text-muted); line-height: 1.65; }',
+
+		/* KPI：桌面 4 列 × 2 行完整网格，不再出现 5+3 或孤立第 7 项 */
+		'.fm350-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin-bottom: 16px; align-items: stretch; }',
 		'.fm350-kpi-box {',
-		'  background: rgba(255, 255, 255, 0.45);',
+		'  background: rgba(255, 255, 255, 0.54);',
 		'  border: 1px solid var(--fm-glass-border-subtle);',
 		'  border-radius: 14px;',
-		'  padding: 12px 14px;',
-		'  display: flex; flex-direction: column; justify-content: space-between;',
+		'  padding: 13px 15px;',
+		'  min-width: 0;',
+		'  display: flex; flex-direction: column; justify-content: space-between; gap: 9px;',
 		'  box-shadow: inset 0 1px 2px rgba(255,255,255,0.6);',
-		'  transition: background 0.2s, transform 0.2s;',
+		'  transition: background-color 0.2s ease, transform 0.2s ease, border-color 0.2s ease;',
 		'}',
 		'@media (prefers-color-scheme: dark) {',
 		'  .fm350-kpi-box { background: rgba(255, 255, 255, 0.04); box-shadow: none; }',
 		'}',
-		'.fm350-kpi-box:hover { background: var(--fm-glass-bg-hover); transform: translateY(-2px); }',
-		'.fm350-kpi-label { font-size: 11.5px; font-weight: 500; color: var(--fm-text-muted); margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; }',
-		'.fm350-kpi-val { font-size: 20px; font-weight: 700; color: var(--fm-text-main); display: flex; align-items: baseline; gap: 4px; line-height: 1.2; word-break: break-all; }',
-		'.fm350-kpi-val .u { font-size: 11px; font-weight: 500; color: var(--fm-text-muted); }',
-		
+		'.fm350-kpi-box:hover { background: var(--fm-glass-bg-hover); border-color: rgba(37, 99, 235, .18); transform: translateY(-2px); }',
+		'.fm350-kpi-label { font-size: 12px; font-weight: 600; color: var(--fm-text-muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; line-height: 1.4; min-width: 0; flex-wrap: wrap; }',
+		'.fm350-kpi-label > .fm350-badge { flex: 0 0 auto; }',
+		'.fm350-kpi-val { font-size: 21px; font-weight: 700; color: var(--fm-text-main); display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; line-height: 1.25; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }',
+		'.fm350-kpi-val .u { font-size: 11.5px; font-weight: 500; color: var(--fm-text-muted); }',
+		'.fm350-kpi-box.is-wide .fm350-kpi-val { font-size: 15.5px; font-weight: 700; line-height: 1.5; align-items: center; }',
+
 		/* 状态徽章与呼吸灯 */
-		'.fm350-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 30px; font-size: 11.5px; font-weight: 600; }',
+		'.fm350-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 30px; font-size: 11.5px; font-weight: 600; line-height: 1.35; white-space: nowrap; }',
 		'.fm350-badge.ok { background: rgba(16, 185, 129, 0.12); color: #059669; }',
 		'.fm350-badge.warn { background: rgba(245, 158, 11, 0.12); color: #d97706; }',
 		'.fm350-badge.danger { background: rgba(239, 68, 68, 0.12); color: #dc2626; }',
-		'.fm350-badge.lock { background: rgba(2, 132, 199, 0.12); color: #0284c7; }',
+		'.fm350-badge.lock { background: rgba(37, 99, 235, 0.11); color: var(--fm-primary); }',
 		'.fm350-badge.nr { background: rgba(124, 58, 237, 0.12); color: #7c3aed; }',
 		'.fm350-badge.muted { background: rgba(100, 116, 139, 0.12); color: #64748b; }',
-		'.fm350-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }',
+		'.fm350-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; flex: 0 0 auto; }',
 		'.fm350-dot.pulse { animation: fm-pulse 2s infinite cubic-bezier(0.4, 0, 0.6, 1); }',
 		'@keyframes fm-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(1.3); } }',
 
 		/* 趋势图表区 */
-		'.fm350-trend-container {',
-		'  background: rgba(255, 255, 255, 0.35);',
-		'  border: 1px solid var(--fm-glass-border-subtle);',
-		'  border-radius: 14px; padding: 14px 16px;',
-		'  margin-top: 14px;',
-		'}',
-		'@media (prefers-color-scheme: dark) {',
-		'  .fm350-trend-container { background: rgba(0, 0, 0, 0.2); }',
-		'}',
+		'.fm350-trend-container { background: rgba(255, 255, 255, 0.42); border: 1px solid var(--fm-glass-border-subtle); border-radius: 14px; padding: 14px 16px; margin-top: 14px; }',
+		'@media (prefers-color-scheme: dark) { .fm350-trend-container { background: rgba(0, 0, 0, 0.2); } }',
 		'.fm350-net2-trend { width: 100%; height: 86px; display: block; overflow: visible; }',
-		
+
 		/* 诊断条目 */
-		'.fm350-diag-grid { display: grid; gap: 8px; margin-top: 12px; }',
-		'.fm350-net2-diag {',
-		'  padding: 10px 14px; border-radius: 12px; font-size: 12.5px; line-height: 1.6;',
-		'  background: rgba(255, 255, 255, 0.5); border: 1px solid var(--fm-glass-border-subtle);',
-		'  border-left: 4px solid #64748b; color: var(--fm-text-main);',
+		'.fm350-diag-grid { display: grid; gap: 9px; margin-top: 13px; }',
+		'.fm350-net2-diag { padding: 11px 14px; border-radius: 12px; font-size: 12.5px; line-height: 1.65; background: rgba(255, 255, 255, 0.56); border: 1px solid var(--fm-glass-border-subtle); border-left: 4px solid #64748b; color: var(--fm-text-body); overflow-wrap: anywhere; }',
+		'@media (prefers-color-scheme: dark) { .fm350-net2-diag { background: rgba(255, 255, 255, 0.04); } }',
+		'.fm350-net2-diag.ok { border-left-color: #10b981; background: rgba(16, 185, 129, 0.07); }',
+		'.fm350-net2-diag.warn { border-left-color: #f59e0b; background: rgba(245, 158, 11, 0.07); }',
+		'.fm350-net2-diag.danger { border-left-color: #ef4444; background: rgba(239, 68, 68, 0.07); }',
+
+		/* 邻区控制工具条：按钮 + 3 组带标签下拉，桌面一行、窄屏网格 */
+		'.fm350-neighbor-toolbar { display: grid; grid-template-columns: minmax(170px, auto) repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; margin: 14px 0 6px; }',
+		'.fm350-neighbor-toolbar > .fm350-btn-glass { align-self: end; min-height: 40px !important; padding-left: 16px !important; padding-right: 16px !important; }',
+		'.fm350-control-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }',
+		'.fm350-control-label { font-size: 12px; font-weight: 600; color: var(--fm-text-muted); line-height: 1.35; padding-left: 2px; white-space: nowrap; }',
+		'.fm350-control-field .fm350-glass-input { width: 100%; min-width: 0; }',
+		'@media (max-width: 1024px) {',
+		'  .fm350-neighbor-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }',
+		'  .fm350-neighbor-toolbar > .fm350-btn-glass { width: 100%; }',
 		'}',
-		'@media (prefers-color-scheme: dark) {',
-		'  .fm350-net2-diag { background: rgba(255, 255, 255, 0.04); }',
-		'}',
-		'.fm350-net2-diag.ok { border-left-color: #10b981; background: rgba(16, 185, 129, 0.06); }',
-		'.fm350-net2-diag.warn { border-left-color: #f59e0b; background: rgba(245, 158, 11, 0.06); }',
-		'.fm350-net2-diag.danger { border-left-color: #ef4444; background: rgba(239, 68, 68, 0.06); }',
 
 		/* 表格区域 */
-		'.fm350-table-wrap { overflow-x: auto; margin-top: 12px; border-radius: 12px; border: 1px solid var(--fm-glass-border-subtle); }',
+		'.fm350-table-scroll-hint { display: none; }',
+		'.fm350-table-wrap { overflow-x: auto; margin-top: 12px; border-radius: 12px; border: 1px solid var(--fm-glass-border-subtle); background: rgba(255, 255, 255, .24); scrollbar-width: thin; }',
 		'.fm350-net2-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }',
 		'.fm350-net2-table th {',
-		'  background: rgba(255, 255, 255, 0.6);',
-		'  color: var(--fm-text-muted); font-weight: 600; padding: 10px 12px; text-align: left;',
+		'  background: rgba(248, 250, 252, 0.88);',
+		'  color: var(--fm-text-muted); font-weight: 600; padding: 11px 12px; text-align: left;',
 		'  border-bottom: 1px solid var(--fm-glass-border-subtle); cursor: pointer; user-select: none;',
-		'  transition: color 0.15s;',
+		'  transition: color 0.15s ease, background-color 0.15s ease; white-space: nowrap; line-height: 1.4;',
 		'}',
-		'@media (prefers-color-scheme: dark) { .fm350-net2-table th { background: rgba(255, 255, 255, 0.05); } }',
-		'.fm350-net2-table th:hover { color: var(--fm-primary); }',
-		'.fm350-net2-table td { padding: 9px 12px; border-bottom: 1px solid var(--fm-glass-border-subtle); white-space: nowrap; }',
+		'@media (prefers-color-scheme: dark) { .fm350-net2-table th { background: rgba(255, 255, 255, 0.06); } }',
+		'.fm350-net2-table th:hover { color: var(--fm-primary); background: rgba(37, 99, 235, 0.06); }',
+		'.fm350-net2-table td { padding: 10px 12px; border-bottom: 1px solid var(--fm-glass-border-subtle); white-space: nowrap; line-height: 1.45; }',
 		'.fm350-net2-table tr:last-child td { border-bottom: none; }',
-		'.fm350-net2-table tr:hover td { background: rgba(255, 255, 255, 0.4); }',
-		'.fm350-net2-table tr.serving { background: rgba(2, 132, 199, 0.08); font-weight: 600; }',
+		'.fm350-net2-table tr:hover td { background: rgba(255, 255, 255, 0.48); }',
+		'.fm350-net2-table tr.serving { background: rgba(37, 99, 235, 0.08); font-weight: 600; }',
 		'.fm350-net2-table tr.muted td { opacity: 0.55; }',
 
 		/* 信号指示条 */
@@ -675,51 +688,70 @@ function injectTheme() {
 		'@media (prefers-color-scheme: dark) { .fm350-meter { background: rgba(255,255,255,0.1); } }',
 		'.fm350-meter-fill { height: 100%; border-radius: 4px; transition: width 0.3s ease; }',
 
+		/* 频段分组与动作行 */
+		'.fm350-band-group { margin-top: 15px; }',
+		'.fm350-band-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; margin-bottom: 9px; color: var(--fm-text-muted); line-height: 1.4; }',
+		'.fm350-band-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; box-shadow: 0 0 0 3px rgba(148,163,184,.12); }',
+		'.fm350-action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 17px; padding-top: 14px; border-top: 1px dashed var(--fm-glass-border-subtle); }',
+		'.fm350-action-row .fm350-ctrl-status { font-size: 12px; color: var(--fm-text-muted); line-height: 1.4; }',
+
+		/* 锁小区表单：标签 + 输入 + 按钮网格排齐 */
+		'.fm350-cell-form { display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 210px) max-content max-content; gap: 12px; align-items: end; justify-content: start; margin-top: 4px; }',
+		'.fm350-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }',
+		'.fm350-field-label { font-size: 12px; font-weight: 600; color: var(--fm-text-muted); line-height: 1.35; padding-left: 2px; }',
+		'.fm350-cell-form .fm350-glass-input { width: 100% !important; min-width: 0; }',
+		'.fm350-cell-form .fm350-btn-glass, .fm350-cell-form .fm350-btn-ghost { justify-self: start; min-height: 40px !important; }',
+		'@media (max-width: 900px) {',
+		'  .fm350-cell-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }',
+		'  .fm350-cell-form .fm350-btn-glass, .fm350-cell-form .fm350-btn-ghost { width: 100%; justify-self: stretch; }',
+		'}',
+
 		/* 交互组件：Chips / 选项卡 */
 		'.fm350-chips-flex { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }',
 		'.fm350-net2-chip {',
 		'  border: 1px solid var(--fm-glass-border-subtle); border-radius: 10px;',
 		'  padding: 6px 13px; font-size: 12.5px; font-weight: 500; cursor: pointer; user-select: none;',
-		'  background: rgba(255, 255, 255, 0.6); color: var(--fm-text-main);',
+		'  background: rgba(255, 255, 255, 0.68); color: var(--fm-text-main); line-height: 1.35;',
 		'  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); display: inline-flex; align-items: center; gap: 6px;',
 		'}',
 		'@media (prefers-color-scheme: dark) { .fm350-net2-chip { background: rgba(255,255,255,0.05); } }',
-		'.fm350-net2-chip:hover { transform: translateY(-1.5px); background: var(--fm-glass-bg-hover); box-shadow: 0 3px 10px rgba(0,0,0,0.05); }',
+		'.fm350-net2-chip:hover { transform: translateY(-1.5px); background: var(--fm-glass-bg-hover); border-color: rgba(37, 99, 235, .28); box-shadow: 0 3px 10px rgba(0,0,0,0.05); }',
 		'.fm350-net2-chip.on {',
-		'  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);',
-		'  color: #ffffff; border-color: #0284c7;',
-		'  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.35);',
+		'  background: var(--fm-primary-gradient);',
+		'  color: #ffffff; border-color: transparent;',
+		'  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);',
 		'}',
 		'.fm350-net2-chip.preset {',
-		'  background: rgba(2, 132, 199, 0.06); border-color: rgba(2, 132, 199, 0.25); color: var(--fm-primary);',
+		'  background: rgba(37, 99, 235, 0.06); border-color: rgba(37, 99, 235, 0.24); color: var(--fm-primary); font-weight: 600;',
 		'}',
-		'.fm350-net2-chip.preset:hover { background: rgba(2, 132, 199, 0.15); }',
+		'.fm350-net2-chip.preset:hover { background: rgba(37, 99, 235, 0.14); }',
 
-		/* 输入框与按钮美化 */
+		/* 兼容旧控件类 */
 		'.fm350-ctrl-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }',
 		'.fm350-glass-input {',
-		'  background: rgba(255, 255, 255, 0.7) !important;',
+		'  background: rgba(255, 255, 255, 0.92) !important;',
 		'  border: 1px solid var(--fm-glass-border-subtle) !important;',
-		'  border-radius: 9px !important; padding: 7px 11px !important;',
-		'  font-size: 13px !important; color: var(--fm-text-main) !important;',
-		'  outline: none; transition: border-color 0.2s, box-shadow 0.2s;',
+		'  border-radius: 12px !important; padding: 8px 13px !important;',
+		'  font-size: 14px !important; color: var(--fm-text-main) !important;',
+		'  outline: none; transition: border-color 0.2s ease, box-shadow 0.2s ease;',
 		'}',
 		'@media (prefers-color-scheme: dark) { .fm350-glass-input { background: rgba(255,255,255,0.08) !important; } }',
-		'.fm350-glass-input:focus { border-color: var(--fm-primary) !important; box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.2) !important; }',
+		'.fm350-glass-input:focus { border-color: var(--fm-primary) !important; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16) !important; }',
 		'.fm350-btn-glass {',
-		'  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important; color: #fff !important;',
-		'  border: none !important; border-radius: 9px !important; padding: 7px 16px !important;',
-		'  font-size: 13px !important; font-weight: 600 !important; cursor: pointer; display: inline-flex;',
-		'  align-items: center; gap: 6px; box-shadow: 0 3px 10px rgba(2, 132, 199, 0.25); transition: all 0.2s !important;',
+		'  background: var(--fm-primary-gradient) !important; color: #fff !important;',
+		'  border: none !important; border-radius: 12px !important; padding: 8px 18px !important;',
+		'  font-size: 0.875rem !important; font-weight: 600 !important; cursor: pointer; display: inline-flex;',
+		'  align-items: center; justify-content: center; gap: 7px; line-height: 1.25;',
+		'  box-shadow: 0 6px 18px -4px rgba(37, 99, 235, 0.38); transition: all 0.2s !important;',
 		'}',
-		'.fm350-btn-glass:hover { transform: translateY(-1px); box-shadow: 0 5px 14px rgba(2, 132, 199, 0.35); }',
+		'.fm350-btn-glass:hover { transform: translateY(-1px); box-shadow: 0 9px 24px -4px rgba(37, 99, 235, 0.46); }',
 		'.fm350-btn-ghost {',
-		'  background: rgba(255, 255, 255, 0.6) !important; color: var(--fm-text-main) !important;',
-		'  border: 1px solid var(--fm-glass-border-subtle) !important; border-radius: 9px !important;',
-		'  padding: 7px 14px !important; font-size: 13px !important; font-weight: 500 !important; cursor: pointer;',
-		'  transition: all 0.2s !important;',
+		'  background: rgba(255, 255, 255, 0.88) !important; color: #334155 !important;',
+		'  border: 1px solid var(--fm-glass-border-subtle) !important; border-radius: 12px !important;',
+		'  padding: 8px 16px !important; font-size: 0.875rem !important; font-weight: 600 !important; cursor: pointer;',
+		'  line-height: 1.25; transition: all 0.2s !important;',
 		'}',
-		'.fm350-btn-ghost:hover { background: var(--fm-glass-bg-hover) !important; transform: translateY(-1px); }',
+		'.fm350-btn-ghost:hover { background: #ffffff !important; border-color: rgba(37, 99, 235, .4) !important; color: var(--fm-primary-dark) !important; transform: translateY(-1px); }',
 
 		/* 危险操作弹窗 */
 		'.fm350-net2-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(8px); z-index: 99999; display: flex; align-items: center; justify-content: center; }',
@@ -732,28 +764,40 @@ function injectTheme() {
 		'.fm350-net2-modal h4 { margin: 0 0 10px; font-size: 16px; font-weight: 700; color: var(--fm-text-main); }',
 		'.fm350-net2-modal p { margin: 0 0 16px; font-size: 13px; color: var(--fm-text-muted); line-height: 1.6; }',
 
-		/* 图标动效 */
-		'.fm350-rot-scan { transform-origin: 12px 12px; animation: fm-spin 2.6s linear infinite; }',
+		/* 图标动效（页面内联补充；全站工具类在 controls.css） */
+		'.fm350-rot-scan { transform-box: view-box; transform-origin: 12px 12px; animation: fm-spin 2.6s linear infinite; }',
 		'@keyframes fm-spin { 100% { transform: rotate(360deg); } }',
 		'.fm350-wave-anim { animation: fm-wave 2s ease-in-out infinite alternate; }',
 		'@keyframes fm-wave { 0% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 24; } }',
 
-		/* ---------------- 响应式布局适配 ----------------
-		   仅在小屏（<=767px / <=480px）调整排列、间距与滚动，不改变任何颜色、
-		   字体、边框、圆角、阴影等视觉元素；桌面端（>=768px）样式保持不变。
-		   邻区表格列多且禁止折行，小屏固定最小宽度后由外层容器横向滚动。 */
+		/* 响应式 */
 		'@media (max-width: 767px) {',
-		'  .fm350-net2-wrap { padding: 2px; }',
-		'  .fm350-glass-card { padding: 16px 16px; }',
-		'  .fm350-card-header { flex-wrap: wrap; gap: 8px; }',
-		'  .fm350-net2-title { flex-wrap: wrap; }',
+		'  .fm350-net2-wrap { padding: 0 0 26px; }',
+		'  .fm350-glass-card { padding: 15px 14px; border-radius: 16px; margin-bottom: 14px; }',
+		'  .fm350-card-header { align-items: flex-start; gap: 7px 8px; margin-bottom: 10px; }',
+		'  .fm350-net2-title { flex-wrap: wrap; font-size: 15px; }',
 		'  .fm350-net2-sub { margin-bottom: 12px; }',
-		'  .fm350-net2-table { min-width: 760px; }',
-		'  .fm350-table-wrap { -webkit-overflow-scrolling: touch; }',
+		'  .fm350-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }',
+		'  .fm350-kpi-box { padding: 10px 11px; gap: 7px; }',
+		'  .fm350-kpi-val { font-size: 18px; }',
+		'  .fm350-kpi-box.is-wide .fm350-kpi-val { font-size: 14px; }',
+		'  .fm350-neighbor-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 10px; }',
+		'  .fm350-neighbor-toolbar > .fm350-btn-glass { grid-column: 1 / -1; width: 100%; }',
+		'  .fm350-neighbor-toolbar .fm350-control-field:last-child { grid-column: 1 / -1; }',
+		'  .fm350-control-field .fm350-glass-input { min-height: 42px; font-size: 16px !important; }',
+		'  .fm350-table-scroll-hint { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin: 8px 2px -2px; font-size: 11px; color: var(--fm-text-muted); line-height: 1.4; }',
+		'  .fm350-net2-table { min-width: 720px; }',
+		'  .fm350-table-wrap { -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }',
+		'  .fm350-action-row { gap: 8px; }',
+		'  .fm350-action-row .fm350-btn-glass, .fm350-action-row .fm350-btn-ghost { flex: 1 1 auto; min-height: 42px; }',
+		'  .fm350-action-row .fm350-ctrl-status { flex: 1 1 100%; }',
+		'  .fm350-cell-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }',
+		'  .fm350-cell-form .fm350-glass-input { min-height: 42px; font-size: 16px !important; }',
+		'  .fm350-cell-form .fm350-btn-glass, .fm350-cell-form .fm350-btn-ghost { min-height: 42px; font-size: 13px !important; padding: 8px 10px !important; }',
 		'  .fm350-glass-input { max-width: 100%; }',
 		'}',
 		'@media (max-width: 480px) {',
-		'  .fm350-glass-card { padding: 14px 12px; }',
+		'  .fm350-glass-card { padding: 13px 12px; }',
 		'  .fm350-net2-modal { padding: 16px 14px; }',
 		'}'
 	].join('');
@@ -766,56 +810,54 @@ function injectTheme() {
  * ================================================================ */
 
 var DYNAMIC_ICONS = {
-	/* 态势雷达：带旋转扫描波与呼吸内环 */
+	/* 态势雷达：旋转扫描扇面 + 呼吸同心环（无重复 gradient id） */
 	radar: function(isScanning) {
 		return parseSvg(
-			'<svg class="fm350-svg-icon" viewBox="0 0 24 24" width="22" height="22" fill="none">' +
-				'<circle cx="12" cy="12" r="10" stroke="#0284c7" stroke-opacity="0.25" stroke-width="1.5"/>' +
-				'<circle cx="12" cy="12" r="6" stroke="#0284c7" stroke-opacity="0.45" stroke-width="1.2"/>' +
-				'<circle cx="12" cy="12" r="2.2" fill="#0284c7"/>' +
-				'<g class="' + (isScanning ? 'fm350-rot-scan' : '') + '">' +
-					'<path d="M12 12 L21 7 A10 10 0 0 0 12 2 Z" fill="url(#radar-beam)" fill-opacity="0.45"/>' +
-					'<line x1="12" y1="12" x2="21" y2="7" stroke="#0284c7" stroke-width="1.6" stroke-linecap="round"/>' +
+			'<svg class="fm350-svg-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor">' +
+				'<circle class="fm350-svg-breathe" cx="12" cy="12" r="10" stroke-opacity="0.24" stroke-width="1.5"/>' +
+				'<circle cx="12" cy="12" r="6" stroke-opacity="0.42" stroke-width="1.2"/>' +
+				'<circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>' +
+				'<g class="' + (isScanning ? 'fm350-svg-spin-fast' : 'fm350-rot-scan') + '">' +
+					'<path d="M12 12 L21 7 A10 10 0 0 0 12 2 Z" fill="currentColor" fill-opacity="0.16" stroke="none"/>' +
+					'<line x1="12" y1="12" x2="21" y2="7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>' +
 				'</g>' +
-				'<defs>' +
-					'<linearGradient id="radar-beam" x1="12" y1="12" x2="21" y2="7">' +
-						'<stop offset="0%" stop-color="#0284c7" stop-opacity="0.1"/>' +
-						'<stop offset="100%" stop-color="#38bdf8" stop-opacity="0.8"/>' +
-					'</linearGradient>' +
-				'</defs>' +
 			'</svg>'
 		);
 	},
-	/* 频段载波：动态频域波浪 */
+	/* 频段载波：流动频域波浪 */
 	band: function() {
 		return parseSvg(
-			'<svg class="fm350-svg-icon" viewBox="0 0 24 24" width="22" height="22" fill="none">' +
-				'<path d="M2 12 C 5 4, 8 4, 11 12 C 14 20, 17 20, 22 12" stroke="#7c3aed" stroke-width="2" stroke-linecap="round" stroke-dasharray="32" class="fm350-wave-anim"/>' +
-				'<line x1="2" y1="20" x2="22" y2="20" stroke="currentColor" stroke-opacity="0.2" stroke-width="1.5" stroke-linecap="round"/>' +
-				'<circle cx="11" cy="12" r="2" fill="#7c3aed"/>' +
+			'<svg class="fm350-svg-icon fm350-icon-band" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor">' +
+				'<path class="fm350-svg-dash" d="M2 12 C 5 4, 8 4, 11 12 C 14 20, 17 20, 22 12" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 3"/>' +
+				'<line x1="2" y1="20" x2="22" y2="20" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.5" stroke-linecap="round"/>' +
+				'<circle class="fm350-svg-glow" cx="11" cy="12" r="2" fill="currentColor" stroke="none"/>' +
 			'</svg>'
 		);
 	},
-	/* 锁小区：对焦十字与光标瞄准 */
+	/* 锁小区：对焦十字与呼吸瞄准环 */
 	target: function() {
 		return parseSvg(
-			'<svg class="fm350-svg-icon" viewBox="0 0 24 24" width="22" height="22" fill="none">' +
-				'<circle cx="12" cy="12" r="8.5" stroke="#0284c7" stroke-opacity="0.3" stroke-width="1.5"/>' +
-				'<circle cx="12" cy="12" r="4" stroke="#0284c7" stroke-width="1.8"/>' +
-				'<circle cx="12" cy="12" r="1.5" fill="#0284c7"/>' +
-				'<line x1="12" y1="1" x2="12" y2="5" stroke="#0284c7" stroke-width="1.8" stroke-linecap="round"/>' +
-				'<line x1="12" y1="19" x2="12" y2="23" stroke="#0284c7" stroke-width="1.8" stroke-linecap="round"/>' +
-				'<line x1="1" y1="12" x2="5" y2="12" stroke="#0284c7" stroke-width="1.8" stroke-linecap="round"/>' +
-				'<line x1="19" y1="12" x2="23" y2="12" stroke="#0284c7" stroke-width="1.8" stroke-linecap="round"/>' +
+			'<svg class="fm350-svg-icon fm350-icon-target" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor">' +
+				'<circle class="fm350-svg-ping" cx="12" cy="12" r="8.5" stroke-opacity="0.35" stroke-width="1.4"/>' +
+				'<circle cx="12" cy="12" r="8.5" stroke-opacity="0.55" stroke-width="1.4"/>' +
+				'<circle cx="12" cy="12" r="4" stroke-width="1.8"/>' +
+				'<circle class="fm350-svg-breathe" cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>' +
+				'<line x1="12" y1="1" x2="12" y2="5" stroke-width="1.8" stroke-linecap="round"/>' +
+				'<line x1="12" y1="19" x2="12" y2="23" stroke-width="1.8" stroke-linecap="round"/>' +
+				'<line x1="1" y1="12" x2="5" y2="12" stroke-width="1.8" stroke-linecap="round"/>' +
+				'<line x1="19" y1="12" x2="23" y2="12" stroke-width="1.8" stroke-linecap="round"/>' +
 			'</svg>'
 		);
 	},
-	/* 网络制式齿轮 */
+	/* 网络制式齿轮：缓慢啮合旋转 */
 	gear: function() {
 		return parseSvg(
-			'<svg class="fm350-svg-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#059669" stroke-width="1.8" stroke-linecap="round">' +
-				'<circle cx="12" cy="12" r="3.2"/>' +
-				'<path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9L17.3 6.7M6.7 17.3L4.9 19.1"/>' +
+			'<svg class="fm350-svg-icon fm350-icon-gear" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">' +
+				'<g class="fm350-svg-spin-rev">' +
+					'<circle cx="12" cy="12" r="3.2"/>' +
+					'<path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9L17.3 6.7M6.7 17.3L4.9 19.1"/>' +
+				'</g>' +
+				'<circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>' +
 			'</svg>'
 		);
 	}
@@ -980,8 +1022,8 @@ function renderAll(host, state) {
 function buildSituation(state, host) {
 	var s = state.cells.serving;
 
-	var kpiBox = function(label, val, unit, tag) {
-		return E('div', { 'class': 'fm350-kpi-box' }, [
+	var kpiBox = function(label, val, unit, tag, extraClass) {
+		return E('div', { 'class': 'fm350-kpi-box' + (extraClass ? ' ' + extraClass : '') }, [
 			E('div', { 'class': 'fm350-kpi-label' }, [
 				label,
 				tag || ''
@@ -1023,7 +1065,8 @@ function buildSituation(state, host) {
 			E('span', { 'class': 'fm350-badge ' + sinrGrade.cls }, sinrGrade.text)
 		),
 		kpiBox('小区锁定状态', gtactSummary(state.gtact), null,
-			E('span', { 'class': lockBadge }, state.emm.locked ? '已物理锁定' : '自由驻留')
+			E('span', { 'class': lockBadge }, state.emm.locked ? '已物理锁定' : '自由驻留'),
+			'is-wide'
 		)
 	];
 
@@ -1086,8 +1129,8 @@ function buildTrend(state) {
 	var svg = '<svg class="fm350-net2-trend" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
 		'<defs>' +
 			'<linearGradient id="rsrp-fill" x1="0" y1="0" x2="0" y2="1">' +
-				'<stop offset="0%" stop-color="#0284c7" stop-opacity="0.35"/>' +
-				'<stop offset="100%" stop-color="#0284c7" stop-opacity="0.0"/>' +
+				'<stop offset="0%" stop-color="#2563eb" stop-opacity="0.35"/>' +
+				'<stop offset="100%" stop-color="#2563eb" stop-opacity="0.0"/>' +
 			'</linearGradient>' +
 		'</defs>' +
 		'<line x1="0" y1="' + yOfRsrp(-85) + '" x2="' + W + '" y2="' + yOfRsrp(-85) +
@@ -1095,7 +1138,7 @@ function buildTrend(state) {
 		'<line x1="0" y1="' + yOfRsrp(-105) + '" x2="' + W + '" y2="' + yOfRsrp(-105) +
 			'" stroke="#f59e0b" stroke-opacity=".3" stroke-width=".4" stroke-dasharray="2 2"/>' +
 		'<path d="' + areaRsrp + '" fill="url(#rsrp-fill)"/>' +
-		'<path d="' + pathRsrp + '" fill="none" stroke="#0284c7" stroke-width="1.2" stroke-linecap="round"/>' +
+		'<path d="' + pathRsrp + '" fill="none" stroke="#2563eb" stroke-width="1.2" stroke-linecap="round"/>' +
 		'<path d="' + pathSinr + '" fill="none" stroke="#10b981" stroke-width="1.0" stroke-linecap="round" stroke-dasharray="1 0.6"/>' +
 	'</svg>';
 
@@ -1103,7 +1146,7 @@ function buildTrend(state) {
 		E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;' }, [
 			E('span', { 'style': 'font-size:11.5px;font-weight:600;color:var(--fm-text-muted)' }, '时域射频波动曲线 (最近采样 40 点)'),
 			E('div', { 'style': 'display:flex;gap:12px;font-size:11px;' }, [
-				E('span', { 'style': 'color:#0284c7;font-weight:600' }, '● RSRP 强度 (dBm)'),
+				E('span', { 'style': 'color:#2563eb;font-weight:600' }, '● RSRP 强度 (dBm)'),
 				E('span', { 'style': 'color:#10b981;font-weight:600' }, '■ SINR 质噪比 (dB)')
 			])
 		]),
@@ -1237,12 +1280,22 @@ function buildNeighbors(state, host) {
 		]),
 		E('p', { 'class': 'fm350-net2-sub' },
 			'监听当前地理位置下空口下行同步信令。支持点击表头多维排序，无感静默扫描不中断当前链路。'),
-		E('div', { 'class': 'fm350-ctrl-row' }, [
+		E('div', { 'class': 'fm350-neighbor-toolbar' }, [
 			scanBtn,
-			E('span', { 'style': 'font-size:12px;margin-left:6px;' }, '自动轮询:'), autoSel,
-			E('span', { 'style': 'font-size:12px;margin-left:6px;' }, '制式过滤:'), ratSel,
-			E('span', { 'style': 'font-size:12px;margin-left:6px;' }, '信号阈值:'), minSel
+			E('label', { 'class': 'fm350-control-field' }, [
+				E('span', { 'class': 'fm350-control-label' }, '自动轮询'),
+				autoSel
+			]),
+			E('label', { 'class': 'fm350-control-field' }, [
+				E('span', { 'class': 'fm350-control-label' }, '制式过滤'),
+				ratSel
+			]),
+			E('label', { 'class': 'fm350-control-field' }, [
+				E('span', { 'class': 'fm350-control-label' }, '信号阈值'),
+				minSel
+			])
 		]),
+		E('div', { 'class': 'fm350-table-scroll-hint' }, '← 左右滑动查看全部列 →'),
 		E('div', { 'class': 'fm350-table-wrap' }, table)
 	]);
 
@@ -1459,25 +1512,25 @@ function buildBandLock(state, host) {
 			E('div', { 'style': 'font-size:12px;font-weight:600;margin-bottom:8px;color:var(--fm-text-muted)' }, '常用一键预设:'),
 			presetRow
 		]),
-		E('div', { 'style': 'margin-top:14px;' }, [
-			E('div', { 'style': 'font-size:12px;font-weight:600;margin-bottom:8px;color:#7c3aed' }, '5G NR 频段矩阵:'),
+		E('div', { 'class': 'fm350-band-group' }, [
+			E('div', { 'class': 'fm350-band-title' }, [ E('i', { 'class': 'fm350-band-dot', 'style': 'background:#7c3aed' }), '5G NR 频段矩阵' ]),
 			chipRow(groups.nr, '#7c3aed')
 		]),
-		E('div', { 'style': 'margin-top:14px;' }, [
-			E('div', { 'style': 'font-size:12px;font-weight:600;margin-bottom:8px;color:#d97706' }, '3G UMTS 频段矩阵:'),
+		E('div', { 'class': 'fm350-band-group' }, [
+			E('div', { 'class': 'fm350-band-title' }, [ E('i', { 'class': 'fm350-band-dot', 'style': 'background:#d97706' }), '3G UMTS 频段矩阵' ]),
 			chipRow(groups.umts, '#d97706')
 		]),
-		E('div', { 'style': 'margin-top:14px;' }, [
-			E('div', { 'style': 'font-size:12px;font-weight:600;margin-bottom:8px;color:#0284c7' }, '4G LTE 频段矩阵:'),
-			chipRow(groups.lte, '#0284c7')
+		E('div', { 'class': 'fm350-band-group' }, [
+			E('div', { 'class': 'fm350-band-title' }, [ E('i', { 'class': 'fm350-band-dot', 'style': 'background:#2563eb' }), '4G LTE 频段矩阵' ]),
+			chipRow(groups.lte, '#2563eb')
 		]),
-		E('div', { 'class': 'fm350-ctrl-row', 'style': 'margin-top:16px;' }, [
+		E('div', { 'class': 'fm350-action-row' }, [
 			applyBtn,
 			E('button', {
 				'class': 'fm350-btn-ghost',
 				'click': function() { state.selectedBands = {}; renderAll(host, state); }
 			}, '重置选择'),
-			E('span', { 'class': 'fm350-ctrl-status', 'style': 'font-size:12px;color:var(--fm-text-muted)' }, '已选中 ' + selCount + ' 个频段')
+			E('span', { 'class': 'fm350-ctrl-status' }, '已选中 ' + selCount + ' 个频段')
 		])
 	]);
 }
@@ -1492,12 +1545,12 @@ function buildCellLock(state, host) {
 	}
 
 	var pciInput = E('input', {
-		'type': 'text', 'class': 'fm350-glass-input',
-		'style': 'width:130px', 'placeholder': 'PCI (如 128)'
+		'type': 'text', 'class': 'fm350-glass-input', 'inputmode': 'numeric',
+		'placeholder': 'PCI (如 128)'
 	});
 	var arfcnInput = E('input', {
-		'type': 'text', 'class': 'fm350-glass-input',
-		'style': 'width:150px', 'placeholder': '频点 (如 504990)'
+		'type': 'text', 'class': 'fm350-glass-input', 'inputmode': 'numeric',
+		'placeholder': '频点 (如 504990)'
 	});
 	pciInput.value = state.cellForm.pci;
 	arfcnInput.value = state.cellForm.arfcn;
@@ -1518,11 +1571,15 @@ function buildCellLock(state, host) {
 		]),
 		E('p', { 'class': 'fm350-net2-sub' },
 			'将模组收发机完全固化于单颗物理小区 (频点 + PCI)。彻底杜绝在多个发射塔之间来回漂移。'),
-		E('div', { 'class': 'fm350-ctrl-row' }, [
-			E('span', { 'class': 'fm350-field-label', 'style': 'font-size:12.5px;font-weight:600' }, '物理小区标识 PCI:'),
-			pciInput,
-			E('span', { 'class': 'fm350-field-label', 'style': 'font-size:12.5px;font-weight:600' }, '下行频点 ARFCN:'),
-			arfcnInput,
+		E('div', { 'class': 'fm350-cell-form' }, [
+			E('label', { 'class': 'fm350-field' }, [
+				E('span', { 'class': 'fm350-field-label' }, '物理小区标识 PCI'),
+				pciInput
+			]),
+			E('label', { 'class': 'fm350-field' }, [
+				E('span', { 'class': 'fm350-field-label' }, '下行频点 ARFCN'),
+				arfcnInput
+			]),
 			E('button', {
 				'class': 'fm350-btn-glass',
 				'click': function() {

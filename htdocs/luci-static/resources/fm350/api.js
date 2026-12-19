@@ -41,7 +41,8 @@ var OBJ_SMS = 'luci.fm350.sms';
 /* 静态样式缓存版本戳：uhttpd 对静态资源长期缓存，改样式必须同步递增。 */
 var FM350_CSS_VERSION = '1.0.0';
 var DIALOG_CSS_VERSION = '1.0.0';
-var MOBILE_CSS_VERSION = '1.0.7';
+var CONTROLS_CSS_VERSION = '1.0.0';
+var MOBILE_CSS_VERSION = '1.0.8';
 
 function cssLinkReady(link) {
 	if (!link) return Promise.resolve();
@@ -76,13 +77,36 @@ function ensureCssLink(id, href) {
 	return cssLinkReady(existing);
 }
 
+/* 全站控件统一层：页面内联 <style> 由各视图在 render 时注入，因此
+ * controls.css 必须在 render 之后追加到 <head> 末尾，再由 mobile.css 收尾。 */
+function injectControlsCss() {
+	var href = L.resource('fm350/css/controls.css') + '?v=' + CONTROLS_CSS_VERSION;
+	var link = document.getElementById('fm350-controls-css');
+	if (!link) {
+		var ready = ensureCssLink('fm350-controls-css', href);
+		link = document.getElementById('fm350-controls-css');
+		if (link && document.head.lastElementChild !== link) document.head.appendChild(link);
+		return ready;
+	}
+	if (link.getAttribute('href') !== href) {
+		link.setAttribute('href', href);
+		link._fm350Ready = null;
+	}
+	var r = cssLinkReady(link);
+	if (document.head.lastElementChild !== link) document.head.appendChild(link);
+	return r;
+}
+
 /* 移动端修订层注入：重复调用会把已有 link 移到 <head> 末尾，
- * 保证晚于各页面内联 <style> 生效（改完页面主题样式后调用一次）。 */
+ * 保证晚于各页面内联 <style> 与 controls.css 生效（改完页面主题样式后调用一次）。 */
 function injectMobileCss() {
 	/* 兜底挂上移动端根类：即使 compat.js 初始化时机异常，窄屏层仍能生效。 */
 	if (typeof document !== 'undefined' && document.documentElement &&
 	    document.documentElement.classList)
 		document.documentElement.classList.add('fm350-ui');
+	if (document.body && document.body.classList)
+		document.body.classList.add('fm350-legacy');
+	injectControlsCss();
 	var href = '/luci-static/resources/fm350/css/mobile.css?v=' + MOBILE_CSS_VERSION;
 	var link = document.getElementById('fm350-mobile-css');
 	if (!link) {
@@ -328,8 +352,12 @@ function timeout(p, ms) {
 try { injectAllCss(); } catch (e) {}
 try {
 	if (typeof document !== 'undefined') {
-		if (document.body) startHints();
-		else document.addEventListener('DOMContentLoaded', startHints, { once: true });
+		var markLegacy = function() {
+			if (document.body && document.body.classList)
+				document.body.classList.add('fm350-legacy');
+		};
+		if (document.body) { markLegacy(); startHints(); }
+		else document.addEventListener('DOMContentLoaded', function() { markLegacy(); startHints(); }, { once: true });
 	}
 } catch (e) {}
 

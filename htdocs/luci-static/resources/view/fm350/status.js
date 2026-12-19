@@ -11,7 +11,12 @@
 function parseSvg(svgStr) {
 	var div = document.createElement('div');
 	div.innerHTML = svgStr.trim();
-	return div.firstElementChild;
+	var svg = div.firstElementChild;
+	if (svg) {
+		svg.setAttribute('aria-hidden', 'true');
+		svg.setAttribute('focusable', 'false');
+	}
+	return svg;
 }
 
 /* ---------------- 动态 SVG 图标库 ---------------- */
@@ -86,7 +91,7 @@ var SVG_ICONS = {
 	// 刷新
 	refresh: function() {
 		return parseSvg(`
-			<svg class="fm350-svg-icon fm350-icon-btn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+			<svg class="fm350-svg-icon fm350-icon-btn fm350-svg-hover-rotate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 				<path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.19" stroke-linecap="round" stroke-linejoin="round"/>
 			</svg>
 		`);

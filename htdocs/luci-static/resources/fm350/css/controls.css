@@ -1,0 +1,509 @@
+/*
+ * luci-app-fm350 —— 全站控件与动态图标统一修订层（legacy pages）
+ *
+ * 由 fm350/api.js 在页面内联样式之后、mobile.css 之前注入，覆盖
+ * status / dial / network / at / settings 五个页面，不触碰短信页自己的
+ * 会话视觉。目标：
+ *   1. 统一主/次/危险按钮、下拉按钮、输入框、选择框的尺寸与视觉；
+ *   2. 页面操作条改为文档流内收尾，避免 Vantage sticky 浮条压住卡片；
+ *   3. 统一卡片标题（含 LuCI 本构建的 .cbi-section > h3）与图标徽标；
+ *   4. 提供全站动态 SVG 动效工具类（尊重 prefers-reduced-motion）。
+ *
+ * 修改本文件必须同步递增 fm350/api.js 的 CONTROLS_CSS_VERSION。
+ */
+
+body.fm350-legacy {
+	--fm-ctl-primary: #2563eb;
+	--fm-ctl-primary-2: #0ea5e9;
+	--fm-ctl-gradient: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+	--fm-ctl-danger: #e11d48;
+	--fm-ctl-danger-gradient: linear-gradient(135deg, #f43f5e 0%, #e11d48 100%);
+	--fm-ctl-ink: #1e293b;
+	--fm-ctl-muted: #64748b;
+	--fm-ctl-border: rgba(203, 213, 225, .95);
+	--fm-ctl-border-soft: rgba(226, 232, 240, .9);
+	--fm-ctl-bg: rgba(255, 255, 255, .92);
+	--fm-ctl-bg-soft: rgba(248, 250, 252, .86);
+	--fm-ctl-ring: rgba(37, 99, 235, .16);
+	--fm-ctl-shadow: 0 6px 18px -4px rgba(37, 99, 235, .38);
+}
+
+/* ---------------- 1. 卡片标题（统一 .cbi-section > h3 与旧 .cbi-section-legend） ---------------- */
+body.fm350-legacy .cbi-section > h3,
+body.fm350-legacy .cbi-section-legend {
+	display: flex !important;
+	align-items: center !important;
+	gap: 10px !important;
+	margin: 0 0 14px 0 !important;
+	padding: 0 0 13px 0 !important;
+	border-bottom: 1px solid rgba(226, 232, 240, .78) !important;
+	font-size: 1.06rem !important;
+	font-weight: 700 !important;
+	line-height: 1.4 !important;
+	color: #0f172a !important;
+	letter-spacing: -.01em;
+}
+body.fm350-legacy .fm350-legend-icon {
+	width: 28px;
+	height: 28px;
+	border-radius: 9px;
+	background: linear-gradient(135deg, rgba(37, 99, 235, .10), rgba(14, 165, 233, .13));
+	border: 1px solid rgba(37, 99, 235, .14);
+	color: var(--fm-ctl-primary);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+body.fm350-legacy .fm350-legend-icon svg {
+	width: 17px;
+	height: 17px;
+	display: block;
+}
+
+/* ---------------- 2. 页面操作条：落入文档流，避免遮挡卡片 ---------------- */
+body.fm350-legacy .cbi-page-actions {
+	position: static !important;
+	inset: auto !important;
+	z-index: auto !important;
+	display: flex !important;
+	flex-wrap: wrap !important;
+	justify-content: flex-end !important;
+	align-items: center !important;
+	gap: 10px !important;
+	width: 100% !important;
+	max-width: 100% !important;
+	margin: 2px 0 0 !important;
+	padding: 14px 0 18px !important;
+	background: transparent !important;
+	backdrop-filter: none !important;
+	-webkit-backdrop-filter: none !important;
+	border: 0 !important;
+	border-top: 1px dashed rgba(203, 213, 225, .72) !important;
+	border-radius: 0 !important;
+	box-shadow: none !important;
+	box-sizing: border-box !important;
+}
+body.fm350-legacy .cbi-page-actions > * { margin: 0 !important; }
+body.fm350-legacy .cbi-page-actions > div:not(.cbi-dropdown) {
+	display: flex !important;
+	align-items: center !important;
+	gap: 10px !important;
+	flex-wrap: wrap !important;
+}
+
+/* IMEI 高危卡片标题图标保持危险语义色 */
+body.fm350-legacy .fm350-danger-card .fm350-legend-icon {
+	background: rgba(244, 63, 94, .12) !important;
+	border-color: rgba(244, 63, 94, .2) !important;
+	color: #e11d48 !important;
+}
+
+/* AT 命令操作区 / SSH 转发操作按钮：沿用状态色但统一尺寸与圆角 */
+body.fm350-legacy .fm350-at-action-btn {
+	min-height: 38px !important;
+	padding: 7px 14px !important;
+	border-radius: 11px !important;
+	font-size: .8rem !important;
+	font-weight: 600 !important;
+	background: rgba(255, 255, 255, .9) !important;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .04) !important;
+	transition: transform .18s ease, box-shadow .18s ease, background-color .18s ease, opacity .18s ease !important;
+}
+body.fm350-legacy .fm350-at-action-btn:hover {
+	background: #ffffff !important;
+	transform: translateY(-1px) !important;
+	box-shadow: 0 5px 14px -5px rgba(15, 23, 42, .22) !important;
+}
+
+/* 卡片内带动态图标的标题片段 */
+body.fm350-legacy .fm350-title-with-icon {
+	display: inline-flex !important;
+	align-items: center !important;
+	gap: 8px !important;
+	min-width: 0;
+	text-transform: none !important;
+	letter-spacing: 0 !important;
+}
+body.fm350-legacy .fm350-title-with-icon .fm350-svg-icon {
+	width: 18px;
+	height: 18px;
+	color: var(--fm-ctl-primary);
+	flex: 0 0 auto;
+}
+
+/* ---------------- 3. 按钮体系 ---------------- */
+body.fm350-legacy :is(.cbi-button:not(.cbi-button-add), .fm350-btn-glass, .fm350-btn-ghost, .fm350-refresh-btn, .fm350-at-run-btn) {
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	gap: 7px !important;
+	min-height: 40px !important;
+	padding: 8px 18px !important;
+	border-radius: 12px !important;
+	font-size: .875rem !important;
+	font-weight: 600 !important;
+	line-height: 1.25 !important;
+	letter-spacing: .01em;
+	cursor: pointer !important;
+	text-decoration: none !important;
+	user-select: none !important;
+	white-space: nowrap;
+	transition: transform .18s cubic-bezier(.16, 1, .3, 1), box-shadow .18s ease, background-color .18s ease, border-color .18s ease, color .18s ease, filter .18s ease !important;
+}
+body.fm350-legacy :is(.cbi-button:not(.cbi-button-add), .fm350-btn-glass, .fm350-btn-ghost, .fm350-refresh-btn, .fm350-at-run-btn) svg {
+	width: 15px;
+	height: 15px;
+	flex-shrink: 0;
+	display: block;
+}
+body.fm350-legacy :is(.cbi-button:not(.cbi-button-add), .fm350-btn-glass, .fm350-btn-ghost, .fm350-refresh-btn, .fm350-at-run-btn):active:not(:disabled) {
+	transform: translateY(1px) scale(.985) !important;
+}
+
+/* 主按钮：蓝色渐变 */
+body.fm350-legacy :is(.cbi-button-apply, .cbi-button-action, .fm350-btn-glass, .fm350-refresh-btn, .fm350-at-run-btn) {
+	background-color: #2563eb !important;
+	background-image: var(--fm-ctl-gradient) !important;
+	color: #ffffff !important;
+	border: 1px solid transparent !important;
+	box-shadow: var(--fm-ctl-shadow) !important;
+}
+body.fm350-legacy :is(.cbi-button-apply, .cbi-button-action, .fm350-btn-glass, .fm350-refresh-btn, .fm350-at-run-btn):hover:not(:disabled) {
+	filter: brightness(1.06) !important;
+	transform: translateY(-1px) !important;
+	box-shadow: 0 9px 24px -4px rgba(37, 99, 235, .46) !important;
+}
+
+/* 次按钮：白底细边框 */
+body.fm350-legacy :is(.cbi-button-neutral, .cbi-button-save, .fm350-btn-ghost) {
+	background-color: rgba(255, 255, 255, .88) !important;
+	background-image: none !important;
+	color: #334155 !important;
+	border: 1px solid var(--fm-ctl-border) !important;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .03) !important;
+}
+body.fm350-legacy :is(.cbi-button-neutral, .cbi-button-save, .fm350-btn-ghost):hover:not(:disabled) {
+	background-color: #ffffff !important;
+	border-color: rgba(37, 99, 235, .42) !important;
+	color: #1d4ed8 !important;
+	transform: translateY(-1px) !important;
+	box-shadow: 0 5px 14px -4px rgba(37, 99, 235, .22) !important;
+}
+
+/* 危险按钮：仅页面内 reset（页脚 Reset 仍按次按钮处理） */
+body.fm350-legacy :is(.fm350-dial-page, .fm350-service-page) .cbi-button-reset {
+	background-color: #fff1f2 !important;
+	background-image: linear-gradient(135deg, rgba(254, 242, 242, .98), rgba(255, 228, 230, .98)) !important;
+	color: var(--fm-ctl-danger) !important;
+	border: 1px solid rgba(244, 63, 94, .32) !important;
+	box-shadow: 0 2px 8px rgba(225, 29, 72, .07) !important;
+}
+body.fm350-legacy :is(.fm350-dial-page, .fm350-service-page) .cbi-button-reset:hover:not(:disabled) {
+	background-image: var(--fm-ctl-danger-gradient) !important;
+	color: #ffffff !important;
+	border-color: transparent !important;
+	transform: translateY(-1px) !important;
+	box-shadow: 0 8px 20px -4px rgba(225, 29, 72, .38) !important;
+}
+body.fm350-legacy .cbi-page-actions .cbi-button-reset {
+	background-color: rgba(255, 255, 255, .86) !important;
+	background-image: none !important;
+	color: #475569 !important;
+	border: 1px solid var(--fm-ctl-border) !important;
+	box-shadow: none !important;
+}
+body.fm350-legacy .cbi-page-actions .cbi-button-reset:hover:not(:disabled) {
+	background-color: #ffffff !important;
+	color: #b91c1c !important;
+	border-color: rgba(244, 63, 94, .35) !important;
+	transform: translateY(-1px) !important;
+}
+
+/* 禁用态 */
+body.fm350-legacy :is(.cbi-button, .fm350-btn-glass, .fm350-btn-ghost, .fm350-refresh-btn, .fm350-at-run-btn):disabled {
+	opacity: .55 !important;
+	cursor: not-allowed !important;
+	transform: none !important;
+	box-shadow: none !important;
+}
+
+/* Vantage 的 Save & Apply 是 .cbi-dropdown.cbi-button-apply，需显式接管外观 */
+body.fm350-legacy .cbi-page-actions .cbi-dropdown.cbi-button-apply {
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	gap: 6px !important;
+	min-height: 40px !important;
+	padding: 0 13px !important;
+	border: 1px solid transparent !important;
+	border-radius: 12px !important;
+	background-color: #2563eb !important;
+	background-image: var(--fm-ctl-gradient) !important;
+	color: #ffffff !important;
+	box-shadow: var(--fm-ctl-shadow) !important;
+	font-weight: 600 !important;
+	box-sizing: border-box !important;
+}
+body.fm350-legacy .cbi-page-actions .cbi-dropdown.cbi-button-apply > ul {
+	background: transparent !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+}
+body.fm350-legacy .cbi-page-actions .cbi-dropdown.cbi-button-apply > ul > li,
+body.fm350-legacy .cbi-page-actions .cbi-dropdown.cbi-button-apply .more,
+body.fm350-legacy .cbi-page-actions .cbi-dropdown.cbi-button-apply .open,
+body.fm350-legacy .cbi-page-actions .cbi-dropdown.cbi-button-apply > span {
+	background: transparent !important;
+	color: #ffffff !important;
+	font-weight: 600 !important;
+}
+body.fm350-legacy .cbi-page-actions .cbi-dropdown.cbi-button-apply:hover {
+	filter: brightness(1.06);
+	transform: translateY(-1px);
+	box-shadow: 0 9px 24px -4px rgba(37, 99, 235, .46) !important;
+}
+
+/* ---------------- 4. 输入框 / 选择框统一 ---------------- */
+body.fm350-legacy :is(.fm350-dial-page, .fm350-service-page) :is(
+	input[type="text"], input[type="password"], input[type="number"], input:not([type]), select
+),
+body.fm350-legacy .fm350-at-page .fm350-at-input,
+body.fm350-legacy .fm350-net2-wrap :is(input[type="text"], input[type="number"], select, .fm350-glass-input) {
+	box-sizing: border-box !important;
+	min-height: 40px !important;
+	padding: 8px 13px !important;
+	border: 1px solid var(--fm-ctl-border) !important;
+	border-radius: 12px !important;
+	background-color: var(--fm-ctl-bg) !important;
+	color: var(--fm-ctl-ink) !important;
+	font-size: .875rem !important;
+	font-weight: 500 !important;
+	line-height: 1.45 !important;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .03) !important;
+	outline: none !important;
+	transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease !important;
+}
+body.fm350-legacy :is(.fm350-dial-page, .fm350-service-page) :is(
+	input[type="text"], input[type="password"], input[type="number"], input:not([type]), select
+):focus,
+body.fm350-legacy .fm350-at-page .fm350-at-input:focus,
+body.fm350-legacy .fm350-net2-wrap :is(input[type="text"], input[type="number"], select, .fm350-glass-input):focus {
+	border-color: var(--fm-ctl-primary) !important;
+	background-color: #ffffff !important;
+	box-shadow: 0 0 0 3px var(--fm-ctl-ring) !important;
+}
+body.fm350-legacy :is(.fm350-dial-page, .fm350-service-page) :is(input, textarea)::placeholder,
+body.fm350-legacy .fm350-at-page .fm350-at-input::placeholder,
+body.fm350-legacy .fm350-net2-wrap .fm350-glass-input::placeholder {
+	color: #94a3b8 !important;
+	opacity: 1 !important;
+}
+body.fm350-legacy :is(.fm350-dial-page, .fm350-service-page) textarea {
+	box-sizing: border-box !important;
+	border: 1px solid var(--fm-ctl-border) !important;
+	border-radius: 12px !important;
+	background-color: var(--fm-ctl-bg) !important;
+	color: var(--fm-ctl-ink) !important;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .03) !important;
+	outline: none !important;
+}
+body.fm350-legacy :is(.fm350-dial-page, .fm350-service-page) textarea:focus {
+	border-color: var(--fm-ctl-primary) !important;
+	background-color: #ffffff !important;
+	box-shadow: 0 0 0 3px var(--fm-ctl-ring) !important;
+}
+/* LuCI 自定义下拉（非 Save & Apply）与原生输入框统一边框、圆角与高度 */
+body.fm350-legacy :is(.fm350-dial-page, .fm350-service-page) .cbi-value-field .cbi-dropdown:not(.cbi-button-apply) {
+	min-height: 40px !important;
+	border: 1px solid var(--fm-ctl-border) !important;
+	border-radius: 12px !important;
+	background-color: var(--fm-ctl-bg) !important;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .03) !important;
+	box-sizing: border-box !important;
+	transition: border-color .18s ease, box-shadow .18s ease !important;
+}
+body.fm350-legacy :is(.fm350-dial-page, .fm350-service-page) .cbi-value-field .cbi-dropdown:not(.cbi-button-apply):focus-within {
+	border-color: var(--fm-ctl-primary) !important;
+	box-shadow: 0 0 0 3px var(--fm-ctl-ring) !important;
+}
+
+/* 复选框：替换 Vantage 橄榄绿，统一为插件主色蓝 */
+body.fm350-legacy input[type="checkbox"] {
+	-webkit-appearance: none !important;
+	appearance: none !important;
+	width: 18px !important;
+	height: 18px !important;
+	margin: 0 6px 0 0 !important;
+	border: 1.5px solid rgba(203, 213, 225, .98) !important;
+	border-radius: 5px !important;
+	background-color: #ffffff !important;
+	background-image: none !important;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .04) !important;
+	display: inline-grid !important;
+	place-content: center !important;
+	position: relative !important;
+	cursor: pointer !important;
+	transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease !important;
+}
+body.fm350-legacy input[type="checkbox"]:hover {
+	border-color: rgba(37, 99, 235, .55) !important;
+}
+body.fm350-legacy input[type="checkbox"]:checked {
+	background-color: #2563eb !important;
+	background-image: var(--fm-ctl-gradient) !important;
+	border-color: transparent !important;
+	box-shadow: 0 2px 6px rgba(37, 99, 235, .28) !important;
+}
+body.fm350-legacy input[type="checkbox"]::before {
+	content: "" !important;
+	display: block !important;
+	width: 9px !important;
+	height: 5px !important;
+	margin: 0 !important;
+	border: solid #ffffff !important;
+	border-width: 0 2px 2px 0 !important;
+	background: transparent !important;
+	transform: rotate(45deg) translate(-0.5px, -1px) !important;
+	opacity: 0 !important;
+	box-sizing: border-box !important;
+}
+body.fm350-legacy input[type="checkbox"]:checked::before {
+	opacity: 1 !important;
+}
+
+/* 动态列表（NTP/DNS）保持矩形拼接，仅统一边框与高度 */
+body.fm350-legacy .cbi-dynlist .cbi-button-add {
+	min-height: 46px !important;
+	width: 46px !important;
+	padding: 0 !important;
+	border: 1px solid var(--fm-ctl-border) !important;
+	border-radius: 0 10px 10px 0 !important;
+	background: #f3f4f6 !important;
+	color: #1e293b !important;
+	font-size: 22px !important;
+	box-shadow: none !important;
+}
+body.fm350-legacy .cbi-dynlist > .add-item > input[type="text"] {
+	border-radius: 10px 0 0 10px !important;
+	border-right: 0 !important;
+}
+
+/* ---------------- 5. 全站动态 SVG 动效工具类 ---------------- */
+.fm350-svg-icon,
+.fm350-svg-thermo,
+.fm350-svg-sensor-mini {
+	flex-shrink: 0;
+	overflow: visible;
+}
+@keyframes fm350-svg-spin { to { transform: rotate(360deg); } }
+@keyframes fm350-svg-spin-rev { to { transform: rotate(-360deg); } }
+@keyframes fm350-svg-breathe {
+	0%, 100% { opacity: .55; transform: scale(.96); }
+	50% { opacity: 1; transform: scale(1.06); }
+}
+@keyframes fm350-svg-ping {
+	0% { opacity: .85; transform: scale(.72); }
+	75%, 100% { opacity: 0; transform: scale(1.28); }
+}
+@keyframes fm350-svg-dash { to { stroke-dashoffset: -20; } }
+@keyframes fm350-svg-glow {
+	0%, 100% { filter: drop-shadow(0 0 0 transparent); opacity: .82; }
+	50% { filter: drop-shadow(0 0 4px currentColor); opacity: 1; }
+}
+@keyframes fm350-svg-float {
+	0%, 100% { transform: translateY(0); }
+	50% { transform: translateY(-1.4px); }
+}
+@keyframes fm350-svg-nudge {
+	0%, 100% { transform: translateX(0); opacity: .65; }
+	50% { transform: translateX(1.6px); opacity: 1; }
+}
+@keyframes fm350-svg-blink {
+	0%, 100% { opacity: .35; }
+	50% { opacity: 1; }
+}
+.fm350-svg-spin {
+	transform-box: view-box;
+	transform-origin: 12px 12px;
+	animation: fm350-svg-spin 5.2s linear infinite;
+}
+.fm350-svg-spin-rev {
+	transform-box: view-box;
+	transform-origin: 12px 12px;
+	animation: fm350-svg-spin-rev 6.4s linear infinite;
+}
+.fm350-svg-spin-fast {
+	transform-box: view-box;
+	transform-origin: 12px 12px;
+	animation: fm350-svg-spin 1.5s linear infinite;
+}
+.fm350-svg-breathe {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: fm350-svg-breathe 2.4s ease-in-out infinite;
+}
+.fm350-svg-ping {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: fm350-svg-ping 2.4s cubic-bezier(0, .4, .4, 1) infinite;
+}
+.fm350-svg-ping-delay { animation-delay: 1.2s; }
+.fm350-svg-dash { animation: fm350-svg-dash 1.8s linear infinite; }
+.fm350-svg-glow { animation: fm350-svg-glow 2.4s ease-in-out infinite; }
+.fm350-svg-float {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: fm350-svg-float 2.8s ease-in-out infinite;
+}
+.fm350-svg-nudge { animation: fm350-svg-nudge 1.6s ease-in-out infinite; }
+.fm350-svg-blink { animation: fm350-svg-blink 1.8s ease-in-out infinite; }
+.fm350-svg-hover-rotate { transition: transform .35s cubic-bezier(.16, 1, .3, 1); }
+button:hover .fm350-svg-hover-rotate,
+.cbi-button:hover .fm350-svg-hover-rotate { transform: rotate(120deg); }
+.fm350-svg-hover-lift { transition: transform .25s ease; }
+button:hover .fm350-svg-hover-lift,
+.cbi-button:hover .fm350-svg-hover-lift { transform: translateY(-1.5px); }
+
+/* 终端控制按钮：保持深色终端语境，但尺寸/圆角/焦点一致 */
+body.fm350-legacy .fm350-term-act-btn {
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	gap: 5px !important;
+	min-height: 32px !important;
+	padding: 5px 11px !important;
+	border: 1px solid rgba(255, 255, 255, .14) !important;
+	border-radius: 9px !important;
+	background: rgba(255, 255, 255, .08) !important;
+	color: #cbd5e1 !important;
+	font-size: .74rem !important;
+	font-weight: 600 !important;
+	cursor: pointer !important;
+	transition: background-color .18s ease, color .18s ease, transform .18s ease !important;
+}
+body.fm350-legacy .fm350-term-act-btn:hover {
+	background: rgba(255, 255, 255, .18) !important;
+	color: #ffffff !important;
+	transform: translateY(-1px);
+}
+
+/* 触屏与窄屏在 mobile.css 中继续细化，这里只补桌面/通用焦点可达性 */
+body.fm350-legacy :is(button, .cbi-button, input, select, textarea):focus-visible {
+	outline: 2px solid rgba(37, 99, 235, .72) !important;
+	outline-offset: 2px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	body.fm350-legacy .fm350-svg-icon *,
+	body.fm350-legacy .fm350-svg-thermo *,
+	body.fm350-legacy .fm350-svg-sensor-mini,
+	body.fm350-legacy .fm350-svg-icon,
+	body.fm350-legacy .fm350-btn-icon,
+	body.fm350-legacy .fm350-anim-spin-cw,
+	body.fm350-legacy .fm350-anim-spin-ccw {
+		animation: none !important;
+	}
+}

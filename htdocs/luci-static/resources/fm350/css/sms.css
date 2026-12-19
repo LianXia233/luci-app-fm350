@@ -1082,3 +1082,32 @@ html.at-dark body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-empty-btn {
 		min-height: 36px !important;
 	}
 }
+
+/* ---------------- 动态 SVG 细节（搜索聚焦脉冲 / 空态漂浮） ---------------- */
+body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-search-icon svg {
+	transition: transform .28s cubic-bezier(.16, 1, .3, 1), color .18s ease;
+	transform-origin: center;
+}
+body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-search:focus-within .mt5700-sms-search-icon svg {
+	color: var(--sms-accent, #0ea5e9);
+	transform: scale(1.08) rotate(-6deg);
+	animation: sms-search-pulse 2.2s ease-in-out infinite;
+}
+@keyframes sms-search-pulse {
+	0%, 100% { opacity: .82; filter: drop-shadow(0 0 0 transparent); }
+	50% { opacity: 1; filter: drop-shadow(0 0 3px rgba(14, 165, 233, .38)); }
+}
+body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-empty-icon svg {
+	animation: sms-empty-float 3.2s ease-in-out infinite;
+	transform-origin: center;
+}
+@keyframes sms-empty-float {
+	0%, 100% { transform: translateY(0) rotate(0deg); }
+	50% { transform: translateY(-3px) rotate(-2deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-search:focus-within .mt5700-sms-search-icon svg,
+	body.fm350-sms-page #view .mt5700-sms-shell .mt5700-sms-empty-icon svg {
+		animation: none !important;
+	}
+}

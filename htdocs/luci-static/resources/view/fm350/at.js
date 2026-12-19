@@ -106,7 +106,12 @@ var PRESET_GROUPS = [
 function parseSvg(svgStr) {
 	var div = document.createElement('div');
 	div.innerHTML = svgStr.trim();
-	return div.firstElementChild;
+	var svg = div.firstElementChild;
+	if (svg) {
+		svg.setAttribute('aria-hidden', 'true');
+		svg.setAttribute('focusable', 'false');
+	}
+	return svg;
 }
 
 var SVG_ICONS = {
@@ -132,16 +137,16 @@ var SVG_ICONS = {
 	play: function() {
 		return parseSvg(`
 			<svg style="width:14px;height:14px;display:inline-block;vertical-align:-2px;margin-right:4px;" viewBox="0 0 24 24" fill="currentColor">
-				<polygon points="5 3 19 12 5 21 5 3"/>
+				<polygon class="fm350-svg-hover-lift" points="5 3 19 12 5 21 5 3"/>
 			</svg>
 		`);
 	},
 	// 清屏扫帚/清空
 	clear: function() {
 		return parseSvg(`
-			<svg style="width:13px;height:13px;display:inline-block;vertical-align:-2px;margin-right:4px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+			<svg class="fm350-svg-hover-lift" style="width:13px;height:13px;display:inline-block;vertical-align:-2px;margin-right:4px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 				<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-				<line x1="10" y1="11" x2="10" y2="17"/>
+				<line class="fm350-svg-blink" x1="10" y1="11" x2="10" y2="17"/>
 				<line x1="14" y1="11" x2="14" y2="17"/>
 			</svg>
 		`);
@@ -149,16 +154,36 @@ var SVG_ICONS = {
 	// 剪贴板复制
 	copy: function() {
 		return parseSvg(`
-			<svg style="width:13px;height:13px;display:inline-block;vertical-align:-2px;margin-right:4px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+			<svg class="fm350-svg-hover-lift" style="width:13px;height:13px;display:inline-block;vertical-align:-2px;margin-right:4px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 				<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
 				<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+			</svg>
+		`);
+	},
+	// 快捷指令库：终端命令卡片动态列表
+	commands: function(cls) {
+		return parseSvg(`
+			<svg class="fm350-svg-icon ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+				<rect x="3" y="4" width="18" height="16" rx="3"/>
+				<path d="M7 9l2.5 2.5L7 14M12 14.5h5"/>
+				<circle class="fm350-svg-blink" cx="17.5" cy="9.5" r="1.1" fill="currentColor" stroke="none"/>
+			</svg>
+		`);
+	},
+	// SSH 转发：双环链路脉冲
+	link: function(cls) {
+		return parseSvg(`
+			<svg class="fm350-svg-icon ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+				<path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.2"/>
+				<path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.2"/>
+				<circle class="fm350-svg-breathe" cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>
 			</svg>
 		`);
 	},
 	// 快捷药丸闪电
 	bolt: function() {
 		return parseSvg(`
-			<svg style="width:11px;height:11px;display:inline-block;vertical-align:-1px;margin-right:4px;" viewBox="0 0 24 24" fill="currentColor">
+			<svg class="fm350-svg-glow" style="width:11px;height:11px;display:inline-block;vertical-align:-1px;margin-right:4px;" viewBox="0 0 24 24" fill="currentColor">
 				<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
 			</svg>
 		`);
@@ -812,7 +837,7 @@ return view.extend({
 
 		var presetsCard = E('div', { 'class': 'fm350-presets-card' }, [
 			E('div', { 'class': 'fm350-presets-title' }, [
-				E('span', {}, _('常用 AT 指令快捷库')),
+				E('span', { 'class': 'fm350-title-with-icon' }, [ SVG_ICONS.commands(), _('常用 AT 指令快捷库') ]),
 				E('span', { 'style': 'font-size:0.75rem; color:#94a3b8; font-weight:normal;' }, _('点击即刻填入并执行'))
 			]),
 			E('div', { 'class': 'fm350-group-grid' }, groupCols)
@@ -871,7 +896,7 @@ return view.extend({
 		var chanBtns = {};
 		function mdChanBtn(key, label, color) {
 			var b = E('button', {
-				'class': 'fm350-chip-btn',
+				'class': 'fm350-chip-btn fm350-at-action-btn',
 				'style': 'justify-content:center; color:' + color + '; border-color:' + color + '; opacity:0.55;',
 				'click': function(ev) {
 					ev.preventDefault();
@@ -900,7 +925,7 @@ return view.extend({
 
 		wrap.appendChild(E('div', { 'class': 'fm350-presets-card' }, [
 			E('div', { 'class': 'fm350-presets-title' }, [
-				E('span', {}, _('模组 SSH 转发（ADB 通道）')),
+				E('span', { 'class': 'fm350-title-with-icon' }, [ SVG_ICONS.link(), _('模组 SSH 转发（ADB 通道）') ]),
 				sfState
 			]),
 			sfBody,
@@ -915,7 +940,7 @@ return view.extend({
 
 		function sfBtn(label, color, fn) {
 			return E('button', {
-				'class': 'fm350-chip-btn',
+				'class': 'fm350-chip-btn fm350-at-action-btn',
 				'style': 'justify-content:center; border-color:' + color + '; color:' + color + ';',
 				'click': function(ev) { ev.preventDefault(); fn(); }
 			}, [ E('span', {}, label) ]);
