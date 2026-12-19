@@ -401,13 +401,16 @@ fn collect_candidate_names() -> Vec<String> {
     merge_candidate_names([sys, dev, link])
 }
 
+/// 单口探测结果：`(busy, at_ok, note)`。
+type ProbeOutcome = (Option<bool>, Option<bool>, String);
+
 /// 独占打开候选口并探测：`busy`（是否打不开）、`at_ok`（是否应答 AT）与说明。
 ///
 /// `try_at=true` 时向端口发送一条 `AT`，收到 `OK` / `ERROR` / `+CME` /
 /// `+CMS` 任一结果码即认定「这是 AT 口」——FM350 会导出 7 个同 VID/PID、
 /// 同描述符的 ttyUSB，仅靠 USB 描述符无法区分 AT / DIAG / GNSS / MODEM，
 /// 必须实际发 AT 才能识别。只读占用探测（`try_at=false`）不写串口。
-fn probe_port(path: &str, baudrate: u32, try_at: bool) -> (Option<bool>, Option<bool>, String) {
+fn probe_port(path: &str, baudrate: u32, try_at: bool) -> ProbeOutcome {
     #[cfg(unix)]
     let builder = serialport::new(path, baudrate)
         .timeout(Duration::from_millis(100))
@@ -488,7 +491,10 @@ pub fn list_ports(cfg: &Config, probe: bool) -> Vec<PortCandidate> {
     // 再与各候选口比对 —— 否则 `current` 恒为 false，前端看不到「当前配置」。
     let cfg_resolved = resolve_stable(cfg, &cfg.at_port);
 
-    for p in out.iter_mut() {
+    // 先完成不涉及串口 IO 的标记，再并行探测其余候选口：单个坏口/非 AT 口
+    // 需要等满 800ms 超时，7 个口串行会拖到 ~5s；并行后约 1s 内完成。
+    let mut pending: Vec<(usize, String, u32, bool)> = Vec::new();
+    for (i, p) in out.iter_mut().enumerate() {
         p.current = p.path == cfg.at_port || p.path == cfg_resolved;
 
         if !probe {
@@ -520,10 +526,25 @@ pub fn list_ports(cfg: &Config, probe: bool) -> Vec<PortCandidate> {
 
         // 只对同厂疑似 FM350 的口发 AT 识别（避免向无关串口设备写数据）；
         // 其它串口只做占用探测。
-        let (busy, at_ok, note) = probe_port(&p.path, cfg.baudrate, p.likely_fm350);
-        p.busy = busy;
-        p.at_ok = at_ok;
-        p.note = note;
+        pending.push((i, p.path.clone(), cfg.baudrate, p.likely_fm350));
+    }
+
+    if probe && !pending.is_empty() {
+        let results: Vec<(usize, ProbeOutcome)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = pending
+                .into_iter()
+                .map(|(i, path, baud, try_at)| {
+                    scope.spawn(move || (i, probe_port(&path, baud, try_at)))
+                })
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        for (i, (busy, at_ok, note)) in results {
+            let p = &mut out[i];
+            p.busy = busy;
+            p.at_ok = at_ok;
+            p.note = note;
+        }
     }
 
     sort_ports(&mut out);

@@ -1445,7 +1445,7 @@ return view.extend({
 		var curPortValue = currentPortValue();
 		var curPort = curPortValue;
 
-		o = s.option(form.ListValue, 'at_port', _('AT 端口选择'),
+		var atPortOption = o = s.option(form.ListValue, 'at_port', _('AT 端口选择'),
 			_('候选端口来自后端扫描；每项显示接口号与 AT 应答状态，'
 				+ 'AT 应答正常的口会排在前面。点击「重新探测扫描」可刷新识别结果'));
 		o.default = '/dev/ttyUSB1';
@@ -1477,7 +1477,7 @@ return view.extend({
 			if (!Array.isArray(list) || list.length === 0)
 				return;
 			latestPortList = list.slice();
-			var widget = o.getUIElement(s.section);
+			var widget = atPortOption.getUIElement(s.section);
 			var el = widget && widget.node;
 			if (!el)
 				el = document.getElementById('widget.cbid.fm350.main.at_port');
