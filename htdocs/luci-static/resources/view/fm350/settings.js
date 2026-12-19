@@ -97,25 +97,38 @@ function ntpStatusNode(t) {
 		title = _('正在同步 NTP 时间…');
 	var tz = t.timezone || 'Asia/Shanghai';
 	var tzSource = (t.timezoneSource === 'system') ? _('系统时区') : _('默认北京时间');
-	var parts = [
-		_('当前时间：') + fmtBackendTime(t.nowMs, t),
-		_('时区：') + tz + '（' + tzSource + '）',
-		_('时间来源：') + (t.source === 'ntp' ? 'NTP' : _('设备时钟'))
+	var stateClass = synced ? 'is-ok' : (enabled ? 'is-warn' : 'is-off');
+
+	function kv(label, val, opts) {
+		opts = opts || {};
+		return E('div', { 'class': 'fm350-ntp-kv' + (opts.error ? ' is-error' : '') }, [
+			E('span', { 'class': 'fm350-ntp-k' }, label),
+			E('span', { 'class': 'fm350-ntp-v' + (opts.mono ? ' fm350-ntp-mono' : '') }, val)
+		]);
+	}
+
+	var rows = [
+		kv(_('当前时间'), fmtBackendTime(t.nowMs, t), { mono: true }),
+		kv(_('时区'), tz + '（' + tzSource + '）'),
+		kv(_('时间来源'), t.source === 'ntp' ? 'NTP' : _('设备时钟'))
 	];
 	if (synced) {
-		parts.push(_('服务器：') + (t.server || '-'));
-		parts.push(_('偏差：') + fmtOffsetMs(t.offsetMs));
-		parts.push(_('往返：') + (typeof t.rttMs === 'number' ? t.rttMs.toFixed(1) + ' ms' : '-'));
-		parts.push(_('层级：') + (t.stratum || '-'));
-		parts.push(_('最近同步：') + fmtBackendTime(t.lastSyncAtMs, t));
+		rows.push(kv(_('服务器'), t.server || '-', { mono: true }));
+		rows.push(kv(_('偏差'), fmtOffsetMs(t.offsetMs), { mono: true }));
+		rows.push(kv(_('往返'), typeof t.rttMs === 'number' ? t.rttMs.toFixed(1) + ' ms' : '-', { mono: true }));
+		rows.push(kv(_('层级'), String(t.stratum || '-')));
+		rows.push(kv(_('最近同步'), fmtBackendTime(t.lastSyncAtMs, t), { mono: true, error: false }));
 	}
 	if (t.lastError)
-		parts.push(_('最近错误：') + t.lastError);
-	var kids = [ E('strong', { 'class': 'fm350-ntp-title' }, title) ];
-	parts.forEach(function(line) {
-		kids.push(E('div', { 'class': 'fm350-ntp-line' }, line));
-	});
-	return E('div', { 'class': 'fm350-hold-badge fm350-ntp-status' + (warn || t.lastError ? ' is-warn' : '') }, kids);
+		rows.push(kv(_('最近错误'), t.lastError, { error: true }));
+
+	return E('div', { 'class': 'fm350-hold-badge fm350-ntp-status ' + stateClass + (warn || t.lastError ? ' is-warn-style' : '') }, [
+		E('div', { 'class': 'fm350-ntp-head' }, [
+			E('span', { 'class': 'fm350-ntp-dot' }),
+			E('strong', { 'class': 'fm350-ntp-title' }, title)
+		]),
+		E('div', { 'class': 'fm350-ntp-kv-list' }, rows)
+	]);
 }
 
 function updateNtpStatusNode(t) {
@@ -819,23 +832,120 @@ function injectFrostedGlassTheme() {
 		.fm350-service-page .fm350-ntp-status {
 			display: block !important;
 			width: 100%;
-			max-width: 100%;
+			max-width: 360px;
+			box-sizing: border-box;
+			padding: 0 !important;
+			border: 1px solid rgba(203, 213, 225, 0.95) !important;
+			border-radius: 14px !important;
+			background: rgba(255, 255, 255, 0.92) !important;
+			box-shadow: 0 4px 14px -8px rgba(15, 23, 42, 0.16) !important;
+			font-family: inherit !important;
+			font-size: 0.82rem !important;
+			color: #334155 !important;
+			line-height: 1.5 !important;
 			white-space: normal !important;
+			word-break: normal !important;
 			overflow-wrap: anywhere;
-			word-break: break-word;
-			line-height: 1.65 !important;
-			padding: 10px 14px !important;
+			overflow: hidden;
+		}
+		.fm350-service-page .fm350-ntp-status.is-ok {
+			border-color: rgba(16, 185, 129, 0.30) !important;
+		}
+		.fm350-service-page .fm350-ntp-status.is-warn {
+			border-color: rgba(245, 158, 11, 0.38) !important;
+			background: linear-gradient(135deg, #fffdf7 0%, #fff8eb 100%) !important;
+		}
+		.fm350-service-page .fm350-ntp-status.is-off {
+			background: rgba(248, 250, 252, 0.92) !important;
+		}
+		.fm350-service-page .fm350-ntp-head {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			padding: 10px 13px;
+			background: rgba(248, 250, 252, 0.72);
+			border-bottom: 1px solid rgba(226, 232, 240, 0.82);
+		}
+		.fm350-service-page .fm350-ntp-status.is-ok .fm350-ntp-head {
+			background: linear-gradient(90deg, rgba(236, 253, 245, 0.96), rgba(240, 253, 250, 0.72));
+			border-bottom-color: rgba(16, 185, 129, 0.18);
+		}
+		.fm350-service-page .fm350-ntp-status.is-warn .fm350-ntp-head {
+			background: linear-gradient(90deg, rgba(255, 251, 235, 0.96), rgba(255, 247, 237, 0.72));
+			border-bottom-color: rgba(245, 158, 11, 0.22);
+		}
+		.fm350-service-page .fm350-ntp-dot {
+			width: 8px;
+			height: 8px;
+			border-radius: 50%;
+			background: #94a3b8;
+			box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.15);
+			flex: 0 0 auto;
+		}
+		.fm350-service-page .fm350-ntp-status.is-ok .fm350-ntp-dot {
+			background: #10b981;
+			box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+			animation: fm350-ntp-pulse 2.4s ease-in-out infinite;
+		}
+		.fm350-service-page .fm350-ntp-status.is-warn .fm350-ntp-dot {
+			background: #f59e0b;
+			box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+		}
+		@keyframes fm350-ntp-pulse {
+			0%, 100% { box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16); }
+			50% { box-shadow: 0 0 0 5px rgba(16, 185, 129, 0.07); }
 		}
 		.fm350-service-page .fm350-ntp-title {
 			display: block;
-			margin-bottom: 4px;
-			font-size: 0.88rem;
-		}
-		.fm350-service-page .fm350-ntp-line {
-			font-size: 0.79rem;
-			line-height: 1.6;
+			margin: 0 !important;
+			font-size: 0.84rem !important;
+			font-weight: 700 !important;
+			line-height: 1.4 !important;
+			color: #334155;
 			overflow-wrap: anywhere;
 		}
+		.fm350-service-page .fm350-ntp-status.is-ok .fm350-ntp-title { color: #047857; }
+		.fm350-service-page .fm350-ntp-status.is-warn .fm350-ntp-title { color: #b45309; }
+		.fm350-service-page .fm350-ntp-status.is-off .fm350-ntp-title { color: #64748b; }
+		.fm350-service-page .fm350-ntp-kv-list {
+			display: flex;
+			flex-direction: column;
+			padding: 7px 13px 8px;
+		}
+		.fm350-service-page .fm350-ntp-kv {
+			display: grid;
+			grid-template-columns: 4.7em minmax(0, 1fr);
+			gap: 8px;
+			align-items: baseline;
+			padding: 4px 0;
+			border-bottom: 1px dashed rgba(226, 232, 240, 0.62);
+		}
+		.fm350-service-page .fm350-ntp-kv:last-child {
+			border-bottom: 0;
+			padding-bottom: 2px;
+		}
+		.fm350-service-page .fm350-ntp-k {
+			font-size: 0.74rem;
+			font-weight: 500;
+			color: #64748b;
+			line-height: 1.5;
+			white-space: nowrap;
+		}
+		.fm350-service-page .fm350-ntp-v {
+			min-width: 0;
+			font-size: 0.8rem;
+			font-weight: 500;
+			color: #1e293b;
+			line-height: 1.5;
+			overflow-wrap: anywhere;
+			word-break: break-word;
+		}
+		.fm350-service-page .fm350-ntp-mono {
+			font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+			font-size: 0.77rem !important;
+			letter-spacing: -0.01em;
+		}
+		.fm350-service-page .fm350-ntp-kv.is-error .fm350-ntp-v { color: #dc2626; }
 
 		/* ---------------- 现代化按钮体系 (美观毛玻璃与交互) ---------------- */
 		.fm350-service-page .cbi-button {
@@ -1064,6 +1174,7 @@ function injectFrostedGlassTheme() {
 			.fm350-danger-meta { flex: 1 1 calc(100% - 56px); }
 			.fm350-danger-action { flex: 1 1 100%; }
 			.fm350-danger-action .cbi-button-reset { width: 100%; margin-top: 0 !important; }
+			.fm350-service-page .fm350-ntp-status { max-width: 100%; }
 		}
 		@media (max-width: 480px) {
 			.fm350-serv-hero { padding: 14px 16px; border-radius: 16px; }
