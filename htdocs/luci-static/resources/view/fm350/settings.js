@@ -1477,10 +1477,13 @@ return view.extend({
 			if (!Array.isArray(list) || list.length === 0)
 				return;
 			latestPortList = list.slice();
-			var widget = atPortOption.getUIElement(s.section);
-			var el = widget && widget.node;
-			if (!el)
-				el = document.getElementById('widget.cbid.fm350.main.at_port');
+			/* widget.node 是 CBI 外层容器，真正的 <select> 是带 widget.* id 的节点 */
+			var el = document.getElementById('widget.cbid.fm350.main.at_port');
+			if (!el) {
+				var widget = atPortOption.getUIElement(s.section);
+				var node = widget && widget.node;
+				el = node ? (node.tagName === 'SELECT' ? node : node.querySelector('select')) : null;
+			}
 			if (!el)
 				return;
 			var selected = el.value;
