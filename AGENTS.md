@@ -52,11 +52,11 @@ node scripts/test_network.js                          # 当前 85 项通过
 
 ## 3. 运行时架构与后端不变量
 
-### 执行模型（当前实际实现）
+### 执行模型（Rust/Tokio 异步架构）
 
-- `fm350d` 是**单一静态二进制**，lib 与 bin 共享实现；main 只转发到 `fm350d::cli::run()`。
-- Tokio 采用 **`current_thread` 单线程事件循环**（`rt::start` 手动构建，feature 仅启用 `rt/net/time/sync/io-util/signal`，不含 `rt-multi-thread`/`macros`）。事件循环只跑 RPC/API accept、报文读写、定时器、请求预算与轻量编排，**禁止在事件循环里直接阻塞**。
-- 业务层（`modem`/`net`/`sms`/各巡检器）目前保持同步实现，统一经 `rt::blocking_scope(...)`（内部 `tokio::task::spawn_blocking`）派发到阻塞池；`config::load()` 每次巡检也通过 `blocking_scope` 执行。不要把同步 IO/`Command`/`std::thread::sleep`/`TcpStream` 直接放进 `async fn` 或事件循环任务；必要的同步依赖包进 `blocking_scope`/`spawn_blocking` 并注释原因。
+- `fm350d` 是**单一静态二进制**，lib 与 bin 共享实现；main 只转发到 `fm350d::cli::run()`。后端整体是 **Rust + Tokio 异步事件驱动架构**：RPC/API 接入、定时巡检、请求超时预算、关闭信号与后台预热均为 Tokio async task。
+- 运行时构建方为 **`current_thread` 单线程事件循环**（`rt::start` 手动构建，feature 仅启用 `rt/net/time/sync/io-util/signal`，不含 `rt-multi-thread`/`macros`；这不影响其事件驱动的异步模型）。事件循环只跑 RPC/API accept、报文读写、定时器、请求预算与轻量编排，**禁止在事件循环里直接阻塞**。
+- 业务层（`modem`/`net`/`sms`/各巡检器）由异步编排通过 `rt::blocking_scope(...)`（内部 `tokio::task::spawn_blocking`）派发到 Tokio 阻塞池执行；`config::load()` 每次巡检也通过 `blocking_scope` 执行。这种“异步事件循环 + 阻塞池隔离同步 AT/shell 业务 + 专用 AT 工作线程”的分层就是本项目的 Tokio 异步实现方式；不得把同步 IO/`Command`/`std::thread::sleep`/`TcpStream` 直接放进 `async fn` 或事件循环任务，必要的同步依赖必须包进 `blocking_scope`/`spawn_blocking` 并注释原因。
 - **AT 通道**：全进程只有一个专用 AT 工作线程（`at::worker`），串口由 `at::port` 独占打开并持久持有；业务与 API 通过 `AtHandle` 邮箱提交任务。AT 队列为 `at::queue::PriQueue`，`AtPriority` 从高到低为 Critical(P0) > High(P1) > Normal(P2) > Low(P3) > Background(P4)，同级 FIFO，等待过久会按 `AGING_TICK` 提升有效优先级（防饿死），每级有容量上限并快速失败；取消只对排队中任务有效，开始执行后的 AT 半双工会话绝不能被丢弃（否则后续问答错位）。禁止照搬 `luci-app-mt5700` 的命令或协议语义。
 - **请求超时预算对齐**：daemon `api::budget` 读类 `READ=10s`，`WRITE_PATHS` 中的写接口按 `at_timeout` 钳位到 `60..85s`；rpcd `fm350.uc` 读 `TMO_READ=12s` / 写 `TMO_WRITE=90s`；前端 `api.js` 读 30s / 写 95s。修改任一层必须保持 `daemon < rpcd < 前端`，已有单测守护读预算。
 - **任务生命周期与关闭**：`daemon::run` 通过 `watch` 关闭信号响应 SIGTERM/SIGINT；新增 `tokio::spawn` 必须明确谁取消、退出时谁等待收尾、失败如何记录。保持该关闭流程，不能把阻塞调用塞回启动路径或删除收尾逻辑。
