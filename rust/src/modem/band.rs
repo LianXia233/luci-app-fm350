@@ -15,16 +15,13 @@
 /// 之所以需要本函数：FM350 在 NR 制式下 `+GTCCINFO?` 的 `<band>` 字段
 /// 实测为空，显示 `-` 对排障没有帮助。
 /// 返回 `None` 表示落在本地表未覆盖的范围 —— **不做猜测**，宁可显示空。
-pub fn nr_band_from_arfcn(arfcn: i64) -> Option<&'static str> {
-    // FR1 栅格：0 - 3000 MHz 用 5 kHz 步长；3000 - 24250 MHz 用 15 kHz 步长
-    // （后者覆盖 n77/n78/n79）。
-    let mhz = if (0..=599_999).contains(&arfcn) {
-        arfcn as f64 * 0.005
-    } else if (600_000..=2_016_666).contains(&arfcn) {
-        3000.0 + (arfcn as f64 - 600_000.0) * 0.015
-    } else {
-        return None;
-    };
+///
+/// `operator` 为 `AT+COPS?` 的 MCC+MNC 数字码（如 `46011`）。仅用于给
+/// n77/n78 重叠区提供运营商佐证：国内三大运营商（46000 / 46001 / 46011）
+/// 没有 n77 牌照，3300–3800 MHz 实际部署为 n78；其它运营商或空值仍按
+/// 「重叠不猜」返回 `n77/n78`。3800–4200 MHz 仅 n77 覆盖，直接返回 `n77`。
+pub fn nr_band_from_arfcn(arfcn: i64, operator: &str) -> Option<&'static str> {
+    let mhz = nr_arfcn_mhz(arfcn)?;
 
     Some(match mhz {
         _ if (2110.0..=2170.0).contains(&mhz) => "n1",
@@ -42,11 +39,38 @@ pub fn nr_band_from_arfcn(arfcn: i64) -> Option<&'static str> {
         _ if (1880.0..=1920.0).contains(&mhz) => "n39",
         _ if (2300.0..=2400.0).contains(&mhz) => "n40",
         _ if (2496.0..=2690.0).contains(&mhz) => "n41",
-        // n77（3300-4200）与 n78（3300-3800）重叠，同样标注而不猜。
-        _ if (3300.0..=4200.0).contains(&mhz) => "n77/n78",
+        // n77（3300-4200）与 n78（3300-3800）在 3300-3800 MHz 重叠。
+        // 国内三大运营商无 n77 牌照，由 MCCMNC 佐证时消歧为 n78；
+        // 其余情况保持「重叠不猜」。
+        _ if (3300.0..=3800.0).contains(&mhz) => {
+            if operator_prefers_n78(operator) {
+                "n78"
+            } else {
+                "n77/n78"
+            }
+        }
+        _ if (3800.0..=4200.0).contains(&mhz) => "n77",
         _ if (4400.0..=5000.0).contains(&mhz) => "n79",
         _ => return None,
     })
+}
+
+/// NR-ARFCN → 中心频率（MHz）；仅覆盖 FR1（0..=2_016_666）。
+///
+/// FR1 栅格：0 - 3000 MHz 用 5 kHz 步长；3000 - 24250 MHz 用 15 kHz 步长。
+pub fn nr_arfcn_mhz(arfcn: i64) -> Option<f64> {
+    if (0..=599_999).contains(&arfcn) {
+        Some(arfcn as f64 * 0.005)
+    } else if (600_000..=2_016_666).contains(&arfcn) {
+        Some(3000.0 + (arfcn as f64 - 600_000.0) * 0.015)
+    } else {
+        None
+    }
+}
+
+/// 该 MCC+MNC 是否为可佐证 n78 的国内三大运营商（移动 / 联通 / 电信）。
+pub fn operator_prefers_n78(operator: &str) -> bool {
+    matches!(operator.trim(), "46000" | "46001" | "46011")
 }
 
 /// 由 E-UTRA EARFCN 反推频段号（3GPP TS 36.101 表 5.7.3-1 的取值区间）。
@@ -225,23 +249,42 @@ mod tests {
     #[test]
     fn nr_band_matches_live_arfcn() {
         // 实机服务小区 NARFCN = 504990 → 504990 × 5 kHz = 2524.95 MHz → n41
-        assert_eq!(nr_band_from_arfcn(504_990), Some("n41"));
+        assert_eq!(nr_band_from_arfcn(504_990, ""), Some("n41"));
     }
 
     #[test]
     fn nr_band_marks_overlapping_bands() {
         // 2595 MHz 同时落在 n38（2570-2620）与 n41（2496-2690）内
-        assert_eq!(nr_band_from_arfcn(519_000), Some("n38/n41"));
+        assert_eq!(nr_band_from_arfcn(519_000, ""), Some("n38/n41"));
         // 3500 MHz → ARFCN 633333（3000 MHz 以上改用 15 kHz 步长）→ n77/n78
-        assert_eq!(nr_band_from_arfcn(633_333), Some("n77/n78"));
+        assert_eq!(nr_band_from_arfcn(633_333, ""), Some("n77/n78"));
         // 4800 MHz → ARFCN 720000 → n79
-        assert_eq!(nr_band_from_arfcn(720_000), Some("n79"));
+        assert_eq!(nr_band_from_arfcn(720_000, ""), Some("n79"));
     }
 
     #[test]
     fn nr_band_out_of_table_returns_none() {
-        assert_eq!(nr_band_from_arfcn(0), None);
-        assert_eq!(nr_band_from_arfcn(3_000_000), None);
+        assert_eq!(nr_band_from_arfcn(0, ""), None);
+        assert_eq!(nr_band_from_arfcn(3_000_000, ""), None);
+    }
+
+    #[test]
+    fn nr_band_operator_disambiguates_n77_n78_in_china() {
+        // 实机服务小区 NARFCN = 627264 → 3000 + 27264×15kHz = 3408.96 MHz
+        assert_eq!(
+            nr_arfcn_mhz(627_264).map(|v| (v * 100.0).round() / 100.0),
+            Some(3408.96)
+        );
+        for op in ["46000", "46001", "46011"] {
+            assert_eq!(nr_band_from_arfcn(627_264, op), Some("n78"));
+            assert_eq!(nr_band_from_arfcn(633_333, op), Some("n78"));
+        }
+        // 境外 / 未知 MCCMNC 保持重叠提示，不猜
+        assert_eq!(nr_band_from_arfcn(627_264, "20801"), Some("n77/n78"));
+        assert_eq!(nr_band_from_arfcn(627_264, ""), Some("n77/n78"));
+        // 3800-4200 MHz 仅 n77 覆盖
+        assert_eq!(nr_band_from_arfcn(653_334, "46011"), Some("n77"));
+        assert_eq!(nr_band_from_arfcn(653_334, ""), Some("n77"));
     }
 
     #[test]

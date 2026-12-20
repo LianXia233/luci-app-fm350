@@ -556,13 +556,28 @@ pub fn signal(at: &AtHandle, cfg: &Config) -> Signal {
     if s.band.is_empty() {
         if let Ok(n) = s.arfcn.parse::<i64>() {
             let derived = match cell_rat.as_str() {
-                "9" => band::nr_band_from_arfcn(n),
+                "9" => band::nr_band_from_arfcn(n, &s.operator),
                 "4" => band::lte_band_from_earfcn(n),
                 _ => None,
             };
             if let Some(b) = derived {
                 s.band = b.to_string();
-                s.band_source = "由 ARFCN 推算（模组未上报）".to_string();
+                // 仅当国内运营商佐证把重叠区消歧为 n78 时补充频率与运营商，
+                // 其余推算结果保持原提示；前端只检查是否含「推算」，兼容。
+                let corroborated =
+                    cell_rat == "9" && b == "n78" && band::operator_prefers_n78(&s.operator);
+                s.band_source = if corroborated {
+                    match band::nr_arfcn_mhz(n) {
+                        Some(mhz) => format!(
+                            "由 ARFCN 推算（模组未上报 · {:.2} MHz · 运营商 {} 佐证）",
+                            mhz,
+                            s.operator.trim()
+                        ),
+                        None => "由 ARFCN 推算（模组未上报 · 运营商佐证）".to_string(),
+                    }
+                } else {
+                    "由 ARFCN 推算（模组未上报）".to_string()
+                };
             }
         }
     }

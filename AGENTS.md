@@ -26,7 +26,7 @@
 export PATH="$HOME/.cargo/bin:$PATH"   # 视本机 Rust 安装位置而定
 cargo fmt --manifest-path rust/Cargo.toml --check
 cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
-cargo test --locked --manifest-path rust/Cargo.toml   # 当前基线 335 项通过
+cargo test --locked --manifest-path rust/Cargo.toml   # 当前基线 336 项通过
 node scripts/test_network.js                          # 当前 85 项通过
 ```
 
