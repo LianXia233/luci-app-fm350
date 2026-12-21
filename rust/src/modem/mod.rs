@@ -37,8 +37,9 @@ use crate::at::{self, AtHandle, AtResult};
 use crate::config::Config;
 
 pub use band::{
-    bandwidth_text, lte_band_from_code, lte_band_from_earfcn, nr_band_from_arfcn,
-    nr_band_from_code, operator_name, umts_band_from_code,
+    bandwidth_text, carrier_from_plmn, is_domestic_operator, lte_band_from_code,
+    lte_band_from_earfcn, normalize_plmn, nr_band_from_arfcn, nr_band_from_code, operator_name,
+    operator_nr_band_evidence, umts_band_from_code, Carrier,
 };
 pub use bind::{rebind_to_host, BindState};
 pub use info::{info, ModemInfo};

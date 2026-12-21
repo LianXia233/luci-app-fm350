@@ -391,7 +391,13 @@ pub fn signal(at: &AtHandle, cfg: &Config) -> Signal {
     if let Ok(r) = run(at, cfg, at_cmd::COPS_READ) {
         let v = super::f(&r, "+COPS");
         if let Some(op) = v.get(2) {
-            s.operator = op.clone();
+            let raw = op.trim().trim_matches('"').trim();
+            let normalized = band::normalize_plmn(raw);
+            s.operator = if normalized.is_empty() {
+                raw.to_string()
+            } else {
+                normalized
+            };
             s.operator_name = band::operator_name(&s.operator).to_string();
         }
         if s.rat.is_empty() {
@@ -562,15 +568,19 @@ pub fn signal(at: &AtHandle, cfg: &Config) -> Signal {
             };
             if let Some(b) = derived {
                 s.band = b.to_string();
-                // 仅当国内运营商佐证把重叠区消歧为 n78 时补充频率与运营商，
+                // 当国内运营商频谱许可把 n77/n78 重叠区消歧时补充频率与运营商；
                 // 其余推算结果保持原提示；前端只检查是否含「推算」，兼容。
-                let corroborated =
-                    cell_rat == "9" && b == "n78" && band::operator_prefers_n78(&s.operator);
+                let mhz = band::nr_arfcn_mhz(n);
+                let corroborated = cell_rat == "9"
+                    && (b == "n77" || b == "n78")
+                    && mhz
+                        .and_then(|v| band::operator_nr_band_evidence(&s.operator, v))
+                        .is_some();
                 s.band_source = if corroborated {
-                    match band::nr_arfcn_mhz(n) {
-                        Some(mhz) => format!(
+                    match mhz {
+                        Some(v) => format!(
                             "由 ARFCN 推算（模组未上报 · {:.2} MHz · 运营商 {} 佐证）",
-                            mhz,
+                            v,
                             s.operator.trim()
                         ),
                         None => "由 ARFCN 推算（模组未上报 · 运营商佐证）".to_string(),

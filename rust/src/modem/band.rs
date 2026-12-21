@@ -17,9 +17,13 @@
 /// 返回 `None` 表示落在本地表未覆盖的范围 —— **不做猜测**，宁可显示空。
 ///
 /// `operator` 为 `AT+COPS?` 的 MCC+MNC 数字码（如 `46011`）。仅用于给
-/// n77/n78 重叠区提供运营商佐证：国内三大运营商（46000 / 46001 / 46011）
-/// 没有 n77 牌照，3300–3800 MHz 实际部署为 n78；其它运营商或空值仍按
-/// 「重叠不猜」返回 `n77/n78`。3800–4200 MHz 仅 n77 覆盖，直接返回 `n77`。
+/// 3300–3800 MHz 的 n77/n78 重叠区提供运营商频段佐证（依据工信部频谱许可）：
+/// - 3300–3400 MHz：电信 / 联通 / 广电共用 n77（室内）；
+/// - 3400–3600 MHz：电信 3400–3500、联通 3500–3600，均为 n78；
+/// - 3600–3800 MHz：国内四大运营商无公开许可，保持重叠提示。
+///
+/// 其它运营商或空值仍按「重叠不猜」返回 `n77/n78`。3800–4200 MHz 仅 n77
+/// 覆盖，直接返回 `n77`。
 pub fn nr_band_from_arfcn(arfcn: i64, operator: &str) -> Option<&'static str> {
     let mhz = nr_arfcn_mhz(arfcn)?;
 
@@ -43,11 +47,7 @@ pub fn nr_band_from_arfcn(arfcn: i64, operator: &str) -> Option<&'static str> {
         // 国内三大运营商无 n77 牌照，由 MCCMNC 佐证时消歧为 n78；
         // 其余情况保持「重叠不猜」。
         _ if (3300.0..=3800.0).contains(&mhz) => {
-            if operator_prefers_n78(operator) {
-                "n78"
-            } else {
-                "n77/n78"
-            }
+            operator_nr_band_evidence(operator, mhz).unwrap_or("n77/n78")
         }
         _ if (3800.0..=4200.0).contains(&mhz) => "n77",
         _ if (4400.0..=5000.0).contains(&mhz) => "n79",
@@ -68,9 +68,99 @@ pub fn nr_arfcn_mhz(arfcn: i64) -> Option<f64> {
     }
 }
 
-/// 该 MCC+MNC 是否为可佐证 n78 的国内三大运营商（移动 / 联通 / 电信）。
-pub fn operator_prefers_n78(operator: &str) -> bool {
-    matches!(operator.trim(), "46000" | "46001" | "46011")
+/// 国内四大基础电信运营商。
+///
+/// 仅表达归属关系，不表示当前驻留制式；用于运营商显示名与频谱佐证。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Carrier {
+    ChinaMobile,
+    ChinaUnicom,
+    ChinaTelecom,
+    ChinaBroadnet,
+}
+
+impl Carrier {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ChinaMobile => "中国移动",
+            Self::ChinaUnicom => "中国联通",
+            Self::ChinaTelecom => "中国电信",
+            Self::ChinaBroadnet => "中国广电",
+        }
+    }
+}
+
+/// 规范化 `AT+COPS?` / `AT+CIMI` 返回的 MCC+MNC 数字码。
+///
+/// 模组回显可能带引号、空格或连字符（如 `"460 11"`、`460-11`），统一只保留
+/// 数字；仅接受 5 位 PLMN（MCC 460 + 2 位 MNC），不把完整 15 位 IMSI 或
+/// 未知位长误当成 PLMN。非数字字符直接拒绝，避免把挂起名称猜成代码。
+pub fn normalize_plmn(code: &str) -> String {
+    let trimmed = code.trim().trim_matches('"').trim();
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|c| !(c.is_ascii_digit() || c == ' ' || c == '-'))
+    {
+        return String::new();
+    }
+    let digits: String = trimmed.chars().filter(char::is_ascii_digit).collect();
+    if digits.len() == 5 {
+        digits
+    } else {
+        String::new()
+    }
+}
+
+/// MCC+MNC 数字码 → 国内四大运营商归属；非四大运营商返回 `None`。
+///
+/// 码表综合工信部 MNC 分配证书与公开码表：
+/// - 中国移动：46000 / 46002 / 46004 / 46007 / 46008
+/// - 中国联通：46001 / 46006 / 46009 / 46010
+/// - 中国电信：46003 / 46005 / 46011 / 46012
+/// - 中国广电：46015
+///
+/// 46020（中国铁通 GSM-R 铁路专用网）不属于四大公众运营商，不做归并。
+pub fn carrier_from_plmn(code: &str) -> Option<Carrier> {
+    match normalize_plmn(code).as_str() {
+        "46000" | "46002" | "46004" | "46007" | "46008" => Some(Carrier::ChinaMobile),
+        "46001" | "46006" | "46009" | "46010" => Some(Carrier::ChinaUnicom),
+        "46003" | "46005" | "46011" | "46012" => Some(Carrier::ChinaTelecom),
+        "46015" => Some(Carrier::ChinaBroadnet),
+        _ => None,
+    }
+}
+
+/// 是否为国内四大运营商（移动 / 联通 / 电信 / 广电）的 MCC+MNC。
+pub fn is_domestic_operator(code: &str) -> bool {
+    carrier_from_plmn(code).is_some()
+}
+
+/// 依据国内频谱分配，给出 MCC+MNC 在该频点可佐证的 NR 频段号。
+///
+/// 仅在工信部许可区间内返回 `Some("n77" | "n78")`；区间外或运营商不匹配
+/// 返回 `None`，由调用方保留 `n77/n78` 重叠提示，不做跨运营商猜测。
+pub fn operator_nr_band_evidence(operator: &str, mhz: f64) -> Option<&'static str> {
+    let carrier = carrier_from_plmn(operator)?;
+    match carrier {
+        Carrier::ChinaTelecom | Carrier::ChinaUnicom => {
+            if (3300.0..3400.0).contains(&mhz) {
+                Some("n77")
+            } else if (3400.0..=3600.0).contains(&mhz) {
+                Some("n78")
+            } else {
+                None
+            }
+        }
+        Carrier::ChinaBroadnet => {
+            if (3300.0..3400.0).contains(&mhz) {
+                Some("n77")
+            } else {
+                None
+            }
+        }
+        Carrier::ChinaMobile => None,
+    }
 }
 
 /// 由 E-UTRA EARFCN 反推频段号（3GPP TS 36.101 表 5.7.3-1 的取值区间）。
@@ -232,14 +322,13 @@ pub fn bandwidth_text(rat: &str, code: &str) -> Option<String> {
 /// "46000"），这里补一个可读名只为界面友好，原始数字码始终保留在
 /// `operator` 字段。未收录的编码返回空串，界面照旧显示数字码。
 pub fn operator_name(code: &str) -> &'static str {
-    match code {
-        "46000" | "46002" | "46004" | "46007" | "46008" => "中国移动",
-        "46001" | "46006" | "46009" => "中国联通",
-        "46003" | "46005" | "46011" | "46012" => "中国电信",
-        "46015" => "中国广电",
-        "46020" => "中国铁通",
-        _ => "",
+    if let Some(carrier) = carrier_from_plmn(code) {
+        return carrier.name();
     }
+    if normalize_plmn(code) == "46020" {
+        return "中国铁通";
+    }
+    ""
 }
 
 #[cfg(test)]
@@ -275,10 +364,26 @@ mod tests {
             nr_arfcn_mhz(627_264).map(|v| (v * 100.0).round() / 100.0),
             Some(3408.96)
         );
-        for op in ["46000", "46001", "46011"] {
+        // 3408.96 MHz：电信 / 联通 3400–3600 为 n78；移动 / 广电不具该频段许可
+        for op in [
+            "46001", "46006", "46009", "46010", "46003", "46005", "46011", "46012",
+        ] {
             assert_eq!(nr_band_from_arfcn(627_264, op), Some("n78"));
             assert_eq!(nr_band_from_arfcn(633_333, op), Some("n78"));
         }
+        for op in ["46000", "46002", "46004", "46007", "46008", "46015"] {
+            assert_eq!(nr_band_from_arfcn(627_264, op), Some("n77/n78"));
+        }
+        // 3300–3400 MHz：电信 / 联通 / 广电共用 n77（室内）
+        let mhz_3350 = 623_333; // 3349.995 MHz
+        for op in ["46011", "46001", "46015"] {
+            assert_eq!(nr_band_from_arfcn(mhz_3350, op), Some("n77"));
+        }
+        assert_eq!(nr_band_from_arfcn(mhz_3350, "46000"), Some("n77/n78"));
+        // 3600–3800 MHz：国内四大运营商无公开许可，保持重叠
+        let mhz_3700 = 646_667; // 3700.005 MHz
+        assert_eq!(nr_band_from_arfcn(mhz_3700, "46011"), Some("n77/n78"));
+        assert_eq!(nr_band_from_arfcn(mhz_3700, "46015"), Some("n77/n78"));
         // 境外 / 未知 MCCMNC 保持重叠提示，不猜
         assert_eq!(nr_band_from_arfcn(627_264, "20801"), Some("n77/n78"));
         assert_eq!(nr_band_from_arfcn(627_264, ""), Some("n77/n78"));
@@ -377,13 +482,39 @@ mod tests {
     }
 
     #[test]
-    fn operator_lookup_covers_three_carriers() {
-        assert_eq!(operator_name("46000"), "中国移动");
-        assert_eq!(operator_name("46002"), "中国移动");
-        assert_eq!(operator_name("46001"), "中国联通");
-        assert_eq!(operator_name("46003"), "中国电信");
+    fn operator_lookup_covers_four_carriers() {
+        for code in ["46000", "46002", "46004", "46007", "46008"] {
+            assert_eq!(carrier_from_plmn(code), Some(Carrier::ChinaMobile));
+            assert_eq!(operator_name(code), "中国移动");
+        }
+        for code in ["46001", "46006", "46009", "46010"] {
+            assert_eq!(carrier_from_plmn(code), Some(Carrier::ChinaUnicom));
+            assert_eq!(operator_name(code), "中国联通");
+        }
+        for code in ["46003", "46005", "46011", "46012"] {
+            assert_eq!(carrier_from_plmn(code), Some(Carrier::ChinaTelecom));
+            assert_eq!(operator_name(code), "中国电信");
+        }
+        assert_eq!(carrier_from_plmn("46015"), Some(Carrier::ChinaBroadnet));
         assert_eq!(operator_name("46015"), "中国广电");
+        assert!(is_domestic_operator("46015"));
+
+        // 46020 是铁通 GSM-R 专网，不属于四大公众运营商
+        assert_eq!(carrier_from_plmn("46020"), None);
+        assert!(!is_domestic_operator("46020"));
+        assert_eq!(operator_name("46020"), "中国铁通");
+
+        // 回显带引号 / 空格 / 连字符时仍能识别
+        assert_eq!(operator_name(" \"460 11\" "), "中国电信");
+        assert_eq!(operator_name("460-15"), "中国广电");
+        assert_eq!(carrier_from_plmn("460 00"), Some(Carrier::ChinaMobile));
+
+        // 完整 IMSI、未知代码、空值与含字母内容不误判
+        assert_eq!(operator_name("460023210226023"), "");
         assert_eq!(operator_name("31026"), "");
         assert_eq!(operator_name(""), "");
+        assert_eq!(operator_name("CHINA MOBILE"), "");
+        assert_eq!(normalize_plmn("46002"), "46002");
+        assert_eq!(normalize_plmn("46002x"), "");
     }
 }
