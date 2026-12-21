@@ -1,3 +1,9 @@
+## 1.2.0-r37 (2026-12-21)
+
+- 修正承载 IMS 误判：`AT+CGCONTRDP` 返回的运营商规范数据 APN（如 `ctnet.MNC011.MCC460.GPRS`）即使 `<IM_CN_Signalling_Flag>=1` 也不再判为 IMS；已知数据 APN 基名（`ctnet` / `ctlte` / `ctwap` / `3gnet` / `uninet` / `uniwap` / `cmnet` / `cmwap` / `cmtds`）优先，只有 APN 名含独立 `ims` 段或未知 APN 且标志为 1 时才判 IMS。
+- 补充电信规范数据 APN 带 IMS 标志与未知 APN 兜底的回归单测。
+- 缓存版本戳：`MT5700_UI_VERSION` → `1.2.0-r37`。
+
 ## 1.2.0-r36 (2026-12-20)
 
 - 优化 NR 频段识别：`nr_band_from_arfcn()` 增加 MCC+MNC 入参，3300–3800 MHz 重叠区在国内三大运营商（46000 / 46001 / 46011）下消歧为 `n78`，其它运营商或空值仍保留 `n77/n78`；3800–4200 MHz 仅 n77 覆盖，单独返回 `n77`。

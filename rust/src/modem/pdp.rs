@@ -113,12 +113,28 @@ pub fn is_ims_apn(apn: &str) -> bool {
     s.split(['.', '-', '_']).any(|part| part == "ims")
 }
 
+/// 常见运营商数据 APN 的基名（不含 `.MNCxxx.MCC460.GPRS` 规范后缀）。
+///
+/// 部分电信卡在 `AT+CGCONTRDP` 中把数据承载 APN 回成
+/// `ctnet.MNC011.MCC460.GPRS` 且 `<IM_CN_Signalling_Flag>` 偶发为 1；
+/// 这类带 MCC/MNC 后缀的规范数据 APN 不能被误判为 IMS 信令承载。
+fn is_known_data_apn(apn: &str) -> bool {
+    let s = apn.trim().trim_matches('"').to_ascii_lowercase();
+    let base = s.split(['.', '-', '_']).next().unwrap_or("");
+    matches!(
+        base,
+        "ctnet" | "ctlte" | "ctwap" | "3gnet" | "uninet" | "uniwap" | "cmnet" | "cmwap" | "cmtds"
+    )
+}
+
 /// 从 `AT+CGCONTRDP` 响应里提取指定 cid 的承载 APN 与 IMS 判定。
 ///
 /// 手册 §12.2.10 字段序：`<cid>,<bearer_id>,<apn>,<local_addr and
 /// subnet_mask>,<gw_addr>,<DNS_prim>,<DNS_sec>,<P-CSCF_prim>,
-/// <P-CSCF_sec>,<IM_CN_Signalling_Flag>,...`。索引 9 的标志为 1 表示
-/// 「仅用于 IM CN 子系统信令」，是 IMS 承载的权威依据，与 APN 名互为兜底。
+/// <P-CSCF_sec>,<IM_CN_Signalling_Flag>,...`。通常索引 9 的标志为 1 表示
+/// 「仅用于 IM CN 子系统信令」，但实机电信数据承载
+/// `ctnet.MNC011.MCC460.GPRS` 也会回 1，因此已知数据 APN 名优先，
+/// 仅在 APN 名未明确标识为数据 APN 时才采信该标志兜底。
 pub fn bearer_apn_info(resp: &str, cid: u32) -> (String, bool) {
     let mut apn = String::new();
     let mut ims = false;
@@ -130,12 +146,10 @@ pub fn bearer_apn_info(resp: &str, cid: u32) -> (String, bool) {
             if apn.is_empty() {
                 apn = a.clone();
             }
-            if is_ims_apn(a) {
+            let flag_ims = row.get(9).map(|x| x.trim() == "1").unwrap_or(false);
+            if is_ims_apn(a) || (flag_ims && !is_known_data_apn(a)) {
                 ims = true;
             }
-        }
-        if row.get(9).map(|x| x.trim() == "1").unwrap_or(false) {
-            ims = true;
         }
     }
     (apn, ims)
@@ -790,6 +804,27 @@ mod ims_tests {
         let (apn, ims) = bearer_apn_info(resp, 1);
         assert_eq!(apn, "ctnet");
         assert!(!ims);
+    }
+
+    /// 2026-12-21 实机样本：电信数据承载带 MNC/MCC 规范后缀，且
+    /// IM_CN_Signalling_Flag 偶发为 1，不能被判成 IMS。
+    #[test]
+    fn ctnet_canonical_bearer_with_flag_is_not_ims() {
+        let resp = concat!(
+            "+CGCONTRDP: 1,5,\"ctnet.MNC011.MCC460.GPRS\",\"10.1.2.3.255.255.255.0\",",
+            "\"10.1.2.1\",\"202.96.128.86\",\"202.96.134.133\",",
+            "\"\",\"\",1,,0\nOK"
+        );
+        let (apn, ims) = bearer_apn_info(resp, 1);
+        assert_eq!(apn, "ctnet.MNC011.MCC460.GPRS");
+        assert!(!ims, "运营商规范数据 APN 不得因信令标志为 1 被判为 IMS");
+        // 未知 APN 且标志为 1 时仍保留兜底识别
+        let unknown = concat!(
+            "+CGCONTRDP: 1,5,\"foo.example\",\"10.1.2.3.255.255.255.0\",",
+            "\"10.1.2.1\",\"202.96.128.86\",\"202.96.134.133\",",
+            "\"\",\"\",1,,0\nOK"
+        );
+        assert!(bearer_apn_info(unknown, 1).1);
     }
 }
 
