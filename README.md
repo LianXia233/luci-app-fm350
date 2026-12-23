@@ -252,7 +252,9 @@ rm -rf /tmp/luci-modulecache/
 固件改动**必须用 SP Flash Tool 重新线刷**才能生效。刷后建议依次核对：
 `atproxy -V`（应为 2.3.0）、`atproxy status`（`bound=1`、`cid=1`）、
 `cat /var/log/atproxy.log | grep EMBIND`、`cat /sys/class/net/eth2/statistics/rx_packets`
-（应有增长）。主机侧 `AT+EMBIND?` 只反映标志位，不能当作绑定成功判据。
+（应有增长）。主机侧 `AT+EMBIND?` 的绝对值不能单独当作绑定成功判据（主机侧下发
+`AT+EMBIND` 只改标志位）；但可作**前后对比**：记下数据不通时的返回值，若恢复后
+该结果相对**翻转**，即说明接口已通，最终仍以 `rx_packets` 增长与实际连通性为准。
 
 > 刷入前请先核对 Release 附件的 `SHA256SUMS` 并备份 IMEI / SN；固件含 USB 通道调试用的
 > 免认证 ADB 与空密码 SSH，模组 USB 口请勿接入不受信任的主机。
@@ -297,8 +299,9 @@ PDP 无线链路状态、上下文配置（APN、运营商快捷填选、双栈�
 后端会重新下发配置里的数据 APN 并重建 PDN，不会把 IMS 的 IPv6 地址配到网口。
 AT 终端「PDP 与路由」组可用 `AT+CGCONTRDP=1` 一次查询 IP 地址、网关、DNS
 与实际承载 APN（依据 Fibocom AT Commands V2.10 §12.2.10）；`AT+EMBIND?` 可观测
-RNDIS 绑定标志位，但**仅作观测**——实机证实主机侧下发 `AT+EMBIND` 只改标志位，
-不会把 MD 内部 RNDIS 实例绑到 PDN。
+RNDIS 绑定标志位，但**不能看绝对值**——实机证实主机侧下发 `AT+EMBIND` 只改标志位，
+不会把 MD 内部 RNDIS 实例绑到 PDN；不过把它与数据不通时的返回值做前后对比，
+若结果**翻转**，就说明接口已通（详见「深度踩坑与技术避坑指北」）。
 
 若 `eth2` 出现「TX 持续增长、`rx_packets` 恒为 0」且 `ping -I eth2` 全丢，
 说明模组侧 RNDIS 未绑定：这是 MD 域 D2RM 状态机问题，主机侧重建接口、重拨、
@@ -1017,8 +1020,10 @@ FM350_PREBUILT_BIN="$PWD/rust/target/aarch64-unknown-linux-musl/release/fm350d" 
   「atproxy 2.3.0 与 MD 域绑定状态机」）可由模组内部在 PDN 就绪时机主动绑定并保活、
   降低复现概率，但**无法修复模组自身体质与硬件个体问题**；F32 等未带 atproxy 的
   固件线同样可能触发。一旦出现 `RX 0`，重启模组仍是唯一可尝试的恢复手段。
-- **判据提醒**：主机侧下发 `AT+EMBIND` 只改标志位，`AT+EMBIND?` 也只反映标志位，
-  二者均不能作为绑定成功判据；应以 `rx_packets` 是否增长与实际连通性为准。
+- **判据提醒（含翻转观察法）**：主机侧下发 `AT+EMBIND` 只改标志位，`AT+EMBIND?`
+  的**绝对值**不能单独作为绑定成功判据；但实机可用它做前后对比——先记下数据不通时
+  `AT+EMBIND?` 的返回结果，重启模组后若该结果相对**翻转**，就说明 RNDIS 数据接口
+  已通。最终仍以 `rx_packets` 是否增长与实际连通性为准。
 
 </details>
 
