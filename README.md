@@ -38,6 +38,8 @@
 > 让模组内部重新把 RNDIS 数据通道绑定到数据 PDN。**该现象与固件线无关：
 > 不管用 F27 / F32 等哪条固件线，也不管固件是否带 atproxy（2.3.0），同样都会出现**——
 > atproxy 的模组内部绑定保活只能提高绑定成功率，无法修复模组自身体质与硬件个体问题。
+> **正向确认**：只要接口拿到有效全局 IPv6 地址（RA / DHCPv6 下发，排除 `fe80::/10`
+> 链路本地、`::1` 占位与模组侧残留缓存），即可 100% 判定数据面正常。
 > 判定与排障细节见 [深度踩坑与技术避坑指北](#深度踩坑与技术避坑指北)。
 
 ---
@@ -953,7 +955,7 @@ FM350_PREBUILT_BIN="$PWD/rust/target/aarch64-unknown-linux-musl/release/fm350d" 
   - `dhcpv6` / `ra` 模式下 `route_guard` 维护一条 metric `2048` 的兜底默认路由（odhcp6c 下发的路由 metric 为 `512`、RA 路由为 `1024`，均优先级更高），且**不删除**任何路由 —— netifd 的 ifdown/ifup 会冲掉 RA 路由，删掉会留下默认路由真空。FM350 只在收到 RS 时回一次 RA（Router Lifetime 65535 s，约 18.2 小时），过期后 netifd 删除默认路由但 SLAAC/前缀地址仍在；兜底路由因此优先采用现有默认路由的链路本地网关作为 `via`（纯 onlink 路由依赖模组做 NDP 代理，存在隐患），取不到网关时才退回 onlink。
   - `extendprefix` 作为**插件选项**自 1.0.3 起已废弃（后端不消费该字段）；但 `v6_mode=dhcpv6` 下插件会自动在 `fm350v6` **接口**上写入 `extendprefix=1`，二者不是同一回事。
   - LAN 侧如需 IPv6 前缀：`dhcpv6` 模式下由 `extendprefix=1` 自动委派；`ra` / `static` 模式下需另行规划（本插件遵循最小干预原则不代改 lan 配置）。
-- **链路本地地址不等于「拿到了 IPv6」**：任何 UP 的网卡都自带 `fe80::`，计入状态会让前端长期显示有 IPv6 并造成在线假阳性，`status()` 按 `fe80::/10` 过滤。
+- **链路本地地址不等于「拿到了 IPv6」**：任何 UP 的网卡都自带 `fe80::`，计入状态会让前端长期显示有 IPv6 并造成在线假阳性，`status()` 按 `fe80::/10` 过滤；反之，排除链路本地、`::1` 占位与模组侧残留缓存后，接口一旦拿到有效全局 IPv6 地址，即可 100% 判定 RNDIS 数据面正常（见下文「FM350 模组体质问题」条目）。
 - **IPv6 有效期必须看 `valid_lft`**：内核里过期的地址可能短暂出现在 `ip -o addr` 输出中，状态读取排除 `valid_lft 0sec`；`preferred_lft 0sec` 仅表示 deprecated，`valid_lft` 归零前仍可用。
 - **模组侧与系统侧 IPv6 是两条路径**：
   - `v6_poll_interval` 控制「问模组」：定时读 `AT+CGPADDR=<cid>` / `AT+CGCONTRDP=<cid>` 得到最新 `pdp.ipv6`，模组侧变化时把地址静态应用到 `fm350v6` 并补路由。
@@ -1024,6 +1026,10 @@ FM350_PREBUILT_BIN="$PWD/rust/target/aarch64-unknown-linux-musl/release/fm350d" 
   的**绝对值**不能单独作为绑定成功判据；但实机可用它做前后对比——先记下数据不通时
   `AT+EMBIND?` 的返回结果，重启模组后若该结果相对**翻转**，就说明 RNDIS 数据接口
   已通。最终仍以 `rx_packets` 是否增长与实际连通性为准。
+- **正向确认（100% 正常判据）**：如果接口已经获取到**有效全局 IPv6 地址**
+  （由 RA / DHCPv6 经真实数据面下发，排除 `fe80::/10` 链路本地地址、`::1` 占位地址
+  以及 `AT+CGCONTRDP` / `AT+CGPADDR` 的残留缓存），就说明 RNDIS 数据通道已绑到数据 PDN、
+  数据面 **100% 正常**，无需再按未绑定故障排查。
 
 </details>
 
