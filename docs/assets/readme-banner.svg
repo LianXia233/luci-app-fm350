@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" fill="none" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#042F2E"/>
+      <stop offset="0.55" stop-color="#0F766E"/>
+      <stop offset="1" stop-color="#0E7490"/>
+    </linearGradient>
+    <radialGradient id="glowTeal" cx="0" cy="0" r="1" gradientTransform="translate(960 150) rotate(90) scale(250 320)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2DD4BF" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#2DD4BF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowAmber" cx="0" cy="0" r="1" gradientTransform="translate(340 40) rotate(90) scale(180 320)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F59E0B" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#FFFFFF" fill-opacity="0.07"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="320" rx="24" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="24" fill="url(#grid)"/>
+  <rect width="1200" height="320" rx="24" fill="url(#glowTeal)"/>
+  <rect width="1200" height="320" rx="24" fill="url(#glowAmber)"/>
+  <path d="M0 282C260 230 480 310 740 262C950 224 1070 252 1200 214V320H0V282Z" fill="#2DD4BF" fill-opacity="0.08"/>
+  <rect x="0.5" y="0.5" width="1199" height="319" rx="23.5" stroke="#FFFFFF" stroke-opacity="0.14"/>
+
+  <!-- Left typography -->
+  <rect x="64" y="40" width="330" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.1" stroke="#99F6E4" stroke-opacity="0.35"/>
+  <circle cx="84" cy="57" r="4.5" fill="#2DD4BF"/>
+  <text x="98" y="62.5" font-size="14" font-weight="700" letter-spacing="1.4" fill="#CCFBF1">FIBOCOM FM350-GL · 5G LuCI 插件</text>
+
+  <text x="60" y="138" font-size="58" font-weight="800" fill="#FFFFFF" letter-spacing="-0.5">luci-app-fm350</text>
+  <text x="64" y="180" font-size="26" font-weight="700" fill="#5EEAD4">高性能双栈拨号与 5G 模组管理套件</text>
+  <text x="64" y="212" font-size="16" font-weight="400" fill="#CCFBF1" fill-opacity="0.85">单静态 Rust 守护 fm350d ｜ 优先级 AT 队列 ｜ 纯原生 LuCI JS</text>
+
+  <!-- Capsules -->
+  <g font-size="14.5" font-weight="600" fill="#F0FDFA">
+    <rect x="64" y="246" width="196" height="38" rx="19" fill="#022C22" fill-opacity="0.36" stroke="#5EEAD4" stroke-opacity="0.3"/>
+    <circle cx="84" cy="265" r="4.5" fill="#2DD4BF"/>
+    <text x="96" y="270.5">Rust + Tokio 后端</text>
+
+    <rect x="272" y="246" width="158" height="38" rx="19" fill="#022C22" fill-opacity="0.36" stroke="#FCD34D" stroke-opacity="0.35"/>
+    <circle cx="292" cy="265" r="4.5" fill="#FBBF24"/>
+    <text x="304" y="270.5">v1.2.0-r38</text>
+
+    <rect x="442" y="246" width="188" height="38" rx="19" fill="#022C22" fill-opacity="0.36" stroke="#7DD3FC" stroke-opacity="0.3"/>
+    <circle cx="462" cy="265" r="4.5" fill="#38BDF8"/>
+    <text x="474" y="270.5">IPv4 / IPv6 双栈</text>
+  </g>
+
+  <!-- Right self-drawn M.2 modem card + dual-stack pipes -->
+  <g>
+    <rect x="718" y="66" width="188" height="186" rx="12" fill="#115E59" fill-opacity="0.65" stroke="#99F6E4" stroke-opacity="0.55" stroke-width="1.5"/>
+    <rect x="736" y="88" width="152" height="74" rx="8" fill="#042F2E" fill-opacity="0.72" stroke="#5EEAD4" stroke-opacity="0.3"/>
+    <text x="748" y="118" font-size="19" font-weight="800" fill="#F0FDFA">FM350-GL</text>
+    <text x="748" y="144" font-size="12.5" font-weight="600" fill="#5EEAD4">5G NR Sub-6 · M.2</text>
+    <rect x="738" y="176" width="60" height="22" rx="6" fill="#0F172A" fill-opacity="0.45"/>
+    <text x="750" y="191" font-size="11" font-weight="700" fill="#A7F3D0">USB 2.0</text>
+    <!-- M-key gold edge connector -->
+    <rect x="718" y="236" width="66" height="14" fill="#F59E0B" fill-opacity="0.85"/>
+    <rect x="806" y="236" width="100" height="14" fill="#F59E0B" fill-opacity="0.85"/>
+    <rect x="724" y="240" width="5" height="6" fill="#0F766E"/>
+    <rect x="735" y="240" width="5" height="6" fill="#0F766E"/>
+    <rect x="746" y="240" width="5" height="6" fill="#0F766E"/>
+    <rect x="757" y="240" width="5" height="6" fill="#0F766E"/>
+    <rect x="812" y="240" width="5" height="6" fill="#0F766E"/>
+    <rect x="824" y="240" width="5" height="6" fill="#0F766E"/>
+    <rect x="836" y="240" width="5" height="6" fill="#0F766E"/>
+    <rect x="848" y="240" width="5" height="6" fill="#0F766E"/>
+    <rect x="860" y="240" width="5" height="6" fill="#0F766E"/>
+    <rect x="872" y="240" width="5" height="6" fill="#0F766E"/>
+  </g>
+
+  <!-- Connectors -->
+  <path d="M906 122C940 122 950 104 982 104" stroke="#38BDF8" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  <path d="M906 194C940 194 950 212 982 212" stroke="#2DD4BF" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  <circle cx="906" cy="122" r="4" fill="#38BDF8"/>
+  <circle cx="906" cy="194" r="4" fill="#2DD4BF"/>
+
+  <!-- Dual stack cards -->
+  <rect x="984" y="74" width="154" height="60" rx="14" fill="#0F172A" fill-opacity="0.45" stroke="#38BDF8" stroke-opacity="0.5"/>
+  <text x="1002" y="100" font-size="17" font-weight="800" fill="#7DD3FC">IPv4 拨号</text>
+  <text x="1002" y="121" font-size="12" fill="#E2E8F0">APN · 网关 · 公网保活</text>
+
+  <rect x="984" y="182" width="154" height="60" rx="14" fill="#0F172A" fill-opacity="0.45" stroke="#2DD4BF" stroke-opacity="0.5"/>
+  <text x="1002" y="208" font-size="17" font-weight="800" fill="#5EEAD4">IPv6 前缀委派</text>
+  <text x="1002" y="229" font-size="12" fill="#E2E8F0">DHCPv6 · 独立自愈</text>
+
+  <!-- P0-P4 queue pill -->
+  <rect x="772" y="268" width="252" height="28" rx="14" fill="#022C22" fill-opacity="0.5" stroke="#99F6E4" stroke-opacity="0.25"/>
+  <text x="898" y="286.5" font-size="12" font-weight="600" fill="#CCFBF1" text-anchor="middle">P0–P4 五级 AT 优先级队列</text>
+</svg>

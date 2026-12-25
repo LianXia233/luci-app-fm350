@@ -1,19 +1,21 @@
+<a id="top"></a>
+
 <div align="center">
+
+<img src="docs/assets/readme-banner.svg" alt="luci-app-fm350 · Fibocom FM350-GL 5G 模组管理" width="100%" />
 
 # luci-app-fm350
 
 **适用于 Fibocom FM350-GL 5G 模组的高性能、现代化 OpenWrt / ImmortalWrt LuCI 管理插件**
 
-[![CI](https://github.com/LianXia233/luci-app-fm350/actions/workflows/ci.yml/badge.svg)](https://github.com/LianXia233/luci-app-fm350/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/LianXia233/luci-app-fm350?style=flat-square&logo=github)](https://github.com/LianXia233/luci-app-fm350/releases)
-[![Version](https://img.shields.io/badge/version-1.2.0--r22-0ea5e9.svg?style=flat-square)](CHANGELOG.md)
-[![OpenWrt](https://img.shields.io/badge/OpenWrt-24.10%2B-0099e5.svg?style=flat-square&logo=openwrt)](https://openwrt.org/)
-[![ImmortalWrt](https://img.shields.io/badge/ImmortalWrt-24.x%20%7C%2025.x-ff6600.svg?style=flat-square)](https://immortalwrt.org/)
-[![Rust](https://img.shields.io/badge/Backend-Rust%202021%20%2B%20Tokio-dea584.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/)
-[![LuCI JS](https://img.shields.io/badge/Frontend-LuCI%20JS%20(No%20Lua)-brightgreen.svg?style=flat-square)](https://github.com/openwrt/luci)
-[![License](https://img.shields.io/badge/License-GPL--3.0-blueviolet.svg?style=flat-square)](LICENSE)
+[![CI](https://github.com/LianXia233/luci-app-fm350/actions/workflows/ci.yml/badge.svg)](https://github.com/LianXia233/luci-app-fm350/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/LianXia233/luci-app-fm350?style=flat-square&logo=github)](https://github.com/LianXia233/luci-app-fm350/releases) [![Version](https://img.shields.io/badge/version-1.2.0--r38-0ea5e9.svg?style=flat-square)](CHANGELOG.md) [![License](https://img.shields.io/badge/License-GPL--3.0--only-blueviolet.svg?style=flat-square)](LICENSE)
+[![OpenWrt](https://img.shields.io/badge/OpenWrt-24.10%2B-0099e5.svg?style=flat-square&logo=openwrt)](https://openwrt.org/) [![ImmortalWrt](https://img.shields.io/badge/ImmortalWrt-24.x%20%7C%2025.x-ff6600.svg?style=flat-square)](https://immortalwrt.org/) [![Rust](https://img.shields.io/badge/Backend-Rust%202021%20%2B%20Tokio-dea584.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/) [![LuCI JS](https://img.shields.io/badge/Frontend-LuCI%20JS%20(No%20Lua)-brightgreen.svg?style=flat-square)](https://github.com/openwrt/luci)
 
 **Rust 单静态二进制** • **Tokio 异步守护** • **无 Python / Lua 后端依赖** • **串口排他持久持有** • **纯原生 LuCI JS** • **独立 NTP 时间同步**
+
+[快速开始](#quickstart) · [推荐固件线](#firmware) · [界面预览](#screenshots) · [核心架构](#arch) · [功能清单](#features) · [UCI 配置](#uci) · [交叉编译](#build) · [避坑指北](#pitfalls)
+
+</div>
 
 ---
 
@@ -48,10 +50,12 @@
 
 | 版本 | 关键更新 |
 | :--- | :--- |
-| **1.2.0-r22** | 时间展示默认北京时间（`Asia/Shanghai`），系统时区优先；`/api/time` 暴露时区与本地时间字段 |
-| **1.2.0-r21** | 新增独立权威 NTP/时间同步模块；Release CI 增加 OpenWrt SDK 持久缓存与签名密钥清理保护 |
-| **1.2.0-r20** | 全站移动端适配与 `mobile.css` 修订层；补充项目维护规范 `AGENTS.md` |
-| **1.2.0-r19** | 无模组自动待机，LuCI/rpcd 快速失败不拖死路由与 Web 管理界面 |
+| **1.2.0-r38**（当前版本） | 国内四大运营商判定重构：统一 `Carrier` 归属模型，PLMN 数字码规范化（仅取 5 位 MCC+MNC 防误判）；NR `n77`/`n78` 重叠频段按实际频谱许可结合运营商佐证精细消歧 |
+| **1.2.0-r37** | 修正承载 IMS 误判：`ctnet` 等运营商规范数据 APN 即使 IMS 标志为 1 也不再误判为 IMS，避免数据面 APN 被跳过 |
+| **1.2.0-r36** | NR 频段识别结合 `AT+COPS` 运营商码消歧国内 3300–3800 MHz 重叠区，`band_source` 标注频率与运营商佐证 |
+| **1.2.0-r33** | 全站 UI/UX 统一：新增共享控件层 `controls.css`，network 页 KPI 重构为 4×2 网格，动态 SVG 与危险操作卡片排版补齐 |
+| **1.2.0-r22 ~ r32** | 时间展示默认北京时间（`Asia/Shanghai`，系统时区优先）；NTP 服务器动态列表与 CBI 校验修复；AT 端口稳定路径识别与下拉刷新修复 |
+| **1.2.0-r19 ~ r21** | 无模组自动待机快速路径；独立权威 NTP/时间同步模块（`nettime.rs`）；Release CI 增加 SDK 持久缓存与签名私钥清理保护 |
 | 更早 | RPC newline-JSON 迁移、AT 优先级调度、TaskManager、会话式短信与本地归档、RNDIS 自愈等 |
 
 完整变更记录见 **[CHANGELOG.md](CHANGELOG.md)**。
@@ -76,6 +80,21 @@
 - [深度踩坑与技术避坑指北](#深度踩坑与技术避坑指北)
 - [架构设计取舍与考量](#架构设计取舍与考量)
 
+### 📚 专题文档与资源索引
+
+| 文档 / 资源 | 内容说明 |
+| :--- | :--- |
+| [F27 修改固件发布说明](docs/RELEASE_NOTES_F27.md) | `no-OTA_29.24.02_F27` 基线改动清单、atproxy 机制、校验值与刷写说明 |
+| [F32 修改固件发布说明](docs/RELEASE_NOTES_F32.md) | `RW-OTA_29.24.02_F32` 基线的 USB/adb 与 FD 泄漏修复、`fm350-guard` 说明与回滚步骤 |
+| [RNDIS 逆向分析报告](docs/RNDIS-Analysis-Report.md) | `modem.img` / AP 侧内核配置与容器解析、`AT+EMBIND` 为何必须模组内部下发的完整证据链 |
+| [F32 原版固件 Release](https://github.com/LianXia233/luci-app-fm350/releases/tag/firmware-29.24.02_F32_official) | 原厂线刷包（`no-OTA_29.24.02_F32.7z`）与 SP Flash Tool、MTK USB 驱动、刷机教程 PPT 附件 |
+| [架构迁移记录](docs/ARCHITECTURE_MIGRATION.md) / [重构说明](docs/REFACTOR.md) | 后端 Rust 化与前端架构演进的设计背景与迁移细节 |
+| [`f22-atproxy/` 子项目说明](f22-atproxy/README.md) | 模组侧 F22 固件改造的构建边界与安全红线（仅下发 EMBIND，禁下发 CGDCONT / IMEI 指令） |
+| [apk 固定签名公钥](keys/fm350-package-signing.pem) | 公钥 PEM 文件，也可从 Release 下载 `openwrt-sdk-build.pem` 获取 |
+| [维护指南 `AGENTS.md`](AGENTS.md) | 本地门禁命令、Tokio 异步不变量、IMEI 安全约束、Actions Node 24 版本约束 |
+
+<a id="quickstart"></a>
+
 ## 快速开始
 
 适合已经在 OpenWrt / ImmortalWrt 上使用 **Fibocom FM350-GL** 的用户：用一个 LuCI 页面集中完成状态查看、拨号配置、锁频锁小区、短信收发、AT 调试和基础维护。后端为 `fm350d`，安装后通过 procd 服务常驻运行。
@@ -93,33 +112,60 @@
 
 ### 安装与启动
 
-优先从 GitHub Releases 下载与固件包管理器匹配的安装包。
+优先从 [GitHub Releases](https://github.com/LianXia233/luci-app-fm350/releases) 下载与固件包管理器匹配的安装包。当前正式版 `v1.2.0`（包版本 `1.2.0-r38`）实际发布的安装包如下（均为 **MediaTek Filogic `aarch64`** 预编译产物）：
 
-**apk 签名公钥（建议导入一次）**：本项目 apk 包使用固定密钥签名，公钥为仓库内的 [`keys/fm350-package-signing.pem`](keys/fm350-package-signing.pem)，也随每个 Release 以 `openwrt-sdk-build.pem` 附带。导入后即可正常校验所有版本，无需每次发版重新导入：
+| 包格式 | 适用固件 | Release 实际文件名 |
+| :--- | :--- | :--- |
+| `.apk` | ImmortalWrt SNAPSHOT / 25.x（apk 包管理器） | `luci-app-fm350-1.2.0-r38.apk` |
+| `.ipk` | ImmortalWrt 24.10 / OpenWrt 24.10（opkg） | `luci-app-fm350_1.2.0-r38_aarch64_cortex-a53.ipk` |
+
+> [!NOTE]
+> 官方 Release 预编译包面向 Filogic `aarch64` 平台构建发布。x86_64 或其他硬件架构请按下方[交叉编译与构建指引](#交叉编译与构建指引)使用对应目标 SDK 自行构建，切勿跨架构强制安装。
+
+**第一步：下载安装包并校验完整性**
 
 ```bash
-# 一次性导入固定公钥（从 Release 或仓库获取）
-wget -O /etc/apk/keys/fm350-package-signing.pem \
-  https://github.com/LianXia233/luci-app-fm350/releases/download/v1.2.0/openwrt-sdk-build.pem
-# 之后可直接 apk add，不再需要 --allow-untrusted
-apk add --no-cache luci-app-fm350-*.apk
+mkdir -p /tmp/fm350-pkg && cd /tmp/fm350-pkg
+BASE="https://github.com/LianXia233/luci-app-fm350/releases/download/v1.2.0"
+
+# 按固件包管理器二选一下载（或两个都下，下面按通配符只装匹配格式）
+wget -O luci-app-fm350-1.2.0-r38.apk "$BASE/luci-app-fm350-1.2.0-r38.apk"
+wget -O luci-app-fm350_1.2.0-r38_aarch64_cortex-a53.ipk "$BASE/luci-app-fm350_1.2.0-r38_aarch64_cortex-a53.ipk"
+wget -O SHA256SUMS "$BASE/SHA256SUMS"
+
+# 用 Release 的 SHA256SUMS 校验已下载的安装包（过滤仅校验 apk/ipk，避免未下载的公钥文件报错）
+grep -E 'luci-app-fm350.*\.(apk|ipk)$' SHA256SUMS | sha256sum -c -
 ```
 
-未导入公钥时仍可用 `--allow-untrusted` 安装（不校验签名）：
+**第二步（推荐，仅 apk 系统需要做一次）：导入固定签名公钥**
+
+本项目 apk 包使用固定密钥签名，公钥为仓库内的 [`keys/fm350-package-signing.pem`](keys/fm350-package-signing.pem)，也随每个 Release 以 `openwrt-sdk-build.pem` 附带。导入后即可正常校验签名，后续升级无需重复导入：
 
 ```bash
-# ImmortalWrt 25.x / OpenWrt 24.10+ 常见 apk 固件
-apk add --allow-untrusted luci-app-fm350-*.apk
+wget -O /etc/apk/keys/fm350-package-signing.pem \
+  https://github.com/LianXia233/luci-app-fm350/releases/download/v1.2.0/openwrt-sdk-build.pem
+# 之后安装本地 apk 无需再加 --allow-untrusted
+```
 
-# 传统 opkg 固件
-opkg install luci-app-fm350_*.ipk
+**第三步：安装并启动服务**
 
-# 清理 LuCI 缓存并重载 rpcd
+```bash
+# 在 /tmp/fm350-pkg 目录执行；本地安装包建议带 ./ 前缀，确保包管理器按本地文件而非远端仓库索引解析
+
+# 1) OpenWrt 25.x / ImmortalWrt SNAPSHOT（已导入公钥的 apk 安装）
+apk add --no-cache ./luci-app-fm350-*.apk
+# 未导入公钥时改用（不校验签名，请确保已核对 SHA256）：
+# apk add --allow-untrusted ./luci-app-fm350-*.apk
+
+# 2) OpenWrt 24.10 / ImmortalWrt 24.10（传统 opkg 安装）
+# opkg install ./luci-app-fm350_*.ipk
+
+# 包 postinst 已自动清理 LuCI 缓存并重载 rpcd；若菜单仍未立即出现，可手动执行：
 rm -f /tmp/luci-indexcache*
 rm -rf /tmp/luci-modulecache/
 /etc/init.d/rpcd reload
 
-# 启用并启动服务
+# 启用开机自启并立即启动守护进程（postinst 不自动 enable，请显式执行）
 /etc/init.d/fm350d enable
 /etc/init.d/fm350d start
 ```
@@ -132,6 +178,8 @@ rm -rf /tmp/luci-modulecache/
 - `fm350d` 是 Rust 静态二进制，不依赖 Python、Lua 后端脚本或额外 Web 服务。
 - 面向 FM350-GL 实机行为实现，不保证直接适配其它 T700 / 5G 模组。
 - IMEI 写入默认关闭，需同时开启 UCI 开关和二次确认；普通状态查看、拨号、短信、锁频不需要该开关。
+
+<a id="firmware"></a>
 
 ## 修改版固件（推荐搭配）
 
@@ -261,6 +309,8 @@ rm -rf /tmp/luci-modulecache/
 > 刷入前请先核对 Release 附件的 `SHA256SUMS` 并备份 IMEI / SN；固件含 USB 通道调试用的
 > 免认证 ADB 与空密码 SSH，模组 USB 口请勿接入不受信任的主机。
 
+<a id="screenshots"></a>
+
 ## 界面预览
 
 截图取自真实设备（ImmortalWrt SNAPSHOT + FM350-GL，Aurora 主题），每页自上而下整页分段截取。涉及身份、链路与基站位置的字段在截图**之前**替换为 `[已脱敏]`：IMEI、序列号、IMSI、ICCID、短信中心、蜂窝 IPv4/IPv6 与 DNS、小区 ID（ECI/NCI）、LAC/TAC、PCI、频点 ARFCN。保留公开的频谱与信号质量指标（接入制式、频段、带宽、RSRP/RSRQ/SINR、模组温度）与设备节点，它们不含位置信息。
@@ -357,6 +407,8 @@ RNDIS 绑定标志位，但**不能看绝对值**——实机证实主机侧下�
 
 IMEI / 设备识别码维护（默认锁定，需二次确认后方可写入）与模组硬件诊断信息。
 
+<a id="arch"></a>
+
 ## 核心定位与架构概览
 
 - **Rust 单二进制后端 (`fm350d`)**：单一可执行文件运行于 `/usr/sbin/fm350d`，基于 Tokio 事件循环 + 阻塞池；无 Python / Lua 运行时依赖，不引入额外 Web 守护进程。
@@ -365,6 +417,8 @@ IMEI / 设备识别码维护（默认锁定，需二次确认后方可写入）�
 - **本地回环 RPC**：经 `/usr/share/rpcd/ucode/fm350.uc` 薄代理调用 `127.0.0.1:8766` 的 newline-JSON RPC，仅监听回环地址，不对外暴露端口；无独立 HTTP 守护进程。
 - **独立权威时间源**：内置 NTP v4 后台任务，不占用 AT 口；展示默认北京时间并优先系统时区。
 - **规范配置管理**：统一纳入 OpenWrt 原生 UCI 体系（`/etc/config/fm350`，section `main`），写入前整批校验、原子落盘。
+
+<a id="features"></a>
 
 ## 功能特性清单
 
@@ -698,6 +752,8 @@ session、uci 等全部 ubus 调用就堵多久（表现为整个 Web 界面瘫�
 > 透传 AT 终端中的写入指令同样被强制拦截（`AT+EGMREXT=1,*`、`AT+EGMR=1,*`、`AT+SIMEI=`、`AT+CGSN=` 一律拒绝）。
 > 1.0.18 起守卫按行检查：`AT+CSQ\r\nAT+EGMR=1,7,...` 这类用 CR/LF 夹带的多行输入，只要任意一行命中写形式，整条指令都会被拒绝；`/api/at` 与 CLI `at` 对写入形式无条件拦截，只读查询不受影响。
 
+<a id="uci"></a>
+
 ## UCI 配置全景参考
 
 配置文件 `/etc/config/fm350`（配置段 `main`）：
@@ -810,6 +866,8 @@ fm350d set apn ctnet       # 写入单个配置项（走统一校验）
 
 所有带参子命令都做严格校验：缺少参数或取值非法时直接以退出码 2 结束并打印用法，不再静默取默认值（`sim` / `cfun` / `usbmode` 尤其如此）。CLI 优先把命令经 `127.0.0.1:8766` newline-JSON RPC 转发给守护进程，GET 读超时 15 s、POST 写超时 60-85 s；rpcd 侧读类超时 12 s、写类 90 s。短信发送为单条 PDU：GSM-7 最多 160 字符、中文/UCS2 最多 70 字，超限在发送前报错拒绝而不截断。NTP 状态与手动同步可在服务设置页操作，或直接调用 `/api/time`、`/api/time/sync`。
 
+<a id="build"></a>
+
 ## 交叉编译与构建指引
 
 ### 使用 SDK 编译
@@ -873,7 +931,7 @@ FM350_PREBUILT_BIN="$PWD/rust/target/aarch64-unknown-linux-musl/release/fm350d" 
 ### CI 与发布流水线
 
 - **Action 运行时**：全部使用 Node.js 24 版本（`checkout@v7`、`upload-artifact@v7`、`download-artifact@v8`、`cache/restore@v6`、`cache/save@v6`；Rust 使用 `actions-rust-lang/setup-rust-toolchain@v2`，内部 `Swatinem/rust-cache` 为 Node24）；`ci.yml` 静态门禁会拦截回退旧主版本的引用。
-- **`ci.yml`**（推送 / PR / 手动）：静态门禁检查 LF 行尾、JSON 元数据、LuCI JS 语法（`vm.compileFunction`）、前端解析回归 `scripts/test_network.js`、随包脚本语法与 `100755` 可执行位、Makefile/CHANGELOG 版本一致性、IMEI 安全不变式；随后运行 `cargo fmt --check`、`clippy --all-targets -D warnings`、331 项 Rust 单元测试，并以 `aarch64-unknown-linux-musl` + sysroot `rust-lld` 做发布档交叉编译（OpenWrt SDK 不参与编译）。
+- **`ci.yml`**（推送 / PR / 手动）：静态门禁检查 LF 行尾、JSON 元数据、LuCI JS 语法（`vm.compileFunction`）、前端解析回归 `scripts/test_network.js`、随包脚本语法与 `100755` 可执行位、Makefile/CHANGELOG 版本一致性、IMEI 安全不变式；随后运行 `cargo fmt --check`、`clippy --all-targets -D warnings`、337 项 Rust 单元测试，并以 `aarch64-unknown-linux-musl` + sysroot `rust-lld` 做发布档交叉编译（OpenWrt SDK 不参与编译）。
 - **`release.yml`**（`v*` tag 或 `workflow_dispatch`）：解析并校验版本与 CHANGELOG；以 Rust 工具链 + `rust-lld` 交叉编译 `fm350d` 一次，再由 ImmortalWrt SNAPSHOT 与 24.10.3 两个 SDK 分别打包 `apk` / `ipk`（`FM350_PREBUILT_BIN` 传入，SDK 只打包安装）。
 - **SDK 持久缓存**：以两份 SDK `sha256sums` 对应 archive 行的联合哈希作为动态 key，通过 `actions/cache/restore@v6` / `save@v6` 缓存 `~/.cache/fm350/sdk`；命中时跳过下载解压与 feeds update/install，大幅减少重复编译耗时；保存缓存前硬性断言不含 `private-key.pem` / `key-build*`。
 - **apk 固定签名密钥**：私钥存于 GitHub Actions Secret `FM350_APK_SIGNING_KEY`，公钥为仓库 `keys/fm350-package-signing.pem`；`build-release.sh` 在编译前把固定私钥注入 SDK，使其跳过自动密钥生成，从而所有版本用同一密钥签名。构建时会校验 Secret 私钥派生的公钥与仓库公钥逐字节一致，不一致即失败。设备只需导入一次 `openwrt-sdk-build.pem`，后续升级无需重复导入。
@@ -891,6 +949,8 @@ FM350_PREBUILT_BIN="$PWD/rust/target/aarch64-unknown-linux-musl/release/fm350d" 
 - [ ] **NTP 与时间展示**：服务设置页「时间同步（NTP）」显示当前时间、时区来源、服务器、偏差、往返与最近同步；默认时区显示为北京时间，系统设置非 UTC 时区时显示为系统时区；手动同步能成功更新状态。
 - [ ] **无模组快路径**：拔掉或断电模组后访问状态/设置页仍能快速返回，无模组待机标记存在，LuCI 与系统路由不被后端拖死。
 - [ ] **移动端适配**：窄屏（≤767px）下设置、拨号、网络、AT、短信页面无横向溢出，按钮与输入框可正常触控。
+
+<a id="pitfalls"></a>
 
 ## 深度踩坑与技术避坑指北
 
@@ -1057,5 +1117,11 @@ FM350_PREBUILT_BIN="$PWD/rust/target/aarch64-unknown-linux-musl/release/fm350d" 
 ---
 
 <div align="center">
-  <sub>Released under the GNU General Public License v3.0. Designed for OpenWrt / ImmortalWrt &amp; Fibocom FM350-GL.</sub>
+
+**LianXia233 · 开发与维护**
+
+<sub>SPDX-License-Identifier: GPL-3.0-only ｜ Designed for OpenWrt / ImmortalWrt &amp; Fibocom FM350-GL</sub><br>
+
+[GitHub](https://github.com/LianXia233) · [项目仓库](https://github.com/LianXia233/luci-app-fm350) · [提交 Issue](https://github.com/LianXia233/luci-app-fm350/issues) · [返回顶部](#top)
+
 </div>
