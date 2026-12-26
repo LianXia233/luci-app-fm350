@@ -45,7 +45,13 @@ pub fn info(at: &AtHandle, cfg: &Config) -> ModemInfo {
             firmware_revision(at, cfg)
         } else {
             let raw = run(at, cfg, cmd).unwrap_or_default();
-            clean_value(&raw, cmd)
+            if *key == "sms_center" {
+                sms_center_value(&raw)
+            } else if *key == "sim_slot" {
+                sim_slot_value(&raw)
+            } else {
+                clean_value(&raw, cmd)
+            }
         };
         map.insert((*key).to_string(), value);
     }
@@ -83,6 +89,28 @@ fn firmware_revision(at: &AtHandle, cfg: &Config) -> String {
         Ok(revision)
     })
     .unwrap_or_default()
+}
+
+/// `+CSCA: "86133...",145` 的号码字段：走标准 CSV 字段切分，取第 0 项。
+///
+/// 旧 `clean_value` 对整段 `"...", 145` 用 `trim_matches('"')`，只会剥最外侧引号，
+/// 留下 `86133...", 145` 的半截引号和类型参数，展示在状态页「短信中心」里。
+fn sms_center_value(raw: &str) -> String {
+    if let Some(num) = crate::at::field(raw, "+CSCA", 0) {
+        return num;
+    }
+    clean_value(raw, at_cmd::CSCA_READ)
+}
+
+/// `+GTDUALSIM: 0,"SUB1","NR"` 整理为干净的逗号分隔串 `0, SUB1, NR`，
+/// 避免 `clean_value` 把首尾引号剥掉后留下 `0, "SUB1", "NR` 这种失衡引号。
+fn sim_slot_value(raw: &str) -> String {
+    let fields = crate::at::first(raw, "+GTDUALSIM");
+    if fields.is_empty() {
+        clean_value(raw, at_cmd::GTDUALSIM_READ)
+    } else {
+        fields.join(", ")
+    }
 }
 
 fn firmware_value(response: &str) -> String {
@@ -144,6 +172,26 @@ fn clean_value(resp: &str, cmd: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sms_center_and_sim_slot_strip_quotes_via_csv_fields() {
+        assert_eq!(
+            sms_center_value("\r\n+CSCA: \"12345678901\", 145\r\nOK\r\n"),
+            "12345678901"
+        );
+        assert_eq!(
+            sms_center_value("+CSCA: \"+8613800138000\",145\nOK"),
+            "+8613800138000"
+        );
+        assert_eq!(
+            sim_slot_value("\r\n+GTDUALSIM: 0,\"SUB1\",\"NR\"\r\nOK\r\n"),
+            "0, SUB1, NR"
+        );
+        assert_eq!(
+            sim_slot_value("+GTDUALSIM: \"1\",\"SUB0\",\"NO SERVICE\"\nOK"),
+            "1, SUB0, NO SERVICE"
+        );
+    }
 
     #[cfg(unix)]
     #[test]

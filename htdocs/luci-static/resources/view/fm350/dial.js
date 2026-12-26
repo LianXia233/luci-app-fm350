@@ -350,10 +350,15 @@ function injectFrostedGlassTheme() {
 			margin-top: 8px;
 		}
 		.fm350-apn-pill {
-			font-size: 0.72rem;
+			display: inline-flex;
+			align-items: center;
+			gap: 5px;
+			min-height: 36px;
+			font-size: 0.75rem;
 			font-weight: 600;
-			padding: 3px 9px;
-			border-radius: 8px;
+			padding: 5px 11px;
+			line-height: 1.3;
+			border-radius: 9px;
 			background: rgba(37, 99, 235, 0.07);
 			color: var(--fm-primary);
 			border: 1px solid rgba(37, 99, 235, 0.16);
@@ -521,8 +526,10 @@ return view.extend({
 			{ label: '广电 5G', val: 'cbnet' }
 		];
 		var pillsNodes = apnPresets.map(function(item) {
-			return E('span', {
+			return E('button', {
+				'type': 'button',
 				'class': 'fm350-apn-pill',
+				'aria-label': _('快捷填入 APN ') + item.val,
 				'click': function(ev) {
 					ev.preventDefault();
 					/* 实测本固件 LuCI 不监听 'change'：form.js 只在 optionEl 上监听
@@ -542,7 +549,7 @@ return view.extend({
 						input.dispatchEvent(new Event('widget-change', { bubbles: true }));
 					}
 				}
-			}, [ SVG_ICONS.bolt(), item.label + ' (' + item.val + ')' ]);
+			}, [ FmIcons.icon('zap', { size: 13 }), E('span', {}, item.label + ' (' + item.val + ')') ]);
 		});
 
 		/* form.js:274 只接受字符串型 description，传 DOM 节点会被静默丢弃，
@@ -673,6 +680,17 @@ return view.extend({
 					break;
 				}
 			});
+			/* 「立即拨号」「断开链路」两行按钮合并为并排操作组，消除上下两行大留白 */
+			var dialRow = mapNode.querySelector('[id$="-_btn_dial"]');
+			var hangupRow = mapNode.querySelector('[id$="-_btn_hangup"]');
+			dialRow = dialRow ? dialRow.closest('.cbi-value') : null;
+			hangupRow = hangupRow ? hangupRow.closest('.cbi-value') : null;
+			if (dialRow && hangupRow && dialRow.parentNode === hangupRow.parentNode) {
+				var pairBox = E('div', { 'class': 'fm-dial-action-pair' });
+				dialRow.parentNode.insertBefore(pairBox, dialRow);
+				pairBox.appendChild(dialRow);
+				pairBox.appendChild(hangupRow);
+			}
 			var ipList = [];
 			if (isActive && pdp.ipv4) ipList.push(E('div', { 'class': 'fm350-chip-pill' }, [ 'IPv4', E('code', {}, pdp.ipv4) ]));
 			if (isActive && pdp.ipv6) ipList.push(E('div', { 'class': 'fm350-chip-pill' }, [ 'IPv6', E('code', {}, pdp.ipv6) ]));
@@ -715,13 +733,20 @@ return view.extend({
 				: null;
 
 			if (apnField) {
+				/* 快捷药丸绝不能放进 .cbi-value-description：api.js 的提示折叠器
+				   会把描述压成单行 max-height，导致 5 个胶囊被整体裁掉只剩标签。 */
 				var descBox = apnField.querySelector('.cbi-value-description');
-				if (!descBox) {
-					descBox = E('div', { 'class': 'cbi-value-description' });
-					apnField.appendChild(descBox);
+				if (descBox) {
+					var dt = (descBox.textContent || '').trim();
+					if (!dt || dt === _('常用运营商快捷填选：'))
+						descBox.parentNode.removeChild(descBox);
 				}
-				descBox.appendChild(E('div', {}, _('常用运营商快捷填选：')));
-				descBox.appendChild(pillBar);
+				var quickWrap = E('div', { 'class': 'fm350-apn-quick-wrap' }, [
+					E('div', { 'class': 'fm350-apn-quick-label' }, _('常用运营商快捷填选（点击胶囊填入，仍需保存并拨号）：')),
+					pillBar
+				]);
+				var hintWrap = apnField.querySelector('.fm350-hint-wrap');
+				apnField.insertBefore(quickWrap, hintWrap || null);
 			}
 			else {
 				console.warn('[fm350] APN 药丸栏注入失败：未定位到 APN 字段容器');

@@ -10,6 +10,80 @@
 'require fm350.api as api';
 'require fm350.icons as FmIcons';
 
+/* 统一风险操作二次确认弹窗（与 network 页 confirmDanger 同一套玻璃拟态视觉）：
+ * 支持 Esc、遮罩点击、右上角小 × 关闭；只有点击主按钮才 resolve(true)。
+ * 打开后 Promise 不会悬挂，也不会因为连续关闭抛 removeChild 异常。 */
+function confirmFm(title, body, okText, danger) {
+	return new Promise(function(resolve) {
+		var closed = false;
+		function onKey(ev) {
+			if (ev.key === 'Escape' || ev.keyCode === 27)
+				done(false);
+		}
+		function done(v) {
+			if (closed) return;
+			closed = true;
+			document.removeEventListener('keydown', onKey, true);
+			if (mask.parentNode) mask.parentNode.removeChild(mask);
+			resolve(v);
+		}
+		var okBtn = E('button', {
+			'type': 'button',
+			'class': danger === false ? 'fm350-btn-glass' : 'fm350-confirm-danger',
+			'click': function() { done(true); }
+		}, okText || _('确认执行'));
+		var mask = E('div', { 'class': 'fm350-net2-mask' }, [
+			E('div', {
+				'class': 'fm350-net2-modal fm350-confirm-modal',
+				'role': 'dialog',
+				'aria-modal': 'true'
+			}, [
+				E('div', { 'class': 'fm350-confirm-head' }, [
+					E('span', { 'class': 'fm350-confirm-badge' + (danger === false ? ' is-info' : '') }, [
+						FmIcons.icon(danger === false ? 'info' : 'warn', { size: 19 })
+					]),
+					E('h4', {}, title),
+					E('button', {
+						'type': 'button',
+						'class': 'fm350-modal-x',
+						'title': _('关闭'),
+						'aria-label': _('关闭'),
+						'click': function() { done(false); }
+					}, '×')
+				]),
+				E('p', { 'class': 'fm350-confirm-body' }, body),
+				E('div', { 'class': 'fm350-net2-modal-foot' }, [
+					E('button', {
+						'type': 'button',
+						'class': 'fm350-btn-ghost',
+						'click': function() { done(false); }
+					}, _('取消')),
+					okBtn
+				])
+			])
+		]);
+		mask.addEventListener('click', function(ev) {
+			if (ev.target === mask) done(false);
+		});
+		document.addEventListener('keydown', onKey, true);
+		document.body.appendChild(mask);
+		try { okBtn.focus(); } catch (e) {}
+	});
+}
+
+/* 后端 imei::state.backup 返回备份文件内容（JSON 字符串），格式化为可读摘要 */
+function formatImeiBackup(raw) {
+	if (!raw) return _('暂无备份文件');
+	try {
+		var obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+		if (obj && typeof obj === 'object' && typeof obj.imei === 'string') {
+			return obj.imei ? _('已备份原厂串号：') + obj.imei : _('已备份（原串号为空）');
+		}
+	} catch (e) {}
+	var s = String(raw);
+	return s.length <= 32 ? s : _('已备份至 /etc/fm350/imei.backup');
+}
+
 /* IMEI Luhn 校验位验证（算法与后端 imei::luhn_ok 一致）。
    仅作客户端提示，不阻断提交——部分厂商 IMEI 不严格符合 Luhn。 */
 function imeiLuhnOk(v) {
@@ -1300,9 +1374,9 @@ return view.extend({
 				+ '已刷配套固件（atproxy 2.3.0）时模组内部会自动完成绑定；'
 				+ '没有配套固件的设备不能永久停止主机侧自愈，否则真实故障也不再尝试恢复。'
 				+ '三种策略下 IPv6 子接口维护都会被抑制，不产生周期性抖动'));
-		o.value('auto', _('auto（等待配套固件绑定，超时自动恢复自愈，推荐）'));
-		o.value('assisted', _('assisted（已刷配套固件，持续抑制主机侧自愈）'));
-		o.value('legacy', _('legacy（未刷配套固件，保留主机侧分级自愈）'));
+		o.value('auto', _('auto（自动等待绑定与恢复）'));
+		o.value('assisted', _('assisted（配套固件抑制自愈）'));
+		o.value('legacy', _('legacy（保留主机侧分级自愈）'));
 		o.default = 'auto';
 		o.rmempty = false;
 
@@ -1510,7 +1584,7 @@ return view.extend({
 				+ 'ra：由内核按运营商 RA 自动配置；'
 				+ 'static：把模组侧地址以 /128 静态写入并补无网关默认路由；'
 				+ 'off：不托管 IPv6'));
-		o.value('dhcpv6', _('dhcpv6（交给 odhcp6c，可委派 LAN 前缀）'));
+		o.value('dhcpv6', _('dhcpv6（odhcp6c 获取/委派）'));
 		o.value('ra', _('ra（内核按运营商 RA 自动配置）'));
 		o.value('static', _('static（模组侧地址静态写入）'));
 		o.value('off', _('off（不托管 IPv6）'));
@@ -1824,8 +1898,14 @@ return view.extend({
 		o.inputstyle = 'apply';
 		o.onclick = function() {
 			var slot = this.section.getOption('_sim').formvalue(this.section.section) || '0';
-			return api.sim(slot).then(function(res) {
-				notify(res, _('SIM 卡槽切换指令已下发'));
+			return confirmFm(_('切换 SIM 卡槽确认'),
+				_('即将下发切换至卡槽 ') + (slot === '0' ? '0（物理 SIM）' : '1（板载 eSIM）') +
+				_(' 的指令，模组射频会重新注册网络，蜂窝数据与短信连接会短暂中断数秒。确认继续？'),
+				_('确认切换卡槽'), true).then(function(ok) {
+				if (!ok) return false;
+				return api.sim(slot).then(function(res) {
+					notify(res, _('SIM 卡槽切换指令已下发'));
+				});
 			});
 		};
 
@@ -1834,8 +1914,8 @@ return view.extend({
 		o = s.option(form.ListValue, '_usb', _('USB 接口模式'));
 		o.description = _('模组 USB 端口组合配置。模式 40 为标准组合（上网 + AT 管理 + GNSS 定位）；'
 			+ '模式 41 额外开放模组日志与元数据通道，适用于深度排障。写入后模组将重新枚举。');
-		o.value('40', _('标准模式（推荐）· 上网 + 管理 + 定位'));
-		o.value('41', _('诊断模式 · 标准模式 + 模组底层日志 / 元数据'));
+		o.value('40', _('标准模式 40（推荐）'));
+		o.value('41', _('诊断模式 41（含底层日志）'));
 		if (usbNow !== '' && usbNow !== '40' && usbNow !== '41')
 			o.value(usbNow, _('当前配置 ') + usbNow + _('（自定义组合）'));
 		o.cfgvalue = function() { return usbNow !== '' ? usbNow : '40'; };
@@ -1852,8 +1932,13 @@ return view.extend({
 			if (mode === usbNow)
 				return ui.addNotification(null, E('p', _('当前已处于该模式，无需重复下发')), 'info');
 
-			return api.usbmode(mode).then(function(res) {
-				notify(res, _('USB 模式已切换，模组正在重新枚举，约 20–30 秒后恢复通信'));
+			return confirmFm(_('USB 接口模式切换确认'),
+				_('模组切换到 USB 模式 ') + mode + _(' 后将重新枚举 USB 设备，期间网络与 AT 通道中断约 20–30 秒。请确认 USB 端口配置正常后再继续。'),
+				_('确认下发模式'), true).then(function(ok) {
+				if (!ok) return false;
+				return api.usbmode(mode).then(function(res) {
+					notify(res, _('USB 模式已切换，模组正在重新枚举，约 20–30 秒后恢复通信'));
+				});
 			});
 		};
 
@@ -1862,7 +1947,12 @@ return view.extend({
 		o.inputstyle = 'reset';
 		o.description = _('下发 AT+CFUN=1,1 指令，模组底层软重启并重新寻网注册。约中断联网 30 秒。');
 		o.onclick = function() {
-			return api.reboot().then(function(res) { notify(res, _('重启指令已下发')); });
+			return confirmFm(_('模组冷复位确认'),
+				_('将下发 AT+CFUN=1,1 软重启模组，上网、通话、短信与寻网注册会中断约 30 秒。确认执行模组冷复位？'),
+				_('执行模组冷复位'), true).then(function(ok) {
+				if (!ok) return false;
+				return api.reboot().then(function(res) { notify(res, _('重启指令已下发')); });
+			});
 		};
 
 		/* ---------------- 五、IMEI / 设备识别码维护 ---------------- */
@@ -1875,10 +1965,10 @@ return view.extend({
 		o.default = '0';
 
 		o = s.option(form.DummyValue, '_imei_now', _('当前生效 IMEI'));
-		o.cfgvalue = function() { return imei.imei || _('读取失败'); };
+		o.cfgvalue = function() { return imei.imei || info.imei || _('读取失败'); };
 
 		o = s.option(form.DummyValue, '_imei_backup', _('已有自动备份'));
-		o.cfgvalue = function() { return imei.backup || _('暂无备份文件'); };
+		o.cfgvalue = function() { return formatImeiBackup(imei.backup); };
 
 		o = s.option(form.Value, '_imei_new', _('设定新 IMEI 串号'),
 			_('请输入 15 位数字。前端将自动进行 Luhn 校验位复核'));
@@ -1964,14 +2054,14 @@ return view.extend({
 			// 后续索引整体后移，曾导致「IPv6 接口」误用 IMEI 的高危卡片样式
 			// （红色顶边 + 盾牌图标），而真正的 IMEI 卡片反而丢了危险提示。
 			var sectionStyles = [
-				[ '守护进程设置', 'cogs', null ],
-				[ '蜂窝接口与网关', 'serial', null ],
+				[ '守护进程设置', 'settings', null ],
+				[ '蜂窝接口与网关', 'ethernet', null ],
 				[ '强制 DNS', 'radioMode', null ],
 				[ '时间同步（NTP）', 'clock', null ],
-				[ 'IPv6 接口', 'radioMode', null ],
-				[ 'AT 串口管理', 'serial', null ],
-				[ '模组控制指令', 'usbMode', null ],
-				[ 'IMEI / 设备识别码维护', 'shieldDanger', 'fm350-danger-card' ],
+				[ 'IPv6 接口', 'network', null ],
+				[ 'AT 串口管理', 'at', null ],
+				[ '模组控制指令', 'usb', null ],
+				[ 'IMEI / 设备识别码维护', 'shield', 'fm350-danger-card' ],
 				[ '模组硬件诊断信息', 'diagnostic', null ]
 			];
 
@@ -1983,8 +2073,7 @@ return view.extend({
 						continue;
 					if (extraClass)
 						sections[i].classList.add(extraClass);
-					if (SVG_ICONS[iconName])
-						leg.insertBefore(E('span', { 'class': 'fm350-legend-icon' }, [ SVG_ICONS[iconName]() ]), leg.firstChild);
+					leg.insertBefore(E('span', { 'class': 'fm350-legend-icon' }, [ FmIcons.icon(iconName, { size: 16 }) ]), leg.firstChild);
 					break;
 				}
 			});
@@ -2007,7 +2096,7 @@ return view.extend({
 					]);
 					while (rebootRow.firstChild)
 						rebootRow.removeChild(rebootRow.firstChild);
-					rebootRow.appendChild(E('span', { 'class': 'fm350-danger-icon' }, [ SVG_ICONS.reboot() ]));
+					rebootRow.appendChild(E('span', { 'class': 'fm350-danger-icon' }, [ FmIcons.icon('reboot', { size: 22 }) ]));
 					rebootRow.appendChild(dangerMeta);
 					if (rebootBtn) {
 						rebootBtn.classList.add('fm350-danger-btn');
@@ -2021,37 +2110,37 @@ return view.extend({
 			// 为各个操作按钮注入动态 SVG 图标
 			var btnProbe = mapNode.querySelector('[id$="-_port_probe"] button, [id$="-_port_probe"] input[type="button"]');
 			if (btnProbe && btnProbe.tagName === 'BUTTON') {
-				btnProbe.insertBefore(SVG_ICONS.probe(), btnProbe.firstChild);
+				btnProbe.insertBefore(FmIcons.icon('probe', { size: 15 }), btnProbe.firstChild);
 			}
 
 			var btnSim = mapNode.querySelector('[id$="-_btn_sim"] button');
 			if (btnSim) {
-				btnSim.insertBefore(SVG_ICONS.simSwitch(), btnSim.firstChild);
+				btnSim.insertBefore(FmIcons.icon('sim', { size: 15 }), btnSim.firstChild);
 			}
 
 			var btnUsb = mapNode.querySelector('[id$="-_btn_usb"] button');
 			if (btnUsb) {
-				btnUsb.insertBefore(SVG_ICONS.usbMode(), btnUsb.firstChild);
+				btnUsb.insertBefore(FmIcons.icon('usb', { size: 15 }), btnUsb.firstChild);
 			}
 
 			var btnReboot = mapNode.querySelector('[id$="-_reboot"] button');
 			if (btnReboot) {
-				btnReboot.insertBefore(SVG_ICONS.reboot(), btnReboot.firstChild);
+				btnReboot.insertBefore(FmIcons.icon('reboot', { size: 15 }), btnReboot.firstChild);
 			}
 
 			var btnImeiWrite = mapNode.querySelector('[id$="-_btn_imei"] button');
 			if (btnImeiWrite) {
-				btnImeiWrite.insertBefore(SVG_ICONS.writeKey(), btnImeiWrite.firstChild);
+				btnImeiWrite.insertBefore(FmIcons.icon('key', { size: 15 }), btnImeiWrite.firstChild);
 			}
 
 			var btnImeiBackup = mapNode.querySelector('[id$="-_btn_imei_backup"] button');
 			if (btnImeiBackup) {
-				btnImeiBackup.insertBefore(SVG_ICONS.backup(), btnImeiBackup.firstChild);
+				btnImeiBackup.insertBefore(FmIcons.icon('backup', { size: 15 }), btnImeiBackup.firstChild);
 			}
 
 			var btnNtpSync = mapNode.querySelector('[id$="-_btn_ntp_sync"] button');
 			if (btnNtpSync) {
-				btnNtpSync.insertBefore(SVG_ICONS.clock(), btnNtpSync.firstChild);
+				btnNtpSync.insertBefore(FmIcons.icon('clock', { size: 15 }), btnNtpSync.firstChild);
 			}
 
 			/* 首屏渲染完成后后台识别 AT 端口（不阻塞 load） */

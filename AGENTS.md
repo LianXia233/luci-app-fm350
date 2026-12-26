@@ -92,7 +92,7 @@ node scripts/test_network.js                          # 当前 85 项通过
 | `fm350/css/unified.css` | `fm350/api.js`（`injectAllCss`）、`fm350/icons.js`（`ensureCss`） | 两处 `UNIFIED_CSS_VERSION`（与 `PKG_VERSION-rPKG_RELEASE` 同步） |
 | 所有 JS 模块 | `compat.js` 注入 `resource_version` | `MT5700_UI_VERSION`（与 `PKG_VERSION-rPKG_RELEASE` 一致） |
 
-  `DIALOG_CSS_VERSION`（`api.js` 与 `mt5700.js` 两处）和 `MOBILE_CSS_VERSION`（`api.js` 与 `sms.js` 两处）必须各自保持一致；改对应文件时两处同时递增。只要改 JS 模块或发版就递增 `MT5700_UI_VERSION`。改 CSS 后先确认加载顺序：`at.css`/`mt5700.css` → `global.css` → 页面专用 → `mobile.css` 修订层最后。
+  `DIALOG_CSS_VERSION`（`api.js` 与 `mt5700.js` 两处）和 `MOBILE_CSS_VERSION`（`api.js` 与 `sms.js` 两处）必须各自保持一致；改对应文件时两处同时递增。只要改 JS 模块或发版就递增 `MT5700_UI_VERSION`。改 `sms.css` 时同步递增 `view/fm350/sms.js` 的 `SMS_CSS_VERSION`。改 CSS 后先确认加载顺序：`at.css`/`mt5700.css` → `global.css` → 页面专用 → `mobile.css` 修订层最后。
 
 ### 响应式、提示与近期约定
 

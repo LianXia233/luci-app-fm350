@@ -42,6 +42,26 @@ const ATTACH_POLL_INTERVAL: Duration = Duration::from_millis(2500);
 /// 激活成功却不发数据地址（与 daemon::dial::redial 的 3 s 同源）。
 const IMS_REBUILD_SETTLE_SECS: u64 = 3;
 
+/// PDP 客户端可用的 IPv6 地址校验。
+///
+/// 实机 `AT+CGPADDR` 第三字段在网络未分配 v6 前缀时可能只回接口标识符（低 64 位），
+/// 形如 `0.0.0.0.0.0.0.0.24.244...` → `::18f4:...`（高 64 位全 0），或 `::1` 占位、
+/// `fe80::` 链路本地地址。这些都不是可路由的全球/ULA 单播地址，写进 `pdp.ipv6`
+/// 会让前端把半截 IID 当完整 IPv6 显示、甚至静态配到 IPv6 子接口上。
+fn usable_pdp_ipv6(s: &str) -> Option<String> {
+    let norm = normalize_ipv6(s)?;
+    let v: std::net::Ipv6Addr = norm.parse().ok()?;
+    let bits: u128 = v.into();
+    if (bits >> 64) == 0 {
+        return None;
+    }
+    let first_group = (bits >> 112) as u16;
+    if (first_group & 0xffc0) == 0xfe80 {
+        return None;
+    }
+    Some(norm)
+}
+
 #[derive(Debug, Default, serde::Serialize)]
 pub struct PdpState {
     pub cid: u32,
@@ -386,7 +406,9 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
                 if let Some(p) = parse_contrdp_addr(x) {
                     if p.v6 {
                         if contr_ipv6.is_empty() {
-                            contr_ipv6 = p.addr;
+                            if let Some(u6) = usable_pdp_ipv6(&p.addr) {
+                                contr_ipv6 = u6;
+                            }
                         }
                     } else {
                         if contr_ipv4.is_empty() {
@@ -415,14 +437,18 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
                     }
                 }
             }
+            // 字段位 5/6 永远是 <primary>/<secondary> DNS（点分十进制 v6 或 IPv4），
+            // 绝不能写进客户端本地地址 contr_ipv6 —— 旧分支会把运营商 DNS 服务器
+            // 误当成本机 PDP IPv6 地址返回给前端和接口配置。IPv6 DNS 与 GTDNS 一样
+            // 正常收进 DNS 候选列表即可。
             for item in row.iter().skip(5).take(2) {
                 if is_valid_ipv4(item) {
-                    contr_dns.push(item.clone());
-                } else if contr_ipv6.is_empty() {
-                    // 同一字段位在 IPV4V6 下按地址族切换：实机 cid=1 的
-                    // <primary>/<secondary> 位给的就是点分十进制 IPv6。
-                    if let Some(a6) = normalize_ipv6(item) {
-                        contr_ipv6 = a6;
+                    if !contr_dns.contains(item) {
+                        contr_dns.push(item.clone());
+                    }
+                } else if let Some(a6) = normalize_ipv6(item) {
+                    if !contr_dns.contains(&a6) {
+                        contr_dns.push(a6);
                     }
                 }
             }
@@ -449,7 +475,7 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
             }
             // 存归一化后的标准写法：FM350 的点分十进制形态在此被解码，
             // 前端拿到的是可读 IPv6，而不是 16 段十进制原始串。
-            if let Some(a6) = normalize_ipv6(item) {
+            if let Some(a6) = usable_pdp_ipv6(item) {
                 if addr_ipv6.is_empty() {
                     addr_ipv6 = a6;
                 }
@@ -997,5 +1023,22 @@ mod readiness_tests {
     fn unknown_state_is_not_ready() {
         let r = Readiness::default();
         assert!(!r.ok());
+    }
+
+    #[test]
+    fn usable_pdp_ipv6_rejects_iid_fragments_and_accepts_global_prefix() {
+        // 实机 AT+CGPADDR=1 回的高 64 位全 0 接口标识片段
+        assert_eq!(
+            usable_pdp_ipv6("0.0.0.0.0.0.0.0.24.244.221.137.82.52.171.94"),
+            None
+        );
+        assert_eq!(usable_pdp_ipv6("::18f4:dd89:5234:ab5e"), None);
+        assert_eq!(usable_pdp_ipv6("::1"), None);
+        assert_eq!(usable_pdp_ipv6("fe80::200:11ff:fe12:1314"), None);
+        assert_eq!(
+            usable_pdp_ipv6("32.1.13.184.32.0.0.0.0.0.0.0.0.0.0.8").as_deref(),
+            Some("2001:db8:2000::8")
+        );
+        assert_eq!(usable_pdp_ipv6("fd00::1234").as_deref(), Some("fd00::1234"));
     }
 }

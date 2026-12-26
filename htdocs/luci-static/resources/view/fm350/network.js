@@ -899,23 +899,36 @@ function signalMeter(grade) {
 
 function confirmDanger(title, body, okText) {
 	return new Promise(function(resolve) {
+		var closed = false;
+		var onKey = function(ev) {
+			if (ev.key === 'Escape' || ev.keyCode === 27) done(false);
+		};
 		var done = function(v) {
-			document.body.removeChild(mask);
+			if (closed) return;
+			closed = true;
+			document.removeEventListener('keydown', onKey, true);
+			if (mask.parentNode) mask.parentNode.removeChild(mask);
 			resolve(v);
 		};
 		var mask = E('div', { 'class': 'fm350-net2-mask' }, [
-			E('div', { 'class': 'fm350-net2-modal' }, [
-				E('h4', {}, title),
-				E('p', {}, body),
-				E('div', { 'style': 'display:flex;gap:10px;justify-content:flex-end' }, [
-					E('button', { 'class': 'fm350-btn-ghost', 'click': function() { done(false); } }, '取消'),
-					E('button', { 'class': 'fm350-btn-glass', 'click': function() { done(true); } }, okText || '立即确认')
+			E('div', { 'class': 'fm350-net2-modal fm350-confirm-modal', 'role': 'dialog', 'aria-modal': 'true' }, [
+				E('div', { 'class': 'fm350-confirm-head' }, [
+					E('span', { 'class': 'fm350-confirm-badge' }, [ FmIcons.icon('warn', { size: 19 }) ]),
+					E('h4', {}, title),
+					E('button', { 'type': 'button', 'class': 'fm350-modal-x', 'title': '关闭', 'aria-label': '关闭',
+						'click': function() { done(false); } }, '×')
+				]),
+				E('p', { 'class': 'fm350-confirm-body' }, body),
+				E('div', { 'class': 'fm350-net2-modal-foot' }, [
+					E('button', { 'type': 'button', 'class': 'fm350-btn-ghost', 'click': function() { done(false); } }, '取消'),
+					E('button', { 'type': 'button', 'class': 'fm350-btn-glass', 'click': function() { done(true); } }, okText || '立即确认')
 				])
 			])
 		]);
 		mask.addEventListener('click', function(ev) {
 			if (ev.target === mask) done(false);
 		});
+		document.addEventListener('keydown', onKey, true);
 		document.body.appendChild(mask);
 	});
 }

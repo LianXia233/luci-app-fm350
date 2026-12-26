@@ -243,7 +243,7 @@ pub fn dispatch(
             if let Some(e) = modem_absent(cfg) {
                 return err(&e);
             }
-            if *method == Method::Post {
+            if imei_write_requested(method, payload, q) {
                 let value = arg_str(payload, q, "value").unwrap_or_default();
                 let confirm = payload
                     .get("confirm")
@@ -822,6 +822,17 @@ fn arg_str(payload: &Json, q: &HashMap<String, String>, key: &str) -> Option<Str
         .map(str::to_string)
 }
 
+/// `/api/imei` 只有 POST 且显式携带非空 `value` 才算写入请求。
+///
+/// ucode 代理的 `rpc_cached('imei', {}, ...)` 读操作也是走 HTTP POST 发送
+/// 空 JSON `{}`；旧实现只看 `method == Post` 就进写入分支，导致读 IMEI
+/// 永远拿到「拒绝执行：缺少二次确认（需 confirm=1）」错误，`api.imeiRead()`
+/// 恒失败、设置页「当前生效 IMEI」恒显示「读取失败」。
+/// 写入的三重门禁（15 位校验、`imei_write` 开关、`confirm`）仍在 `imei::write` 内。
+fn imei_write_requested(method: &Method, payload: &Json, q: &HashMap<String, String>) -> bool {
+    *method == Method::Post && arg_str(payload, q, "value").is_some()
+}
+
 /// 取无符号整数参数。
 fn arg_u64(payload: &Json, q: &HashMap<String, String>, key: &str) -> Option<u64> {
     payload
@@ -937,6 +948,31 @@ mod tests {
 
     fn empty_q() -> HashMap<String, String> {
         HashMap::new()
+    }
+
+    #[test]
+    fn imei_write_requested_distinguishes_read_from_write() {
+        let m = HashMap::new();
+        assert!(!imei_write_requested(
+            &Method::Post,
+            &serde_json::json!({}),
+            &m
+        ));
+        assert!(!imei_write_requested(
+            &Method::Post,
+            &serde_json::json!({ "value": "" }),
+            &m
+        ));
+        assert!(!imei_write_requested(
+            &Method::Get,
+            &serde_json::json!({ "value": "490154203237518" }),
+            &m
+        ));
+        assert!(imei_write_requested(
+            &Method::Post,
+            &serde_json::json!({ "value": "490154203237518", "confirm": true }),
+            &m
+        ));
     }
 
     #[test]

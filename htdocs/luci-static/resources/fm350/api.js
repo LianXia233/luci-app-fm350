@@ -42,9 +42,9 @@ var OBJ_SMS = 'luci.fm350.sms';
 
 /* 静态样式缓存版本戳：uhttpd 对静态资源长期缓存，改样式必须同步递增。 */
 var FM350_CSS_VERSION = '1.0.0';
-var DIALOG_CSS_VERSION = '1.0.0';
+var DIALOG_CSS_VERSION = '1.2.0-r41';
 var CONTROLS_CSS_VERSION = '1.0.1';
-var MOBILE_CSS_VERSION = '1.0.9';
+var MOBILE_CSS_VERSION = '1.2.0-r41';
 
 function cssLinkReady(link) {
 	if (!link) return Promise.resolve();
@@ -123,7 +123,7 @@ function injectMobileCss() {
 	return ready;
 }
 
-var UNIFIED_CSS_VERSION = '1.2.0-r40';
+var UNIFIED_CSS_VERSION = '1.2.0-r41';
 
 function injectAllCss() {
 	var unified = ensureCssLink('fm350-unified-css', L.resource('fm350/css/unified.css') + '?v=' + UNIFIED_CSS_VERSION);
@@ -152,6 +152,8 @@ function enhanceHint(desc) {
 	if (!desc || desc._fm350Hint) return;
 	if (desc.closest && desc.closest('.vt-app')) return;
 	if (desc.parentElement && desc.parentElement.classList.contains('fm350-hint-wrap')) return;
+	/* 描述内若含按钮/输入框等交互控件（如运营商快捷胶囊），绝不能按单行折叠裁切 */
+	if (desc.querySelector('button:not(.vt-help), input, select, textarea, a, .fm350-apn-quick-bar')) return;
 	if (!desc.parentNode) return;
 
 	var wrap = document.createElement('div');
@@ -166,7 +168,7 @@ function enhanceHint(desc) {
 	btn.setAttribute('aria-expanded', 'false');
 	btn.setAttribute('aria-label', _('展开提示'));
 	btn.title = _('展开提示');
-	btn.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5.5"></path><circle cx="12" cy="7.6" r=".7" fill="currentColor" stroke="none"></circle></svg>';
+	btn.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5.5"></path><circle class="fm-a-glow" cx="12" cy="7.6" r=".7" fill="currentColor" stroke="none"></circle></svg>';
 	wrap.appendChild(btn);
 
 	var userExpanded = false;

@@ -955,18 +955,22 @@ html.fm350-ui :is(.cbi-map-descr, .cbi-section-descr) {
 }
 html.fm350-ui .fm350-hint-wrap {
 	position: relative;
-	display: block;
+	display: flex !important;
+	align-items: flex-start;
+	gap: 6px;
 	width: 100%;
 	max-width: 100%;
-	margin-top: 6px;
+	margin-top: 5px;
 	box-sizing: border-box;
 }
 html.fm350-ui .fm350-hint-wrap > .fm350-hint-text {
 	display: block !important;
+	flex: 0 1 auto !important;
+	min-width: 0 !important;
 	width: auto !important;
 	max-width: 100% !important;
 	margin: 0 !important;
-	padding-right: 34px !important;
+	padding-right: 0 !important;
 	box-sizing: border-box;
 	white-space: normal !important;
 	overflow-wrap: anywhere;
@@ -979,19 +983,19 @@ html.fm350-ui .fm350-hint-wrap.is-collapsed > .fm350-hint-text {
 	mask-image: linear-gradient(to right, #000 calc(100% - 2.3rem), transparent 100%) !important;
 }
 html.fm350-ui .fm350-hint-toggle {
-	position: absolute;
-	top: -2px;
-	right: 0;
-	width: 28px;
-	height: 28px;
+	position: static;
+	flex: 0 0 auto;
+	width: 32px;
+	height: 32px;
+	margin: -7px -2px -6px 0;
 	padding: 0;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	background: transparent;
+	background: rgba(148, 163, 184, 0.11);
 	border: 0;
-	border-radius: 50%;
-	color: #94a3b8;
+	border-radius: 9px;
+	color: #64748b;
 	cursor: pointer;
 	z-index: 2;
 	-webkit-tap-highlight-color: transparent;
@@ -1009,13 +1013,13 @@ html.fm350-ui .fm350-hint-toggle[aria-expanded="true"] {
 }
 @media (max-width: 767px) {
 	html.fm350-ui .fm350-hint-toggle {
-		width: 34px;
-		height: 34px;
-		top: -6px;
-		right: -4px;
+		width: 40px;
+		height: 40px;
+		margin: -11px -2px -9px 0;
+		border-radius: 10px;
 	}
 	html.fm350-ui .fm350-hint-wrap > .fm350-hint-text {
-		padding-right: 38px !important;
+		padding-right: 0 !important;
 	}
 }
 

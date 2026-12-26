@@ -33,8 +33,9 @@ libc = "0.2"
 #   time    tokio::time::{sleep, timeout}（请求预算、巡检周期）
 #   sync    oneshot（AT 邮箱的应答回执）
 #   io-util AsyncReadExt / AsyncWriteExt（报文读写）
-# 不引入 rt-multi-thread / macros / signal：事件循环只跑 accept + 定时器，
-# 单线程足够；运行时手动构建，不用宏；SIGTERM 交给 procd 直接杀。
+# 不引入 rt-multi-thread / macros：事件循环只跑 accept + 定时器，单线程足够，
+# 运行时手动构建不用宏；signal（signal::unix）供 daemon 监听 SIGTERM/SIGINT
+# 做优雅停机，与 procd 托管配合。
 tokio = { version = "1", default-features = false, features = [
     "rt",
     "net",

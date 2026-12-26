@@ -785,7 +785,7 @@ return view.extend({
 		nodes.push(E('div', { 'class': 'fm350-hero' }, [
 			E('div', { 'class': 'fm350-hero-info' }, [
 				E('h2', {}, [
-					SVG_ICONS.tower(),
+					FmIcons.icon('signal', { size: 19 }),
 					_('FM350-GL 模组状态'),
 					loading === true ? tag(_('读取中…'), 'ok')
 					                 : noModem ? tag(_('未检测到模组'), 'bad')
@@ -805,7 +805,7 @@ return view.extend({
 					'class': 'fm350-refresh-btn',
 					'click': ui.createHandlerFn(self, function(ev) { ev.preventDefault(); doRefresh(ev.currentTarget); })
 				}, [
-					SVG_ICONS.refresh(),
+					FmIcons.icon('refresh', { size: 16 }),
 					_('刷新数据')
 				])
 			])
@@ -939,7 +939,7 @@ return view.extend({
 		]));
 
 		/* ---------------- 三、信号细节 ---------------- */
-		nodes.push(E('div', { 'class': 'fm350-section-title' }, [ SVG_ICONS.tower(), _('信号细节') ]));
+		nodes.push(E('div', { 'class': 'fm350-section-title' }, [ FmIcons.icon('band', { size: 17 }), _('信号细节') ]));
 		nodes.push(E('div', { 'class': 'fm350-table-card' }, [
 			E('table', {}, [
 				E('tbody', {}, [
@@ -1052,7 +1052,7 @@ return view.extend({
 				return E('div', { 'class': 'fm350-sensor-card' + (hot ? ' fm350-is-peak' : '') }, [
 					E('div', { 'class': 'fm350-sensor-head' }, [
 						E('div', { 'class': 'fm350-sensor-info' }, [
-							SVG_ICONS.sensorMini(hot),
+							FmIcons.icon(hot ? 'thermometer' : 'chip', { size: 13 }),
 							E('span', { 'class': 'fm350-sensor-id' }, '#' + id),
 							E('span', { 'class': 'fm350-sensor-name' }, meta.name)
 						]),

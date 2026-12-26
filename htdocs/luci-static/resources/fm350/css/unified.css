@@ -1746,3 +1746,353 @@ html body.fm350-app-page :is(#view, main, .vt-main) .fm350-at-page .fm-term-dock
 html body.fm350-app-page :is(#view, main, .vt-main) .fm350-at-page .fm-md-input-row .fm-md-input {
 	max-width: none !important;
 }
+
+
+/* ==========================================================================
+ * r41 全页面 UI 深检收口：表单栅格对齐、二次确认弹窗、APN 胶囊与双端触控
+ * 作用域均带 html body.fm350-app-page，压过 Vantage / vantage-compat 局部规则；
+ * 不触碰 IMEI 写入门禁与隐藏 depends 项（:not(.hidden) 且不用 !important 改 display）。
+ * ========================================================================== */
+
+/* ---------- 通用二次确认弹窗（network / settings 共用） ---------- */
+html body.fm350-app-page .fm350-net2-mask {
+	position: fixed !important;
+	inset: 0 !important;
+	z-index: 99999 !important;
+	display: flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	background: rgba(15, 23, 42, 0.45) !important;
+	padding: 20px !important;
+	box-sizing: border-box !important;
+}
+html body.fm350-app-page .fm350-net2-mask .fm350-confirm-modal {
+	width: min(440px, 100%) !important;
+	max-width: 440px !important;
+	background: rgba(255, 255, 255, 0.96) !important;
+	border: 1px solid rgba(226, 232, 240, 0.95) !important;
+	border-radius: 20px !important;
+	padding: 20px 22px !important;
+	box-shadow: 0 24px 56px rgba(15, 23, 42, 0.22) !important;
+	box-sizing: border-box !important;
+}
+html body.fm350-app-page .fm350-confirm-head {
+	display: flex !important;
+	align-items: center !important;
+	gap: 10px !important;
+	margin: 0 0 12px !important;
+}
+html body.fm350-app-page .fm350-confirm-head h4 {
+	flex: 1 1 auto !important;
+	min-width: 0 !important;
+	margin: 0 !important;
+	font-size: 16px !important;
+	font-weight: 700 !important;
+	line-height: 1.35 !important;
+	color: #1e293b !important;
+}
+html body.fm350-app-page .fm350-confirm-badge {
+	flex: 0 0 auto;
+	width: 34px;
+	height: 34px;
+	border-radius: 11px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(244, 63, 94, 0.1);
+	color: #e11d48;
+}
+html body.fm350-app-page .fm350-confirm-badge.is-info {
+	background: rgba(37, 99, 235, 0.1);
+	color: #2563eb;
+}
+html body.fm350-app-page .fm350-modal-x {
+	flex: 0 0 auto;
+	width: 32px;
+	height: 32px;
+	min-width: 32px !important;
+	min-height: 32px !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	border: 0 !important;
+	border-radius: 50% !important;
+	background: rgba(148, 163, 184, 0.15) !important;
+	box-shadow: none !important;
+	color: #475569 !important;
+	font-size: 20px !important;
+	font-weight: 400 !important;
+	line-height: 1 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	cursor: pointer;
+}
+html body.fm350-app-page .fm350-modal-x:hover {
+	background: rgba(148, 163, 184, 0.28) !important;
+	color: #0f172a !important;
+}
+html body.fm350-app-page .fm350-confirm-body {
+	margin: 0 0 18px !important;
+	font-size: 13.5px !important;
+	line-height: 1.65 !important;
+	color: #475569 !important;
+}
+html body.fm350-app-page .fm350-net2-modal-foot {
+	display: grid !important;
+	grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+	gap: 10px !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	border-top: 0 !important;
+		align-items: center !important;
+	}
+html body.fm350-app-page .fm350-net2-modal-foot button {
+	width: 100% !important;
+	max-width: none !important;
+	min-height: 42px !important;
+	margin: 0 !important;
+	padding: 8px 12px !important;
+	border-radius: 11px !important;
+	font-size: 13px !important;
+	font-weight: 600 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	box-sizing: border-box !important;
+}
+html body.fm350-app-page .fm350-confirm-danger {
+	background: linear-gradient(135deg, #ef4444, #f43f5e) !important;
+	border: 1px solid transparent !important;
+	color: #ffffff !important;
+	box-shadow: 0 4px 12px rgba(239, 68, 68, 0.22) !important;
+}
+html body.fm350-app-page .fm350-confirm-danger:hover {
+	background: linear-gradient(135deg, #dc2626, #e11d48) !important;
+}
+html body.fm350-app-page .fm350-net2-modal-foot .fm350-btn-ghost,
+html body.fm350-app-page .fm350-net2-modal-foot .fm350-btn-glass {
+	width: 100% !important;
+}
+
+@media (max-width: 767px) {
+	html body.fm350-app-page .fm350-net2-mask { padding: 0 !important; align-items: flex-end !important; }
+	html body.fm350-app-page .fm350-net2-mask .fm350-confirm-modal {
+		width: 100% !important;
+		max-width: 100% !important;
+		border-radius: 20px 20px 0 0 !important;
+		padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px)) !important;
+	}
+	html body.fm350-app-page .fm350-net2-modal-foot { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+	html body.fm350-app-page .fm350-net2-modal-foot button { min-height: 44px !important; }
+}
+
+/* ---------- APN 快捷胶囊（独立于描述折叠器，键鼠与触屏均可点） ---------- */
+body.fm350-app-page .fm350-dial-page .fm350-apn-quick-wrap { margin-top: 8px; width: 100%; }
+body.fm350-app-page .fm350-dial-page .fm350-apn-quick-label { font-size: 12.5px; color: #64748b; font-weight: 500; margin-bottom: 2px; }
+body.fm350-app-page .fm350-dial-page button.fm350-apn-pill {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-height: 36px;
+	font-family: inherit;
+	box-shadow: none;
+	white-space: nowrap;
+}
+body.fm350-app-page .fm350-dial-page button.fm350-apn-pill svg { width: 13px; height: 13px; flex: 0 0 13px; }
+
+/* ---------- 拨号页「链路操作」并排按钮组 ---------- */
+body.fm350-app-page .fm350-dial-page .fm-dial-action-pair {
+	display: grid !important;
+	grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+	gap: 14px !important;
+	width: 100% !important;
+}
+body.fm350-app-page .fm350-dial-page .fm-dial-action-pair > .cbi-value {
+	display: block !important;
+	padding: 6px 0 10px !important;
+	border-bottom: 0 !important;
+	min-height: 0 !important;
+}
+body.fm350-app-page .fm350-dial-page .fm-dial-action-pair .cbi-value-title {
+	width: auto !important;
+	padding: 0 0 8px !important;
+	margin: 0 !important;
+	float: none !important;
+}
+body.fm350-app-page .fm350-dial-page .fm-dial-action-pair .cbi-value-field { width: 100% !important; max-width: none !important; float: none !important; }
+body.fm350-app-page .fm350-dial-page .fm-dial-action-pair button {
+	width: 100% !important;
+	max-width: none !important;
+	min-height: 42px !important;
+	margin: 0 !important;
+	justify-content: center !important;
+	box-sizing: border-box !important;
+}
+
+/* ---------- 桌面宽屏（≥769px）：拨号与服务设置表单两列栅格紧凑对齐 ---------- */
+@media (min-width: 769px) {
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-value:not(.hidden):not(.fm350-danger-row) {
+		display: grid !important;
+		grid-template-columns: minmax(190px, 230px) minmax(0, 1fr) !important;
+		column-gap: 22px !important;
+		row-gap: 4px !important;
+		align-items: start !important;
+		padding: 11px 0 !important;
+		min-height: 0 !important;
+	}
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-value:not(.hidden) > .cbi-value-title {
+		width: auto !important;
+		max-width: none !important;
+		float: none !important;
+		margin: 0 !important;
+		padding: 10px 0 0 !important;
+		line-height: 1.4 !important;
+		box-sizing: border-box !important;
+	}
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-value:not(.hidden) > .cbi-value-field {
+		width: 100% !important;
+		max-width: none !important;
+		float: none !important;
+		margin: 0 !important;
+		min-width: 0 !important;
+	}
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-value > .cbi-value-field > input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-value > .cbi-value-field > select {
+		width: 100% !important;
+		max-width: 440px !important;
+		min-height: 42px !important;
+		box-sizing: border-box !important;
+	}
+	html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair > .cbi-value {
+		display: block !important;
+		grid-template-columns: none !important;
+	}
+	html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair .cbi-value-title { padding: 0 0 8px !important; }
+	html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair .cbi-value-field > button { max-width: none !important; }
+
+	/* 数字/短地址输入框收窄到合适宽度，消除右侧大段留白 */
+	html body.fm350-app-page .fm350-service-page :is(
+		[id$="-poll_interval"], [id$="-api_port"], [id$="-data_guard_rounds"],
+		[id$="-unbound_fallback_secs"], [id$="-ntp_sync_interval"], [id$="-v6_poll_interval"],
+		[id$="-v6_refresh_interval"], [id$="-at_timeout"]
+	) .cbi-value-field input { max-width: 180px !important; }
+	html body.fm350-app-page .fm350-service-page :is(
+		[id$="-netmask"], [id$="-dns4_primary"], [id$="-dns4_secondary"], [id$="-_imei_new"]
+	) .cbi-value-field input { max-width: 260px !important; }
+	html body.fm350-app-page .fm350-service-page :is(
+		[id$="-dns6_primary"], [id$="-dns6_secondary"], [id$="-gateway"]
+	) .cbi-value-field input { max-width: 300px !important; }
+	html body.fm350-app-page .fm350-service-page .cbi-value > .cbi-value-field > select { max-width: 440px !important; }
+	html body.fm350-app-page .fm350-service-page .cbi-value > .cbi-value-field > .cbi-dynlist {
+		max-width: 440px !important;
+		width: 100% !important;
+	}
+	html body.fm350-app-page .fm350-service-page .fm350-ntp-status {
+		width: 100% !important;
+		max-width: 500px !important;
+	}
+
+	/* 服务设置卡片节奏收紧：减少 5876px 的超长纵向拉伸 */
+	html body.fm350-app-page .fm350-service-page .cbi-section {
+		padding: 16px 20px !important;
+		margin-bottom: 16px !important;
+	}
+	html body.fm350-app-page .fm350-service-page .cbi-value:not(.fm350-danger-row) {
+		border-bottom: 1px solid rgba(226, 232, 240, 0.5) !important;
+	}
+	html body.fm350-app-page .fm350-service-page .cbi-value:not(.fm350-danger-row):last-of-type {
+		border-bottom: 0 !important;
+	}
+
+	/* 状态页键值表标签列收窄，键值更靠近、更好扫读 */
+	html body.fm350-app-page .fm350-dashboard .fm350-table-key { width: 210px !important; max-width: 210px !important; }
+}
+
+/* ---------- 手机 / 窄屏（≤768px）：行距收紧 + 触控区达标 + 底部保存栏不裁字 ---------- */
+@media (max-width: 768px) {
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-section {
+		padding: 14px !important;
+		margin-bottom: 13px !important;
+	}
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-value:not(.hidden):not(.fm350-danger-row) {
+		padding: 9px 0 !important;
+	}
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-value > .cbi-value-title {
+		width: auto !important;
+		margin: 0 0 6px !important;
+		padding: 0 !important;
+	}
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-value > .cbi-value-field {
+		width: 100% !important;
+		max-width: 100% !important;
+		float: none !important;
+	}
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-value > .cbi-value-field > input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+	html body.fm350-app-page :is(.fm350-dial-page, .fm350-service-page) .cbi-value > .cbi-value-field > select {
+		width: 100% !important;
+		max-width: 100% !important;
+		min-height: 42px !important;
+		box-sizing: border-box !important;
+	}
+	html body.fm350-app-page .fm350-service-page .cbi-dynlist { max-width: 100% !important; }
+	html body.fm350-app-page .fm350-dial-page button.fm350-apn-pill { min-height: 40px !important; }
+	html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair { gap: 10px !important; }
+	html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair .cbi-value { display: block !important; padding: 4px 0 6px !important; }
+	html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair .cbi-value-title { padding: 0 0 6px !important; margin: 0 !important; }
+
+	/* LuCI 原生底部 Save / Save & Apply 下拉：避免「Save & App」被裁掉 */
+	html body.fm350-app-page:not(.fm350-sms-page) .cbi-page-actions {
+		display: flex !important;
+		flex-wrap: nowrap !important;
+		gap: 8px !important;
+		width: 100% !important;
+		padding-left: 0 !important;
+		padding-right: 0 !important;
+	}
+	html body.fm350-app-page:not(.fm350-sms-page) .cbi-page-actions > .cbi-button,
+	html body.fm350-app-page:not(.fm350-sms-page) .cbi-page-actions > .cbi-dropdown {
+		margin: 0 !important;
+		min-height: 42px !important;
+		padding: 6px 10px !important;
+		box-sizing: border-box !important;
+	}
+	html.fm350-ui body.fm350-app-page:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) > .cbi-dropdown.cbi-button-apply,
+html.fm350-ui body.fm350-app-page:not(.fm350-sms-page) :is(#cbi-page-actions, .cbi-page-actions) > div:has(> .cbi-dropdown.cbi-button-apply) {
+		flex: 1.5 1 auto !important;
+		width: auto !important;
+		padding-left: 8px !important;
+		padding-right: 10px !important;
+		min-width: 0 !important;
+	}
+	html body.fm350-app-page:not(.fm350-sms-page) .cbi-page-actions .cbi-dropdown > ul { flex: 1 1 auto !important; min-width: 0 !important; }
+	html body.fm350-app-page:not(.fm350-sms-page) .cbi-page-actions .cbi-dropdown > ul > li {
+		white-space: nowrap !important;
+		font-size: 12.5px !important;
+		padding: 0 !important;
+	}
+	html body.fm350-app-page:not(.fm350-sms-page) .cbi-page-actions .cbi-dropdown > .open {
+		flex: 0 0 auto !important;
+		width: auto !important;
+		min-width: 12px !important;
+		padding: 0 0 0 2px !important;
+		margin: 0 !important;
+	}
+	html body.fm350-app-page:not(.fm350-sms-page) .cbi-page-actions .cbi-dropdown > .more { display: none !important; }
+
+	/* 网络页邻区表头排序点击区撑到 ≥40px */
+	html body.fm350-app-page .fm350-net2-table thead th {
+		min-height: 40px !important;
+		vertical-align: middle !important;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html body.fm350-app-page .fm350-hint-toggle svg * { animation: none !important; }
+}
+
+/* 短信页全端强制隐藏 LuCI 原生保存栏，防止盖住短信输入发送栏 */
+html.fm350-ui body.fm350-sms-page :is(#cbi-page-actions, .cbi-page-actions),
+html body.fm350-app-page.fm350-sms-page .cbi-page-actions {
+	display: none !important;
+}
