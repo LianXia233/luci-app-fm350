@@ -1,3 +1,13 @@
+## 1.2.0-r44 (2026-12-27)
+
+- 新增**数据 CID 自动识别**（UCI `cid` 支持 `'auto'`，默认配置改为 `'auto'`，原数字 `1-16` 手动指定完全保留）：
+  - 后端 `modem/cid.rs`（纯 Rust，运行于现有 Tokio 阻塞池/拨号事务中，不新增线程模型）：以 `AT+CGCONTRDP`（无参）实际承载 APN 判定 IMS 并排除（与 `pdp.bearer_is_ims` 同一判据函数），不看被 IMS 抢占后残留的 `CGDCONT` 文本；结合目标 APN 基名匹配、有效 IPv4（严格排除 `0.0.0.0` 与十六段占位）打分选优，并支持 `cmiot` / `cmiot5g` / `cbnet` 等已知数据 APN。
+  - 遵循仓库「FM350 模组体质问题（RNDIS RX 0）」文档边界：自动模式只做**粘性复用已附着数据承载**（对上次选中 CID / 配置兜底 CID 给粘性加分，无数据承载时回退到非 IMS 的 `CGDCONT` 或避开 IMS 的最小空闲 CID），**绝不因 RNDIS RX 0 / 下行未绑定来回切换 CID 或重拨**，不与 `downlink_unbound` 自愈抑制冲突；若选中 CID 实测变为 IMS 承载，auto 模式不去激活 IMS（避免 `54015` 与 IMS 中断），改为内存短时避让（180s）该 CID 并重选一次数据 CID，手动 CID 模式保持原有 IMS 重建逻辑不变。
+  - AT 负载控制：单数据承载候选（常规场景）只发 `CGCONTRDP` + `CGDCONT?` 2 条只读查询，结果缓存 20 s 供同拍 `pdp()` 与 `dial()` 共用；仅多个非 IMS 候选时才补查 `CGPADDR`（上限 4 个），不冲击 `READ=10s` 预算与 MD `atcid`。
+  - `pdp()`、`dial()`、`hangup()` 统一使用解析后的数据 CID；手动 `cid='1'` 等旧 UCI 升级后仍按原数字 CID 运行，不会被静默切到 auto。
+- 拨号页 UI：`cid` 改为下拉框（`自动识别（推荐）` + 手动 `CID 1`~`CID 16`），「链路运行细节」新增「当前数据上下文」行实时展示后端解析到的 `CID`、识别方式与实际承载 APN；同步 `README.md` 配置表与说明。
+- 新增 9 项 Rust 单元测试（共 352 项通过，`fmt` / `clippy -D warnings` 全过），全量缓存戳升至 `1.2.0-r44`。
+
 ## 1.2.0-r43 (2026-12-27)
 
 - Rust 拨号状态机根因修复（修正 r42 中 `<bearer>` 判据在 `AT+CGCONTRDP=<cid>` 下字段同样为空的兼容缺口）：

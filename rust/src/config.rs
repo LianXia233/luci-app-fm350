@@ -34,7 +34,14 @@ pub struct Config {
     pub password: String,
     pub auth: String,
     pub pdp_type: String,
+    /// 手动模式下的目标 CID（1-16）。`cid_auto` 为 true 时它是未解析前的
+    /// 兜底值，实际拨号/查询前会由 `modem::pdp` 的数据 CID 自动识别器改写。
     pub cid: u32,
+    /// 数据 CID 自动识别（UCI `option cid 'auto'` 或缺省/非法值时开启）。
+    ///
+    /// 开启后守护拨号、挂断与 PDP 状态查询会自动排除 IMS 信令承载，优先
+    /// 选择与目标 APN 匹配且已激活的数据 CID；UCI 中显式数字（1-16）则关闭。
+    pub cid_auto: bool,
     pub iface: String,
     pub iface_v6: String,
     pub data_dev: String,
@@ -154,6 +161,7 @@ impl Default for Config {
             auth: "none".into(),
             pdp_type: "IPV4V6".into(),
             cid: 1,
+            cid_auto: true,
             iface: "fm350".into(),
             iface_v6: "fm350v6".into(),
             data_dev: "auto".into(),
@@ -253,6 +261,11 @@ pub fn load() -> Config {
     let opt_str_keep_empty = |k: &str, dflt: &str| get_present(k).unwrap_or(dflt).to_string();
     let opt_num = |k: &str, dflt: u64| get(k).and_then(|v| v.parse().ok()).unwrap_or(dflt);
     let opt_bool = |k: &str, dflt: bool| get(k).map(|v| v == "1").unwrap_or(dflt);
+    // cid 支持 `'auto'`（默认）与 `'1'..'=16'`：非合法数字一律按自动模式处理。
+    let cid_manual = get("cid")
+        .map(str::trim)
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|n| (1..=16).contains(n));
 
     Config {
         at_port: opt_str("at_port", &d.at_port),
@@ -263,7 +276,8 @@ pub fn load() -> Config {
         password: opt_str("password", &d.password),
         auth: opt_str("auth", &d.auth),
         pdp_type: opt_str("pdp_type", &d.pdp_type),
-        cid: opt_num("cid", u64::from(d.cid)) as u32,
+        cid: cid_manual.unwrap_or(d.cid),
+        cid_auto: cid_manual.is_none(),
         iface: opt_str("iface", &d.iface),
         iface_v6: opt_str("iface_v6", &d.iface_v6),
         data_dev: opt_str("data_dev", &d.data_dev),
@@ -537,17 +551,17 @@ fn validate_value(key: &str, val: &str) -> Result<(), String> {
             "鉴权方式『{}』非法：可选 none / pap / chap / both",
             val
         )),
-        // PDP 上下文 ID（3GPP TS 27.007）：范围 1-16。cid 会被拼进
-        // `AT+CGDCONT` / `AT+CGACT` / `AT+CGPADDR` 等命令；此前无校验，
-        // 非法值（如 0、17、非数字）会一路下发给模组并在拨号阶段才失败，
-        // 排查困难。这里在入口拦下，与其他数值字段保持一致。
+        // PDP 上下文 ID（3GPP TS 27.007）：范围 1-16，或 `'auto'` 自动识别。
+        // 最终下发 AT 时一定是解析后的 1-16 整数（`cid_auto` 模式由 modem::pdp 解析），
+        // 其它非法值（0、17、带引号/注入串）在配置入口拦下。
         "cid"
-            if val
-                .parse::<u32>()
-                .map(|n| !(1..=16).contains(&n))
-                .unwrap_or(true) =>
+            if val != "auto"
+                && val
+                    .parse::<u32>()
+                    .map(|n| !(1..=16).contains(&n))
+                    .unwrap_or(true) =>
         {
-            Err(format!("cid『{}』非法：必须是 1-16 的整数", val))
+            Err(format!("cid『{}』非法：必须是 auto 或 1-16 的整数", val))
         }
         "gateway_mode" if !matches!(val, "auto" | "static" | "off") => {
             Err(format!("网关模式『{}』非法：可选 auto / static / off", val))
@@ -627,13 +641,30 @@ mod tests {
     /// PDP 上下文 ID 必须在 1-16：非法值应在配置入口被拦下，
     /// 而不是带到 `AT+CGDCONT` 才在拨号阶段报难以理解的错误。
     #[test]
-    fn cid_validation_accepts_1_to_16_only() {
+    fn cid_validation_accepts_auto_or_1_to_16_only() {
+        assert!(validate_value("cid", "auto").is_ok());
         assert!(validate_value("cid", "1").is_ok());
         assert!(validate_value("cid", "16").is_ok());
         assert!(validate_value("cid", "0").is_err());
         assert!(validate_value("cid", "17").is_err());
+        assert!(validate_value("cid", "AUTO").is_err());
         assert!(validate_value("cid", "abc").is_err());
         assert!(validate_value("cid", "").is_err());
+    }
+
+    #[test]
+    fn manual_cid_ranges_are_validated_for_auto_flag_semantics() {
+        for raw in ["1", "2", "16"] {
+            let n: u32 = raw.parse().unwrap();
+            assert!((1..=16).contains(&n));
+        }
+        for raw in ["auto", "0", "17", "abc", ""] {
+            assert!(raw
+                .parse::<u32>()
+                .ok()
+                .filter(|n| (1..=16).contains(n))
+                .is_none());
+        }
     }
 
     #[test]

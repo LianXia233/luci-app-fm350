@@ -8,6 +8,7 @@
 //! | [`signal`] | CSQ / CESQ / CEREG / COPS / GTCCINFO / GTCAINFO → 结构化信号 |
 //! | [`band`] | GTCCINFO 的频段、带宽编码解码（三套编码）与 ARFCN 反推 |
 //! | [`pdp`] | PDP 上下文状态、拨号、去激活、拨号前置体检 |
+//! | [`cid`] | 数据 CID 自动识别（排除 IMS 承载、粘性复用已建数据 PDN） |
 //! | [`bind`] | `AT+EMBIND` 数据通道绑定体检与改绑（决定数据给主机还是给模组自身） |
 //! | [`lock`] | 锁频段 / 锁小区 / 制式优先级 / SIM / CFUN / USB 模式 |
 //! | [`temp`] | 温度传感器 |
@@ -26,6 +27,7 @@
 
 pub mod band;
 pub mod bind;
+pub mod cid;
 pub mod info;
 pub mod lock;
 pub mod pdp;

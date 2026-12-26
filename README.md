@@ -346,6 +346,8 @@ PDP 无线链路状态、上下文配置（APN、运营商快捷填选、双栈�
 
 链路操作区：立即拨号、保存并拨号、断开连接。
 
+数据 CID 默认自动识别（`option cid 'auto'`）：优先在 `AT+CGCONTRDP` 已建立的**非 IMS** 承载中按目标 APN 匹配度与有效 IPv4 选优并粘住当前选中 CID，运营商把数据承载换到非 1 号 CID（或 IMS 抢占 cid 1）时无需手工改 UCI；手动指定 `1-16` 时按固定 CID 拨号。自动模式**不会因 RNDIS `RX 0` 换 CID**——`RX 0` 属于下文「模组体质问题」的内部绑定异常，按文档重启模组处理。
+
 数据链路 APN 会跳过 IMS 类型：若检测到当前激活承载是 IMS（例如
 `AT+CGCONTRDP=1` 回报 `ims.MNC011.MCC460.GPRS` 且 `<IM_CN_Signalling_Flag>=1`），
 后端会重新下发配置里的数据 APN 并重建 PDN，不会把 IMS 的 IPv6 地址配到网口。
@@ -766,7 +768,7 @@ session、uci 等全部 ubus 调用就堵多久（表现为整个 Web 界面瘫�
 | `at_timeout` | `10` | 单条 AT 指令交互超时（秒） |
 | `apn` | `ctnet` | 蜂窝接入点名称 (APN)，仅允许字母、数字与 `.` `-` `_`，最长 100 |
 | `pdp_type` | `IPV4V6` | PDP 协议：`IP` / `IPV4` / `IPV6` / `IPV4V6`（页面提供 `IP` / `IPV6` / `IPV4V6`；`PPP` / `NONIP` 仅供手工配置） |
-| `cid` | `1` | 激活的 PDP Context ID |
+| `cid` | `auto` | 数据上下文 ID：`auto`（默认）自动排除 IMS 并复用匹配 APN 的数据承载；或手动指定 `1-16` |
 | `auth` | `none` | 认证协议：`none` / `pap` / `chap` / `both` |
 | `username` | （空） | PDP 认证用户名，最多 64 个可打印 ASCII 字符，不能含双引号或反斜杠 |
 | `password` | （空） | PDP 认证密码，最多 128 个可打印 ASCII 字符，不能含双引号或反斜杠 |

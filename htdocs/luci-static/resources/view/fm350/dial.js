@@ -562,10 +562,13 @@ return view.extend({
 		o.value('IPV6', _('仅 IPv6'));
 		o.default = 'IPV4V6';
 
-		o = s.option(form.Value, 'cid', _('上下文 ID (CID)'),
-			_('默认一般保持 1。多 PDP 或专用切片网络时才需调整'));
-		o.datatype = 'uinteger';
-		o.default = '1';
+		o = s.option(form.ListValue, 'cid', _('上下文 ID (CID)'),
+			_('默认自动识别：排除 IMS 信令承载并优先复用与上方 APN 匹配的数据承载，运营商把数据换到其它 CID 时也能自动跟随。仅多 PDP 专网或特殊绑定组网下才需手动指定 1-16。'));
+		o.value('auto', _('自动识别（推荐）'));
+		for (var ci = 1; ci <= 16; ci++)
+			o.value(String(ci), _('手动指定 CID ') + ci);
+		o.default = 'auto';
+		o.rmempty = false;
 
 		o = s.option(form.ListValue, 'auth', _('鉴权认证方式'));
 		o.value('none', _('无认证（默认）'));
@@ -592,6 +595,18 @@ return view.extend({
 
 		/* ---------------- 二、当前状态 ---------------- */
 		s = m.section(form.NamedSection, 'main', 'fm350', _('链路运行细节'));
+
+		o = s.option(form.DummyValue, '_cid_active', _('当前数据上下文'));
+		o.cfgvalue = function() {
+			var cidVal = pdp.cid || '-';
+			var uciCid = uci.get('fm350', 'main', 'cid');
+			var isAuto = !uciCid || uciCid === 'auto';
+			var modeTxt = isAuto ? _('自动识别') : _('手动指定');
+			var bearer = '';
+			if (pdp.bearer_apn && String(pdp.bearer_apn).toLowerCase() !== String(pdp.apn || '').toLowerCase())
+				bearer = ' · ' + _('承载 APN：') + pdp.bearer_apn;
+			return 'CID ' + cidVal + '（' + modeTxt + '）' + bearer;
+		};
 
 		o = s.option(form.DummyValue, '_state', _('连接状态'));
 		o.cfgvalue = function() {

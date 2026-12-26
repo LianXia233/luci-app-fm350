@@ -138,12 +138,23 @@ pub fn is_ims_apn(apn: &str) -> bool {
 /// 部分电信卡在 `AT+CGCONTRDP` 中把数据承载 APN 回成
 /// `ctnet.MNC011.MCC460.GPRS` 且 `<IM_CN_Signalling_Flag>` 偶发为 1；
 /// 这类带 MCC/MNC 后缀的规范数据 APN 不能被误判为 IMS 信令承载。
-fn is_known_data_apn(apn: &str) -> bool {
+pub(crate) fn is_known_data_apn(apn: &str) -> bool {
     let s = apn.trim().trim_matches('"').to_ascii_lowercase();
     let base = s.split(['.', '-', '_']).next().unwrap_or("");
     matches!(
         base,
-        "ctnet" | "ctlte" | "ctwap" | "3gnet" | "uninet" | "uniwap" | "cmnet" | "cmwap" | "cmtds"
+        "ctnet"
+            | "ctlte"
+            | "ctwap"
+            | "3gnet"
+            | "uninet"
+            | "uniwap"
+            | "cmnet"
+            | "cmwap"
+            | "cmtds"
+            | "cmiot"
+            | "cmiot5g"
+            | "cbnet"
     )
 }
 
@@ -365,6 +376,11 @@ pub fn apply_auth(at: &AtHandle, prio: AtPriority, cfg: &Config) -> AtResult<Str
 ///   * 模组只回裸 `OK`（无 `+CGACT:` 行）—— 回落到
 ///     `AT+CGCONTRDP` / `AT+CGPADDR` 的地址类启发式判据。
 pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
+    // 自动 CID 模式（`cid_auto`）：先解析出实际数据 CID 再按该 CID 查询，
+    // 状态页的 `pdp.cid` 与本次 PDP 地址/IMS 判定保持同一上下文。
+    // 20 s 短缓存保证同一拍巡检紧接 dial() 不会重复发识别探测命令。
+    let eff = super::cid::resolve_config(at, prio, cfg);
+    let cfg = &eff;
     let mut st = PdpState {
         cid: cfg.cid,
         ..Default::default()
@@ -652,7 +668,47 @@ pub struct DialOutcome {
 /// 重试（去激活 → 2 s → 再激活），连续失败交给守护的退避机制。
 /// 彻底失败时才做一次前置体检，把「SIM 未就绪 / 未注册」这类真实原因写进
 /// 错误信息。
+///
+/// ## 自动数据 CID 模式
+///
+/// 当 UCI `cid` 为 `auto`（`cfg.cid_auto = true`）时，每次拨号事务开始先按
+/// [`super::cid`] 解析当前可用的数据 CID（排除 IMS 承载），后续 `CGDCONT`、
+/// `CGAUTH`、`CGACT` 与地址查询全部统一落在该解析后的 CID 上；若选中 CID 在
+/// 拨号过程中实测被 IMS 承载占用，**不执行 IMS 去激活**，而是短时避让该 CID
+/// 后重选一次数据 CID。手动指定数字 CID 时保持原有单 CID 与 IMS 重建行为。
 pub fn dial(at: &AtHandle, cfg: &Config) -> AtResult<PdpState> {
+    if !cfg.cid_auto {
+        return dial_once(at, cfg, false);
+    }
+    let mut last_ims_bearer = String::new();
+    for _ in 0..2 {
+        let eff = super::cid::resolve_config(at, AtPriority::High, cfg);
+        crate::infof!(format_args!(
+            "数据 CID 自动识别：本次拨号选用 cid={}（目标 APN={}）",
+            eff.cid, eff.apn
+        ));
+        let st = dial_once(at, &eff, true)?;
+        if !st.bearer_is_ims {
+            return Ok(st);
+        }
+        last_ims_bearer = st.bearer_apn.clone();
+        crate::warnf!(format_args!(
+            "自动识别选中的 cid {} 当前承载为 IMS（{}），保护 IMS 不去激活，避让后重选数据 CID",
+            eff.cid, st.bearer_apn
+        ));
+        super::cid::mark_avoided(eff.cid);
+    }
+    Err(format!(
+        "自动识别数据 CID 重选后仍落在 IMS 承载（{}），已保护 IMS 承载不做去激活",
+        last_ims_bearer
+    ))
+}
+
+/// 在**已解析为确定数值 CID** 的 `cfg` 上执行一次拨号事务。
+///
+/// `auto_mode` 为 true 时遇到 `bearer_is_ims` 不重建该承载（交回外层 `dial`
+/// 自动避让换 CID）；`false`（手动 CID）保持原有 IMS 去激活重建逻辑。
+fn dial_once(at: &AtHandle, cfg: &Config, auto_mode: bool) -> AtResult<PdpState> {
     // 拨号事务整体 P1 High（用户主动操作 / 拨号控制，见分级文档 §3）。
     let prio = AtPriority::High;
     // 在线自恢复：模组重启（换 IMEI / usbmode / CFUN=1,1 等维修操作之后）
@@ -732,6 +788,9 @@ pub fn dial(at: &AtHandle, cfg: &Config) -> AtResult<PdpState> {
     // 只重写定义不会改变已建承载，必须「去激活 → 等待释放 → 重新激活」，
     // 模组才会按数据 APN 重新建立 PDN。
     if before.bearer_is_ims {
+        if auto_mode {
+            return Ok(before);
+        }
         crate::infof!(format_args!(
             "数据 cid {} 被 IMS 承载占用（承载 APN={}），跳过并重新下发数据 APN {}",
             cfg.cid, before.bearer_apn, cfg.apn
@@ -817,7 +876,8 @@ fn poll_for_address(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
 
 /// 断开：去激活 PDP（P1 High：用户主动挂断 / 净化动作）。
 pub fn hangup(at: &AtHandle, cfg: &Config) -> AtResult<String> {
-    run_as(at, AtPriority::High, cfg, &at_cmd::deactivate(cfg.cid))
+    let eff = super::cid::resolve_config(at, AtPriority::High, cfg);
+    run_as(at, AtPriority::High, &eff, &at_cmd::deactivate(eff.cid))
 }
 
 #[cfg(test)]

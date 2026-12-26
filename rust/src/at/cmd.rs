@@ -141,6 +141,7 @@ pub const GTACT_TEST: &str = "AT+GTACT=?";
 // ---------------------------------------------------------------- PDP 与拨号
 
 pub const CGDCONT_READ: &str = "AT+CGDCONT?";
+pub const CGCONTRDP_READ: &str = "AT+CGCONTRDP";
 pub const CGACT_READ: &str = "AT+CGACT?";
 
 /// 写 PDP 上下文：`AT+CGDCONT=<cid>,"<type>","<apn>"`。

@@ -456,6 +456,8 @@ pub fn dispatch(
                         // 与同步 /api/dial 完全一致的业务体（含 MTU 与网络应用）
                         match crate::modem::dial(&at2, &cfg2) {
                             Ok(st) => {
+                                let mut cfg2 = cfg2;
+                                cfg2.cid = st.cid;
                                 let _ = crate::net::apply_mtu(&cfg2, st.mtu);
                                 match crate::net::apply_after_dial(
                                     &cfg2,
@@ -904,6 +906,8 @@ fn dial(at: &AtHandle, cfg: &Config, payload: &Json) -> Json {
 
     match crate::modem::dial(at, &c2) {
         Ok(st) => {
+            let mut c2 = c2;
+            c2.cid = st.cid;
             // 模组上报 MTU 先落 UCI，随后的 ifup 一次性带上。
             let _ = crate::net::apply_mtu(&c2, st.mtu);
             // 不再用 .ok() 吞掉错误：网络配置失败必须让调用方看见原因，
