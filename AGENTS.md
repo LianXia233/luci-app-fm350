@@ -63,7 +63,7 @@ node scripts/test_network.js                          # 当前 85 项通过
 - **无模组快速路径**：`at::modem_presence` 识别 `Present` / `PortMismatch` / `Absent`；无模组时写 `/tmp/fm350-modem-absent`，跳过拨号、路由守卫、自愈巡检与 SSH 转发轮询，只保留热插拔唤醒；`fm350.uc` 命中该标记时对依赖 AT 的请求毫秒级失败。不要在无模组时恢复 AT 轮询或反复扫描网卡。
 - **状态缓存**：`state_cache.rs` 对 `status/info/signal/pdp/cell/lock/rat/imei/net` 提供 TTL、single-flight 和活跃键后台预热；写请求前后与热插拔必须 `invalidate_all`，并用 `epoch` 阻止在途旧结果回填；`/api/ports`、`/api/events`、`/api/ping` 不缓存。新增读缓存需明确 TTL、活跃窗口、失效路径。
 - **AT 端口探测**：配置值优先使用 sysfs 稳定路径（如 `usb-usb2-2-1:1.6`），`at::port` 扫描 `/sys/class/tty` + `/dev` 生成候选并按 current → `at_ok == Some(true)` → likely FM350 → 名称排序；`probe=1` 时并行探测，只对 likely FM350 的**非当前口**发 `\rAT\r` 判断 `at_ok`，当前 daemon 独占持有的口标记“当前配置端口（占用中）”而不探测；`probe=1` 结果由 ucode 以 `ports.p` 键做 6s 读缓存（`probe=0` 走 `ports.np`）。前端标签语义为 `★ ttyUSB3 · 接口 1.6 · 当前使用` / `ttyUSB0 · 接口 1.2 · 未应答 AT`。
-- **rpcd ucode 边界**：`fm350.uc` 是薄代理：按 `api_port` 读 `/proc/net/tcp` 预检监听，`timeout + nc` 连接 `127.0.0.1:<port>` 发送一行 JSON、读回一行 JSON；不依赖 ucode `json` 模块（响应原样放入 `raw`，前端 `JSON.parse`）。保留：0600 临时文件、`_rid` 白名单、15s 后端熔断标记、6s 读缓存、无模组快速失败、带参方法必须声明 `args`（字符串类型，`items/all` 等例外按现有约定）。不要盲目改成阻塞更久的同步调用。
+- **rpcd ucode 边界**：`fm350.uc` 是薄代理：按 `api_port` 读 `/proc/net/tcp` 预检监听，使用原生 `ucode-mod-socket`（`Makefile` 依赖 `+ucode-mod-socket`）建立 TCP 连接（单调时钟超时、`poll` EINTR 重试与窄范围冷却熔断）向 `127.0.0.1:<port>` 发送一行 JSON、读回一行 JSON；不依赖 ucode `json` 模块（响应原样放入 `raw`，前端 `JSON.parse`）。保留：`_rid` 白名单、15s 后端熔断标记、6s 读缓存、无模组快速失败、带参方法必须声明 `args`（字符串类型，`items/all` 等例外按现有约定）。不要盲目改成阻塞更久的同步调用。
 - **进程与配置**：`/etc/init.d/fm350d` 用 procd 拉起 `fm350d daemon`；`stop_service` **不得**执行 `hangup`（否则会持久化删除 `network.fm350/fm350v6`），显式断链只走 `fm350d hangup`/LuCI/API；卸载清理由 Makefile `prerm` 负责。UCI 默认值集中在 `config.rs` 的 `impl Default`，`root/etc/config/fm350` 与之保持语义一致。
 
 ### 时间、网络与安全约束
@@ -89,6 +89,7 @@ node scripts/test_network.js                          # 当前 85 项通过
 | `fm350/css/fm350.css`、`css/dialog.css`、`css/mobile.css` | `fm350/api.js`（`injectAllCss`/`injectMobileCss`） | `FM350_CSS_VERSION` / `DIALOG_CSS_VERSION` / `MOBILE_CSS_VERSION` |
 | `fm350/css/controls.css` | `fm350/api.js`（`injectMobileCss` → `injectControlsCss`，晚于页面内联样式、早于 `mobile.css`） | `CONTROLS_CSS_VERSION` |
 | `fm350/css/sms.css`、`css/mobile.css` | `view/fm350/sms.js` | `SMS_CSS_VERSION` / `MOBILE_CSS_VERSION` |
+| `fm350/css/unified.css` | `fm350/api.js`（`injectAllCss`）、`fm350/icons.js`（`ensureCss`） | 两处 `UNIFIED_CSS_VERSION`（与 `PKG_VERSION-rPKG_RELEASE` 同步） |
 | 所有 JS 模块 | `compat.js` 注入 `resource_version` | `MT5700_UI_VERSION`（与 `PKG_VERSION-rPKG_RELEASE` 一致） |
 
   `DIALOG_CSS_VERSION`（`api.js` 与 `mt5700.js` 两处）和 `MOBILE_CSS_VERSION`（`api.js` 与 `sms.js` 两处）必须各自保持一致；改对应文件时两处同时递增。只要改 JS 模块或发版就递增 `MT5700_UI_VERSION`。改 CSS 后先确认加载顺序：`at.css`/`mt5700.css` → `global.css` → 页面专用 → `mobile.css` 修订层最后。

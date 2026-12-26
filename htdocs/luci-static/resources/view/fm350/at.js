@@ -638,7 +638,7 @@ return view.extend({
 			E('div', { 'class': 'fm350-hero-left' }, [
 				E('div', { 'class': 'fm350-hero-avatar' }, [ FmIcons.icon('at', { size: 26 }) ]),
 				E('div', { 'class': 'fm350-hero-meta' }, [
-					E('h2', {}, [ _('AT 交互终端'), E('span', { 'style': 'font-size:0.8rem; font-weight:600; color:#64748b;' }, 'Serial CLI') ]),
+					E('h2', {}, [ _('AT 交互终端'), E('span', { 'class': 'fm-at-hero-tag' }, 'Serial CLI') ]),
 					E('p', {}, _('经由 fm350d 守护进程与独占 AT 串口交互 · 支持方向键历史翻阅'))
 				])
 			]),
@@ -651,7 +651,7 @@ return view.extend({
 
 		/* ---------------- 二、安全策略通知 ---------------- */
 		var secNotice = E('div', { 'class': 'fm350-security-notice' }, [
-			E('div', { 'class': 'fm350-sec-icon-wrap' }, [ SVG_ICONS.shieldSecurity() ]),
+			E('div', { 'class': 'fm350-sec-icon-wrap' }, [ FmIcons.icon('shield', { size: 20 }) ]),
 			E('div', { 'class': 'fm350-sec-content' }, [
 				E('strong', {}, _('安全沙箱保护机制：')),
 				_('IMEI / 串号写入类指令（如 AT+EGMREXT=1,*、AT+EGMR=1,*、AT+SIMEI=*、AT+CGSN=*）由网关防护策略默认拦截。'
@@ -696,94 +696,61 @@ return view.extend({
 			termViewport.scrollTop = termViewport.scrollHeight;
 		}
 
-		/* 终端顶栏操作 */
-		var btnClear = E('button', {
-			'class': 'fm350-term-act-btn',
-			'click': function(ev) {
-				ev.preventDefault();
-				termViewport.innerHTML = '';
-				pristine = true;
-				append(_('控制台屏幕已清空。等待输入指令…'), 'wait');
-			}
-		}, [ FmIcons.icon('trash', { size: 15 }), _('清屏') ]);
-
-		var btnCopy = E('button', {
-			'class': 'fm350-term-act-btn',
-			'click': function(ev) {
-				ev.preventDefault();
-				var text = termViewport.innerText;
-				if (navigator.clipboard && navigator.clipboard.writeText) {
-					navigator.clipboard.writeText(text).then(function() {
-						ui.addNotification(null, E('p', _('终端回显内容已成功复制到剪贴板')), 'info');
-					});
-				} else {
-					ui.addNotification(null, E('p', _('浏览器限制，未能直接访问剪贴板')), 'warning');
-				}
-			}
-		}, [ FmIcons.icon('copy', { size: 15 }), _('复制回显') ]);
-
-		var termCard = E('div', { 'class': 'fm350-terminal-card' }, [
-			E('div', { 'class': 'fm350-terminal-header' }, [
-				E('div', { 'class': 'fm350-mac-dots' }, [
-					E('span', { 'class': 'fm350-mac-dot fm350-dot-red' }),
-					E('span', { 'class': 'fm350-mac-dot fm350-dot-yellow' }),
-					E('span', { 'class': 'fm350-mac-dot fm350-dot-green' })
-				]),
-				E('div', { 'class': 'fm350-term-title' }, 'TTY SESSION : fm350d (RAW_AT)'),
-				E('div', { 'class': 'fm350-term-actions' }, [ btnClear, btnCopy ])
-			]),
-			termViewport
-		]);
-		/* 终端置于首屏上部，紧邻指令输入区；快捷库与 SSH 转发折叠到下方，避免把终端顶出首屏。 */
-		wrap.appendChild(termCard);
-
-		/* ---------------- 四、指令输入卡片 ---------------- */
+		/* ---------------- 指令输入与下发（先构建，停靠进终端窗口底部） ---------------- */
+		var running = false;
 		var input = E('input', {
 			'class': 'fm350-at-input',
 			'type': 'text',
-			'placeholder': _('输入 AT 指令，如 AT+CSQ、ATI'),
+			'placeholder': _('AT 指令，如 AT+CSQ'),
 			'autocomplete': 'off',
-			'spellcheck': 'false'
+			'autocapitalize': 'off',
+			'spellcheck': 'false',
+			'aria-label': _('AT 指令输入框')
 		});
-
 		var btnRun = E('button', {
+			'type': 'button',
 			'class': 'fm350-at-run-btn',
+			'title': _('下发执行 (Enter)'),
+			'aria-label': _('下发执行'),
 			'click': function(ev) {
 				ev.preventDefault();
 				run(input.value.trim());
 			}
-		}, [ FmIcons.icon('send', { size: 15 }), _('下发执行 (Enter)') ]);
+		}, [ FmIcons.icon('send', { size: 16 }), E('span', {}, _('下发执行')) ]);
 
 		function run(cmd) {
-			if (!cmd) return;
+			if (!cmd || running) return;
+			running = true;
+			btnRun.disabled = true;
+			termCard.classList.add('fm-at-busy');
+			input.value = '';
 
-			// 记录历史
 			if (commandHistory.length === 0 || commandHistory[commandHistory.length - 1] !== cmd) {
 				commandHistory.push(cmd);
 			}
 			historyIndex = commandHistory.length;
 
 			append(cmd, 'echo');
-			btnRun.disabled = true;
 
-			api.at(cmd).then(function(res) {
+			function finishRun() {
+				running = false;
 				btnRun.disabled = false;
+				termCard.classList.remove('fm-at-busy');
+			}
+			return api.at(cmd).then(function(res) {
 				if (res && res.ok) {
 					var outStr = String(res.value || '').replace(/\r/g, '').trim();
 					append(outStr || 'OK');
 				} else {
 					append(_('执行错误：') + ((res && res.error) || _('未知异常')), 'err');
 				}
-				input.value = '';
-				input.focus();
 			}).catch(function(e) {
-				btnRun.disabled = false;
 				append(_('RPC 通信错误：') + e, 'err');
-				input.focus();
+			})['finally'](function() {
+				finishRun();
 			});
 		}
 
-		// 键盘监听：Enter 下发，上下方向键遍历历史
 		input.addEventListener('keydown', function(ev) {
 			if (ev.key === 'Enter') {
 				ev.preventDefault();
@@ -808,144 +775,265 @@ return view.extend({
 			}
 		});
 
-		var inputCard = E('div', { 'class': 'fm350-input-card' }, [
-			E('div', { 'class': 'fm350-at-input-box' }, input),
-			btnRun
-		]);
-		wrap.appendChild(inputCard);
-		wrap.appendChild(secNotice);
-
-		/* ---------------- 五、常用指令快捷药丸分组 ---------------- */
-		var groupCols = PRESET_GROUPS.map(function(grp) {
-			var chips = grp.items.map(function(item) {
-				return E('div', {
-					'class': 'fm350-chip-btn',
+		/* 空态引导（含 3 枚一键体验指令，点击即执行） */
+		function renderTermEmpty(msg) {
+			termViewport.innerHTML = '';
+			var starterRow = E('div', { 'class': 'fm-term-starters' });
+			['ATI', 'AT+CSQ', 'AT+CGPADDR=1'].forEach(function(sc) {
+				starterRow.appendChild(E('button', {
+					'type': 'button',
+					'class': 'fm-term-starter',
+					'title': _('点击执行 ') + sc,
 					'click': function(ev) {
 						ev.preventDefault();
-						input.value = item.cmd;
+						run(sc);
+					}
+				}, [
+					FmIcons.icon('zap', { size: 12 }),
+					E('code', {}, sc)
+				]));
+			});
+			var box = E('div', { 'class': 'fm-term-empty' }, [
+				E('div', { 'class': 'fm-term-empty-ico' }, [ FmIcons.icon('at', { size: 32 }) ]),
+				E('div', { 'class': 'fm-term-empty-title' }, msg || _('终端就绪，等待输入 AT 指令')),
+				E('div', { 'class': 'fm-term-empty-sub' }, _('回车发送 · 键盘 ↑ / ↓ 翻阅历史指令')),
+				starterRow
+			]);
+			termViewport.appendChild(box);
+			pristine = true;
+		}
+
+		var btnClear = E('button', {
+			'type': 'button',
+			'class': 'fm350-term-act-btn',
+			'click': function(ev) {
+				ev.preventDefault();
+				renderTermEmpty(_('控制台屏幕已清空，随时可下发指令'));
+			}
+		}, [ FmIcons.icon('trash', { size: 15 }), E('span', {}, _('清屏')) ]);
+
+		var btnCopy = E('button', {
+			'type': 'button',
+			'class': 'fm350-term-act-btn',
+			'click': function(ev) {
+				ev.preventDefault();
+				var text = termViewport.innerText;
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(text).then(function() {
+						ui.addNotification(null, E('p', _('终端回显内容已成功复制到剪贴板')), 'info');
+					}).catch(function() {
+						ui.addNotification(null, E('p', _('浏览器限制，未能写入剪贴板')), 'warning');
+					});
+				} else {
+					ui.addNotification(null, E('p', _('浏览器限制，未能直接访问剪贴板')), 'warning');
+				}
+			}
+		}, [ FmIcons.icon('copy', { size: 15 }), E('span', {}, _('复制回显')) ]);
+
+		var termCard = E('div', { 'class': 'fm350-terminal-card' }, [
+			E('div', { 'class': 'fm350-terminal-header' }, [
+				E('div', { 'class': 'fm350-mac-dots' }, [
+					E('span', { 'class': 'fm350-mac-dot fm350-dot-red' }),
+					E('span', { 'class': 'fm350-mac-dot fm350-dot-yellow' }),
+					E('span', { 'class': 'fm350-mac-dot fm350-dot-green' })
+				]),
+				E('div', { 'class': 'fm350-term-title-wrap' }, [
+					E('div', { 'class': 'fm350-term-title', 'title': 'TTY SESSION : fm350d (RAW_AT)' }, 'TTY · fm350d'),
+					E('span', { 'class': 'fm-term-busy-dot', 'aria-hidden': 'true' })
+				]),
+				E('div', { 'class': 'fm350-term-actions' }, [ btnClear, btnCopy ])
+			]),
+			termViewport,
+			E('div', { 'class': 'fm350-input-card fm-term-dock' }, [
+				E('span', { 'class': 'fm-dock-prefix', 'aria-hidden': 'true' }, [
+					FmIcons.icon('at', { size: 14 }),
+					E('span', {}, 'AT>')
+				]),
+				E('div', { 'class': 'fm350-at-input-box' }, input),
+				btnRun
+			])
+		]);
+
+		renderTermEmpty();
+		wrap.appendChild(termCard);
+		wrap.appendChild(secNotice);
+
+		/* ---------------- 五、常用指令快捷分组（原生 button + 语义动态图标） ---------------- */
+		var GROUP_STYLE = [
+			{ icon: 'chip', cls: 'fm-g-blue' },
+			{ icon: 'probe', cls: 'fm-g-amber' },
+			{ icon: 'signal', cls: 'fm-g-emerald' },
+			{ icon: 'network', cls: 'fm-g-cyan' },
+			{ icon: 'band', cls: 'fm-g-violet' }
+		];
+		var groupCols = PRESET_GROUPS.map(function(grp, gi) {
+			var gs = GROUP_STYLE[gi % GROUP_STYLE.length];
+			var chips = grp.items.map(function(item) {
+				return E('button', {
+					'type': 'button',
+					'class': 'fm350-chip-btn fm-at-chip',
+					'title': _('填入并执行：') + item.cmd,
+					'aria-label': item.label + ' (' + item.cmd + ')',
+					'click': function(ev) {
+						ev.preventDefault();
 						run(item.cmd);
 					}
 				}, [
-					E('span', { 'class': 'fm-with-icon' }, [ FmIcons.icon('zap', { size: 14 }), E('span', {}, item.label) ]),
-					E('code', {}, item.cmd)
+					E('span', { 'class': 'fm-at-chip-label' }, [
+						FmIcons.icon(gs.icon, { size: 15 }),
+						E('span', { 'class': 'fm-at-chip-text' }, item.label)
+					]),
+					E('code', { 'class': 'fm-at-chip-code' }, item.cmd)
 				]);
 			});
 
-			return E('div', { 'class': 'fm350-group-col' }, [
-				E('div', { 'class': 'fm350-group-label' }, grp.group),
-				E('div', { 'style': 'display:flex; flex-direction:column; gap:6px;' }, chips)
+			return E('div', { 'class': 'fm350-group-col ' + gs.cls }, [
+				E('div', { 'class': 'fm350-group-label' }, [
+					FmIcons.icon(gs.icon, { size: 15 }),
+					E('span', {}, grp.group)
+				]),
+				E('div', { 'class': 'fm350-group-items' }, chips)
 			]);
 		});
 
 		var presetsCard = E('div', { 'class': 'fm350-presets-card' }, [
 			E('div', { 'class': 'fm350-presets-title' }, [
-				E('span', { 'class': 'fm350-title-with-icon' }, [ SVG_ICONS.commands(), _('常用 AT 指令快捷库') ]),
-				E('span', { 'style': 'font-size:0.75rem; color:#94a3b8; font-weight:normal;' }, _('点击即刻填入并执行'))
+				E('span', { 'class': 'fm350-title-with-icon' }, [
+					FmIcons.icon('at', { size: 18 }),
+					E('span', {}, _('常用 AT 指令快捷库'))
+				]),
+				E('span', { 'class': 'fm-at-title-hint' }, _('点击即刻填入并执行'))
 			]),
 			E('div', { 'class': 'fm350-group-grid' }, groupCols)
 		]);
 		wrap.appendChild(presetsCard);
 
-		/* ---------------- 七、模组 SSH 转发（ADB 通道） ----------------
-		 * 异步加载：卡片骨架先上屏，api.sshfwd() 独立请求、到达后填充；
-		 * 任何失败只影响本卡片，绝不阻塞页面其余部分。
-		 * 开关写 UCI sshfwd_enable，daemon 下一轮巡检（≤15s+poll）自动应用。 */
-		var sfState = E('span', {
-			'style': 'font-size:0.78rem; font-weight:600; margin-left:auto; color:#94a3b8;'
-		}, _('读取中…'));
-		var sfBody = E('div', {
-			'style': 'font-size:0.85rem; line-height:1.8;'
-		}, E('span', { 'style': 'color:#94a3b8;' }, _('正在从守护进程读取转发状态…')));
-		var sfActions = E('div', {
-			'style': 'margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;'
-		});
+		/* ---------------- 六、SSH 转发与模组操作台：宽屏双栏并排、窄屏纵向堆叠 ---------------- */
+		var sfState = E('span', { 'class': 'fm-sf-state' }, _('读取中…'));
+		var sfBody = E('div', { 'class': 'fm-sf-body' }, E('span', { 'class': 'fm-sf-muted' }, _('正在从守护进程读取转发状态…')));
+		var sfActions = E('div', { 'class': 'fm-sf-actions' });
 
-		/* ---- 模组操作台：ADB / SSH 双通道 shell 命令下发 ---- */
 		var mdChan = 'adb';
-		var mdOut = E('div', {
-			'style': 'margin-top:8px; padding:8px 10px; background:var(--fm-term-bg); color:#7dd3a8;'
-				+ ' font-family:ui-monospace,Menlo,Consolas,monospace; font-size:0.78rem; line-height:1.55;'
-				+ ' border-radius:10px; max-height:220px; overflow:auto; white-space:pre-wrap; word-break:break-all;'
-		}, _('输出将显示在这里。'));
+		var mdOut = E('div', { 'class': 'fm-md-out' }, _('输出将显示在这里。'));
 		var mdInput = E('input', {
-			'class': 'fm350-at-input',
+			'class': 'fm350-at-input fm-md-input',
 			'type': 'text',
 			'placeholder': _('模组 shell 命令（如 uname -a / ls /etc/init.d/）'),
 			'autocomplete': 'off',
-			'spellcheck': 'false'
+			'autocapitalize': 'off',
+			'spellcheck': 'false',
+			'aria-label': _('模组 shell 命令')
 		});
-		var mdRun = sfBtn(_('执行'), '#2563eb', function() {
+
+		function mdExecNow() {
 			var cmd = mdInput.value.trim();
-			if (!cmd) return;
+			if (!cmd || mdRun.disabled) return;
 			mdRun.disabled = true;
-			sfSet(mdOut, [ E('span', { 'style': 'color:#94a3b8;' }, '[' + mdChan + '] ' + cmd + ' …') ]);
+			mdInput.disabled = true;
+			sfSet(mdOut, [ E('span', { 'class': 'fm-md-echo' }, '[' + mdChan + '] $ ' + cmd + ' …') ]);
 			api.modexec(mdChan, cmd).then(function(res) {
-				mdRun.disabled = false;
 				var text = (res && res.ok) ? (res.value || _('（无输出）'))
 					: _('执行失败：') + ((res && res.error) || _('未知错误'));
 				mdOut.textContent = '[' + mdChan + '] $ ' + cmd + '\n' + String(text).replace(/\r/g, '');
 				mdOut.scrollTop = mdOut.scrollHeight;
+			}).catch(function(e) {
+				mdOut.textContent = _('执行异常：') + e;
+			})['finally'](function() {
+				mdRun.disabled = false;
+				mdInput.disabled = false;
 			});
+		}
+		var mdRun = E('button', {
+			'type': 'button',
+			'class': 'fm350-at-action-btn fm-btn-primary',
+			'click': function(ev) { ev.preventDefault(); mdExecNow(); }
+		}, [ FmIcons.icon('send', { size: 15 }), E('span', {}, _('执行')) ]);
+		mdInput.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Enter') { ev.preventDefault(); mdExecNow(); }
 		});
-		var mdKeyBtn = sfBtn(_('注入 SSH 公钥'), '#d97706', function() {
-			mdKeyBtn.disabled = true;
-			api.sshBootstrap().then(function(res) {
-				mdKeyBtn.disabled = false;
-				api.notify(res, _('公钥已注入模组 dropbear（幂等）'));
-			});
-		});
-		var mdChan = 'adb';
+
+		var mdKeyBtn = E('button', {
+			'type': 'button',
+			'class': 'fm350-at-action-btn fm-btn-warn',
+			'click': function(ev) {
+				ev.preventDefault();
+				if (mdKeyBtn.disabled) return;
+				mdKeyBtn.disabled = true;
+				api.sshBootstrap().then(function(res) {
+					api.notify(res, _('公钥已注入模组 dropbear（幂等）'));
+				}).catch(function(e) {
+					api.notify({ ok: false, error: String(e) }, _('公钥注入失败'));
+				})['finally'](function() {
+					mdKeyBtn.disabled = false;
+				});
+			}
+		}, [ FmIcons.icon('key', { size: 15 }), E('span', {}, _('注入 SSH 公钥')) ]);
+
 		var chanBtns = {};
-		function mdChanBtn(key, label, color) {
+		function mdChanBtn(key, label, iconName) {
+			var active = (key === mdChan);
 			var b = E('button', {
-				'class': 'fm350-chip-btn fm350-at-action-btn',
-				'style': 'justify-content:center; color:' + color + '; border-color:' + color + '; opacity:0.55;',
+				'type': 'button',
+				'class': 'fm350-at-action-btn fm-chan-btn' + (active ? ' on' : ''),
+				'aria-pressed': active ? 'true' : 'false',
 				'click': function(ev) {
 					ev.preventDefault();
 					mdChan = key;
-					for (var k in chanBtns)
-						chanBtns[k].style.opacity = (k === key) ? '1' : '0.55';
+					for (var k in chanBtns) {
+						var on = (k === key);
+						chanBtns[k].classList.toggle('on', on);
+						chanBtns[k].setAttribute('aria-pressed', on ? 'true' : 'false');
+					}
 				}
-			}, [ E('span', {}, label) ]);
+			}, [ FmIcons.icon(iconName, { size: 15 }), E('span', {}, label) ]);
 			chanBtns[key] = b;
 			return b;
 		}
-		var mdOps = E('div', {
-			'style': 'margin-top:14px; padding-top:12px; border-top:1px solid rgba(148,163,184,0.25);'
-		}, [
-			E('div', { 'style': 'font-weight:600; margin-bottom:8px;' }, _('模组命令操作台（ADB / SSH）')),
-			E('div', { 'style': 'display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;' }, [
-				mdChanBtn('adb', _('ADB 通道'), '#2563eb'),
-				mdChanBtn('ssh', _('SSH 通道'), '#16a34a'),
+
+		var mdCard = E('div', { 'class': 'fm350-presets-card fm-md-card' }, [
+			E('div', { 'class': 'fm350-presets-title' }, [
+				E('span', { 'class': 'fm350-title-with-icon' }, [
+					FmIcons.icon('at', { size: 18 }),
+					E('span', {}, _('模组命令操作台（ADB / SSH）'))
+				]),
+				E('span', { 'class': 'fm-at-title-hint' }, _('root shell'))
+			]),
+			E('div', { 'class': 'fm-md-controls' }, [
+				mdChanBtn('adb', _('ADB 通道'), 'usb'),
+				mdChanBtn('ssh', _('SSH 通道'), 'lock'),
 				mdKeyBtn
 			]),
-			E('div', { 'class': 'fm350-input-card' }, [ mdInput, mdRun ]),
+			E('div', { 'class': 'fm-md-input-row' }, [ mdInput, mdRun ]),
 			mdOut,
-			E('div', { 'style': 'font-size:0.72rem; color:#94a3b8; margin-top:6px;' },
+			E('div', { 'class': 'fm-md-footnote' },
 				_('ADB 通道走 USB 直连；SSH 通道走转发链（首次使用需注入公钥）。命令在模组内以 root 执行，请勿触碰 IMEI / NV 项。'))
 		]);
 
-		wrap.appendChild(E('div', { 'class': 'fm350-presets-card' }, [
+		var sfCard = E('div', { 'class': 'fm350-presets-card fm-sf-card' }, [
 			E('div', { 'class': 'fm350-presets-title' }, [
-				E('span', { 'class': 'fm350-title-with-icon' }, [ SVG_ICONS.link(), _('模组 SSH 转发（ADB 通道）') ]),
+				E('span', { 'class': 'fm350-title-with-icon' }, [
+					FmIcons.icon('usb', { size: 18 }),
+					E('span', {}, _('模组 SSH 转发（ADB 通道）'))
+				]),
 				sfState
 			]),
 			sfBody,
-			sfActions,
-			mdOps
-		]));
+			sfActions
+		]);
+
+		wrap.appendChild(E('div', { 'class': 'fm350-at-lower-grid' }, [ sfCard, mdCard ]));
 
 		function sfSet(el, kids) {
 			while (el.firstChild) el.removeChild(el.firstChild);
 			for (var i = 0; i < kids.length; i++) el.appendChild(kids[i]);
 		}
 
-		function sfBtn(label, color, fn) {
+		function sfBtn(label, variant, fn, iconName) {
 			return E('button', {
-				'class': 'fm350-chip-btn fm350-at-action-btn',
-				'style': 'justify-content:center; border-color:' + color + '; color:' + color + ';',
+				'type': 'button',
+				'class': 'fm350-at-action-btn fm-btn-' + (variant || 'neutral'),
 				'click': function(ev) { ev.preventDefault(); fn(); }
-			}, [ E('span', {}, label) ]);
+			}, iconName ? [ FmIcons.icon(iconName, { size: 15 }), E('span', {}, label) ] : [ E('span', {}, label) ]);
 		}
 
 		var sfTimers = [];
@@ -955,32 +1043,36 @@ return view.extend({
 			sfTimers = [];
 		}
 		function sfRefresh() {
-			if (!wrap.isConnected) { clearSfTimers(); return; }
+			/* 首次调用发生在 render() 内，此时 wrap 尚未由 LuCI 挂载进 document，
+			 * 不能据此判 isConnected 提前返回；只在异步回写时确认仍在文档中。 */
 			var seq = ++sfSeq;
-			api.sshfwd().then(function(res) {
+			return api.sshfwd().then(function(res) {
 				if (seq !== sfSeq || !wrap.isConnected) return;
 				drawSshfwd(res && res.ok ? (res.value || {}) : null,
 					res && res.ok ? '' : ((res && res.error) || _('后端无响应')));
+			}).catch(function(e) {
+				if (seq !== sfSeq || !wrap.isConnected) return;
+				drawSshfwd(null, String(e || _('请求失败')));
 			});
 		}
 
 		function drawSshfwd(sf, error) {
 			var KIND = { good: '#16a34a', warn: '#d97706', bad: '#dc2626', muted: '#94a3b8' };
 			function tag(text, kind) {
-				return E('span', { 'style': 'font-weight:700; color:' + KIND[kind] }, text);
+				return E('span', { 'style': 'font-weight:700; color:' + KIND[kind], 'class': 'fm-sf-tag fm-sf-tag-' + kind }, text);
 			}
 			function row(label, val, kind) {
-				return E('div', {}, [
-					E('span', { 'style': 'display:inline-block; min-width:11em; color:var(--fm-text-muted);' }, label),
-					val == null ? E('span', {}, '—')
-					            : E('span', { 'style': kind ? 'color:' + KIND[kind] + '; font-weight:600;' : '' }, val)
+				return E('div', { 'class': 'fm-sf-row' }, [
+					E('span', { 'class': 'fm-sf-row-k' }, label),
+					val == null ? E('span', { 'class': 'fm-sf-row-v' }, '—')
+						: E('span', { 'class': 'fm-sf-row-v', 'style': kind ? 'color:' + KIND[kind] + '; font-weight:600;' : '' }, val)
 				]);
 			}
 
 			if (error || !sf) {
 				sfSet(sfState, [ tag(_('不可用'), 'bad') ]);
-				sfSet(sfBody, [ E('span', { 'style': 'color:#dc2626;' }, _('后端读取失败：') + (error || _('无数据'))) ]);
-				sfSet(sfActions, [ sfBtn(_('重试'), '#2563eb', sfRefresh) ]);
+				sfSet(sfBody, [ E('span', { 'class': 'fm-sf-err' }, _('后端读取失败：') + (error || _('无数据'))) ]);
+				sfSet(sfActions, [ sfBtn(_('重试'), 'primary', sfRefresh, 'refresh') ]);
 				return;
 			}
 
@@ -995,7 +1087,7 @@ return view.extend({
 
 			var lines = [];
 			if (!sf.enabled) {
-				lines.push(E('div', {}, _(
+				lines.push(E('div', { 'class': 'fm-sf-desc' }, _(
 					'启用后，守护进程会把模组内 SSH（dropbear:22）经 USB ADB 通道转发到路由器 LAN，'
 					+ '即可从局域网直连模组 root shell。无 ADB 通道的模组上不产生任何动作。')));
 				lines.push(row(_('LAN 监听端口'), sf.lan_port || 2222));
@@ -1011,28 +1103,27 @@ return view.extend({
 					: (sf.socat_running ? _('运行中') + ' (0.0.0.0:' + (sf.lan_port || 2222) + ')' : _('未运行')),
 					sf.port_conflict ? 'bad' : (sf.socat_running ? 'good' : 'warn')));
 				if (sf.detail)
-					lines.push(E('div', { 'style': 'color:#94a3b8; margin-top:6px;' }, sf.detail));
+					lines.push(E('div', { 'class': 'fm-sf-detail' }, sf.detail));
 			}
 			sfSet(sfBody, lines);
 
 			var toggleLabel = sf.enabled ? _('停用转发') : _('启用转发');
 			var toggleTo = sf.enabled ? '0' : '1';
 			var act = [
-				sfBtn(toggleLabel, sf.enabled ? '#dc2626' : '#16a34a', function() {
+				sfBtn(toggleLabel, sf.enabled ? 'danger' : 'success', function() {
 					api.set('sshfwd_enable', toggleTo).then(function(res) {
 						api.notify(res, _('已保存，守护进程将在下一轮巡检（约 15 秒内）应用'));
 						clearSfTimers();
 						sfTimers.push(setTimeout(sfRefresh, 8000));
 						sfTimers.push(setTimeout(sfRefresh, 20000));
 					});
-				}),
-				sfBtn(_('刷新状态'), '#2563eb', sfRefresh)
+				}, 'power'),
+				sfBtn(_('刷新状态'), 'primary', sfRefresh, 'refresh')
 			];
 			sfSet(sfActions, act);
 		}
 
 		sfRefresh();
-
 		return wrap;
 	}
 });
