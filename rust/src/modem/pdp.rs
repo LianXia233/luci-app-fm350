@@ -201,8 +201,26 @@ pub fn cgact_state(resp: &str, cid: u32) -> Option<bool> {
 ///
 /// 这类错误表示上下文**其实已经是激活的**，不该判失败 —— 调用方应重新
 /// 读取上下文状态，以「是否拿到地址」为准。
+/// 重复激活错误码：标准旧固件为 `5847`，FM350 29.24 固件实机回 `5702`
+/// （模组明确告知该 CID 已激活，不应进入去激活重试或失败净化分支）。
 pub fn is_duplicate_activate(resp: &str) -> bool {
-    resp.contains("5847")
+    resp.contains("5847") || resp.contains("5702")
+}
+
+/// `AT+CGACT?` 无 `+CGACT:` 行（本模组方言，恒返回 None）时的激活回落判据。
+///
+/// 单独看 `CGPADDR` 会把去激活后的残留 IPv4 误判成已激活；这里额外要求
+/// `CGCONTRDP` 对应行带有非零数值 `<bearer>`（3GPP PDN 连接标识，激活时由
+/// 网络分配为整数，去激活残留行该字段为空字符串），两者交叉才采信地址。
+fn fallback_active(
+    contr_ipv4: &str,
+    contr_ipv6: &str,
+    addr_ipv4: &str,
+    contr_bearer_present: bool,
+) -> bool {
+    !contr_ipv4.is_empty()
+        || !contr_ipv6.is_empty()
+        || (contr_bearer_present && !addr_ipv4.is_empty())
 }
 
 /// 解析 `AT+CGATT?` 的附着状态。
@@ -390,6 +408,7 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
     let mut contr_gw4 = String::new();
     let mut contr_gw6 = String::new();
     let mut contr_mtu: Option<u32> = None;
+    let mut contr_bearer_present = false;
     // 承载 APN / IMS 判定：先于地址解析算好，IMS 承载的地址随后一律不采信。
     let (bearer_apn, contr_ims) = contr
         .as_deref()
@@ -397,6 +416,13 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
         .unwrap_or_default();
     if let Some(r) = &contr {
         for row in crate::at::rows(r, "+CGCONTRDP") {
+            if row
+                .get(1)
+                .and_then(|x| x.trim_matches('"').parse::<u32>().ok())
+                .is_some_and(|v| v > 0)
+            {
+                contr_bearer_present = true;
+            }
             // <cid>,<bearer>,"<apn>","<PDP_addr>","<gw>","<dns1>","<dns2>",...
             //
             // 手册 §12.2.10 的字段 3 是 `<local_addr and subnet_mask>`：
@@ -507,9 +533,16 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
     // 两者都会把「已去激活 + 残留死地址」误判为激活，`dial()` 随即在
     // 「已激活且已有地址」处短路、永不下发 `AT+CGACT=1,<cid>`。
     //
-    // 只有 CGCONTRDP 的**地址字段**（`contr_ipv4` / `contr_ipv6`）在去激活后
-    // 确实为空，可以作回落来源。判不出的最坏后果是多拨一次，方向是安全的。
-    let active = cgact.unwrap_or(!contr_ipv4.is_empty() || !contr_ipv6.is_empty());
+    // 首选 CGCONTRDP 的**地址字段**（`contr_ipv4` / `contr_ipv6`）；若该固件在
+    // 激活态也不回填第 3 字段（实测 29.24 固件 + CTNET 承载出现地址位为空但
+    // `<bearer>` 为非零整数、`CGPADDR` 有真实地址），则要求 `<bearer>` 非零
+    // 与 `CGPADDR` IPv4 同时成立才判激活，去激活残留行（`<bearer>` 为空）仍判未激活。
+    let active = cgact.unwrap_or(fallback_active(
+        &contr_ipv4,
+        &contr_ipv6,
+        &addr_ipv4,
+        contr_bearer_present,
+    ));
 
     // 未激活时的地址是上一轮会话的残留，一律不采信，避免上层把死地址写进接口。
     if active {
@@ -1040,5 +1073,30 @@ mod readiness_tests {
             Some("2001:db8:2000::8")
         );
         assert_eq!(usable_pdp_ipv6("fd00::1234").as_deref(), Some("fd00::1234"));
+    }
+}
+
+#[cfg(test)]
+mod active_and_dup_tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_activate_covers_5847_and_5702() {
+        assert!(is_duplicate_activate("\r\n+CME ERROR: 5847\r\n"));
+        assert!(is_duplicate_activate("\r\n+CME ERROR: 5702\r\n"));
+        assert!(!is_duplicate_activate("\r\n+CME ERROR: 100\r\n"));
+        assert!(!is_duplicate_activate("\r\nOK\r\n"));
+    }
+
+    #[test]
+    fn fallback_active_distinguishes_stale_pdpaddr_from_live_bearer() {
+        // 去激活残留：CGPADDR 有旧地址，但 CGCONTRDP 地址与 <bearer> 均为空 -> 未激活
+        assert!(!fallback_active("", "", "10.6.204.67", false));
+        // FM350 激活态地址字段为空，但 <bearer> 非零且 CGPADDR 有地址 -> 已激活
+        assert!(fallback_active("", "", "10.6.204.67", true));
+        // 常规 CGCONTRDP 有 IPv4 地址 -> 已激活
+        assert!(fallback_active("10.20.0.2", "", "", false));
+        // 仅有非零 <bearer> 但 CGPADDR 也无 IPv4 -> 不判 IPv4 激活
+        assert!(!fallback_active("", "", "", true));
     }
 }

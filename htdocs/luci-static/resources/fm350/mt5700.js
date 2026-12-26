@@ -25,7 +25,7 @@ if (window.AtTheme) window.AtTheme.injectCss('/luci-static/resources/fm350/mt570
 if (window.AtTheme) window.AtTheme.injectCss('/luci-static/resources/fm350/global.css?v=' + GLOBAL_CSS_VERSION);
 // 全局弹窗样式（MT5700 骨架）：旧页由 fm350/api.js 注入同一文件，短信页在此补齐，
 // 两类页面的弹窗长相完全一致（PC + 手机端响应式）。
-var DIALOG_CSS_VERSION = '1.2.0-r41';
+var DIALOG_CSS_VERSION = '1.2.0-r42';
 if (window.AtTheme) window.AtTheme.injectCss('/luci-static/resources/fm350/css/dialog.css?v=' + DIALOG_CSS_VERSION);
 else if (!document.getElementById('fm350-dialog-css')) {
 	var __dl = document.createElement('link');
