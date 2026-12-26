@@ -4,7 +4,7 @@
  *
  * ## 传输层（v1.2 起）：本地 TCP newline-JSON，一请求一连接
  *
- *   LuCI JS → ubus → 本文件 → `timeout N nc 127.0.0.1 <port> < /tmp/请求`
+ * LuCI JS → ubus → 本文件 → 原生 TCP socket（ucode-mod-socket）→ Rust rpc 层
  *   → Rust rpc 层（见 rust/src/rpc/mod.rs）→ 业务 dispatch → 一行 JSON 回来。
  *
  * 与旧「每次 popen 一个 fm350d CLI 进程再连 HTTP」相比：少一层 fork 与
@@ -25,13 +25,11 @@
  *        a) **存活门**：AT 依赖类调用先做零 fork 的守护存活检查；
  *        b) **端口预检**：读 /proc/net/tcp 判断回环端口是否在监听，
  *           未监听直接快速失败（零子进程、零临时文件）；
- *        c) **熔断标记**：探明「后端不应答」后写 /tmp 标记（15 s TTL），
- *           窗口内同页面的几十个并发请求毫秒级返回，rpcd worker 不被占满；
- *        d) **硬超时**：nc 一律包 busybox timeout（popen 句柄没有 kill
- *           语义，只能靠 timeout 在子进程侧自杀）；
+ *        c) **窄范围熔断**：仅连续 3 次真实 AT 读超时后冷却 6s，不拦截非 AT 接口；
+ *        d) **原生 socket 硬超时**：ucode socket.poll + /proc/uptime 单调时钟总预算；
  *        e) **读缓存**：轮询类读端点缓存 6 s（/tmp 下 ts+raw 文本文件）。
- *   5. **rid 白名单**：客户端可传 _rid 用于请求标识，拼进临时文件路径前
- *      必须过 [A-Za-z0-9_-] 白名单（杜绝路径穿越与 shell 注入）。
+ *   5. **无子进程与临时请求文件**：传输全程在 ucode 进程内用原生 socket 完成，
+ *      请求参数不拼 shell、不落盘，杜绝命令注入与临时文件残留。
  *
  * 暴露的 ubus 对象：
  *   luci.fm350      状态、信息、信号、PDP、网络、锁频、拨号、透传 AT、IMEI、端口枚举
@@ -42,6 +40,7 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
+import * as socket from 'socket';
 
 /* ---- RPC 目标 ---- */
 
@@ -68,12 +67,17 @@ function chmod_private(path) {
  * （后端写类上限 85s）。 */
 const TMO_READ = 12;
 const TMO_WRITE = 90;
+/* 短信 AT 读查询（list/capacity/get_smsc/storage）代理兜底超时：必须大于
+ * daemon SMS_READ(25s)，且小于前端 rpc.js 短信读护栏(45s)。 */
+const TMO_SMS_READ = 28;
 
-/* 熔断标记：探明「后端不应答」后写下，TTL 内所有请求毫秒级快速失败。
- * 对抗并发风暴的关键——第一个请求花 12s 探明后端死了之后，同页面其余
- * 几十个并发请求不该各自再花 12s（那会把 rpcd worker 耗尽）。 */
-const BACKEND_DOWN_FLAG = '/tmp/fm350-backend-down';
-const BACKEND_DOWN_TTL = 15;
+/* 熔断策略（v1.2.0-r39 起）：改为 rpcd 进程内存计数，且**只统计真实读写总预算
+ * 耗尽（或连接建立后零字节提前断开）的 AT 调用**，连续 3 次才进入 6s 短冷却；
+ * 非 AT 通道（ping/events/net/ports/config/time/task/session/store 本地接口）永不拦截，
+ * 单次瞬时连接失败不再触发全站 15s 熔断。旧实现把 nc 在 rpcd 内秒回 rc=1 的空
+ * 输出一律当作 12s 超时并写 /tmp/fm350-backend-down，一次抖动拖死所有页面。 */
+let _atFailStreak = 0;
+let _cooldownUntilMs = 0;
 
 /* 无模组待机标记：由 fm350d 在「配置 AT 口不存在且无 FM350（0e8d:7127 / 2cb7）串口」时
  * 写入 /tmp。命中后 AT 依赖类请求直接毫秒级失败，不写临时文件、不 fork
@@ -98,45 +102,44 @@ function rpcPort() {
 
 /* ---- 熔断标记 ---- */
 
-function backendDownRemain() {
-	let txt = fs.readfile(BACKEND_DOWN_FLAG);
-	if (txt == null)
-		return 0;
-	let m = match('' + txt, /^[0-9]+/);
-	if (m == null)
-		return 0;
-	const left = BACKEND_DOWN_TTL - (time() - int(m[0]));
-	return left > 0 ? left : 0;
+/* 毫秒级单调时钟：time()/time(true) 在本固件只给整数秒，用 /proc/uptime 取毫秒。 */
+function monoMs() {
+	try {
+		const u = fs.readfile('/proc/uptime');
+		if (u != null) {
+			const txt = '' + u;
+			const sp = index(txt, ' ');
+			const tok = sp > 0 ? substr(txt, 0, sp) : txt;
+			const dot = index(tok, '.');
+			if (dot > 0)
+				return int(substr(tok, 0, dot)) * 1000 + int(substr(tok, dot + 1, 2));
+		}
+	} catch (e) { /* 回退秒级时钟 */ }
+	return time() * 1000;
 }
 
-function noteBackendDown() {
-	fs.writefile(BACKEND_DOWN_FLAG, '' + time());
+function circuitExempt(method, params) {
+	if (method != 'sms')
+		return index(['ping', 'events', 'net', 'ports', 'config', 'time',
+			'task', 'task_submit', 'task_cancel', 'sshfwd'], method) >= 0;
+	const act = (params != null && params.action != null) ? '' + params.action : '';
+	return index(['session_open', 'session_renew', 'session_release',
+		'store_stats', 'store_read', 'store_drop'], act) >= 0;
+}
+
+function noteAtTimeout() {
+	_atFailStreak++;
+	if (_atFailStreak >= 3)
+		_cooldownUntilMs = monoMs() + 6000;
 }
 
 function clearBackendDown() {
-	try { fs.unlink(BACKEND_DOWN_FLAG); } catch (e) { /* 不存在即目标态 */ }
-}
-
-/* ---- rid 白名单：临时文件名防注入 ---- */
-
-function safeRid(v) {
-	if (v == null)
-		return null;
-	const s = '' + v;
-	if (length(s) > 32 || match(s, /^[A-Za-z0-9_-]+$/) == null)
-		return null;
-	return s;
-}
-
-/* _rid 兜底自增（同一秒内多次调用也能区分） */
-let ridSeq = 0;
-
-function findBinary(cands) {
-	for (let i = 0; i < length(cands); i++) {
-		if (fs.stat(cands[i]) != null)
-			return cands[i];
-	}
-	return '';
+	_atFailStreak = 0;
+	_cooldownUntilMs = 0;
+	try {
+		if (fs.stat('/tmp/fm350-backend-down') != null)
+			fs.unlink('/tmp/fm350-backend-down');
+	} catch (e) { /* 旧版残留标记清理失败不影响内存态 */ }
 }
 
 /* /proc/net/tcp 是否有 127.0.0.1:<port> 的 LISTEN(0A) 行。
@@ -173,25 +176,50 @@ function tcpHasListen(tcpContent, port) {
 }
 /* ---- 单次 RPC 调用：一行 JSON 进、一行 JSON 出 ---- */
 
-function rpcCall(method, params, timeoutSec) {
-	const port = rpcPort();
-
-	/* 熔断窗口内直接快速失败 */
-	let downRemain = backendDownRemain();
-	if (downRemain > 0) {
+/* 带 EINTR 重试的 socket.poll：rpcd 派生的 ucode 工作进程会收到并发子进程退出等
+ * 信号，poll() 被信号打断返回 -1/EINTR（官方 socket 模块内部不重试，直接返回 null）。
+ * 这里把 errno==4(EINTR) 吸收掉，用剩余预算继续等待；其余 errno 如实返回错误。 */
+function pollSocket(conn, events, maxMs) {
+	const deadline = monoMs() + (maxMs > 0 ? maxMs : 1);
+	while (true) {
+		const left = deadline - monoMs();
+		if (left <= 0)
+			return { ok: true, ready: [] };
+		let r = null;
+		let thrown = '';
+		try { r = socket.poll(left, [conn, events]); } catch (e) { thrown = '' + e; }
+		if (r != null)
+			return { ok: true, ready: r };
+		let errCode = 0;
+		try { errCode = socket.error(true); } catch (e) {}
+		if (errCode == 4) // EINTR: Interrupted system call，立即重试
+			continue;
 		return {
 			ok: false,
-			error: 'Rust 后端无应答，已暂停请求（约 ' + downRemain + 's 后自动恢复）',
+			error: thrown != '' ? thrown : ('errno=' + errCode)
+		};
+	}
+}
+
+function rpcCall(method, params, timeoutSec) {
+	const port = rpcPort();
+	const budgetSec = (timeoutSec != null && timeoutSec > 0) ? timeoutSec : TMO_READ;
+	const budgetMs = budgetSec * 1000;
+	const tStart = monoMs();
+	const exempt = circuitExempt(method, params);
+
+	if (!exempt && monoMs() < _cooldownUntilMs) {
+		const leftSec = Math.ceil((_cooldownUntilMs - monoMs()) / 1000);
+		return {
+			ok: false,
+			error: '模组连续超时，AT 通道短暂冷却中（约 ' + leftSec + 's 后自动恢复）',
 			cause: 'circuit-open'
 		};
 	}
 
-	/* 端口预检：/proc/net/tcp 是内核 TCP 表，行格式 "sl local_address …"，
-	 * 监听态 st=0A，回环 127.0.0.1 编码为 0100007F（小端），端口十六进制大写。
-	 * 全程零子进程、零副作用；读取失败时保守放行（宁可多走一次流程，
-	 * 绝不误判成「服务没起来」——误判的代价是用户以为插件坏了）。 */
-	let portUp = false;
+	/* 端口预检：读内核 TCP 表，零子进程、零临时文件。 */
 	let portChecked = false;
+	let portUp = false;
 	try {
 		const tcp = fs.readfile('/proc/net/tcp');
 		if (tcp != null && length(tcp) > 0) {
@@ -202,7 +230,6 @@ function rpcCall(method, params, timeoutSec) {
 		portChecked = false;
 	}
 	if (portChecked && !portUp) {
-		noteBackendDown();
 		return {
 			ok: false,
 			error: 'Rust 后端未运行（127.0.0.1:' + port + ' 未监听）：请确认 fm350d 服务已启动',
@@ -210,75 +237,118 @@ function rpcCall(method, params, timeoutSec) {
 		};
 	}
 
-	/* 请求行写临时文件（%J 输出合法 JSON），nc 以 `< file` 一次送出。
-	 * 文件名唯一由 rid 保证：调用方 _rid 过白名单，没传则时间戳+自增。 */
-	let rid = safeRid((params != null) ? params._rid : null);
-	if (rid == null) {
-		rid = sprintf('%d-%d', time(), ridSeq++);
+	/* 原生 TCP socket 直连：不再 fork sh + timeout + nc，也不写 /tmp 请求文件。
+	 * 旧 nc 在 rpcd 上下文被信号 EINTR 打断后秒回 rc=1 零字节，原实现又把它误报
+	 * 为 12s 超时并写全局熔断标记，造成短信页失败连带状态/网络页集体离线。 */
+	const cleanParams = {};
+	if (params != null) {
+		for (let k in params) {
+			if (k != '_rid' && params[k] != null)
+				cleanParams[k] = params[k];
+		}
 	}
-	const tmp = '/tmp/fm350-rpc-' + rid + '.json';
-	const payload = { id: 1, method: method, params: params };
-	if (!fs.writefile(tmp, sprintf('%J', payload) + '\n')) {
-		return { ok: false, error: '无法写 RPC 请求临时文件（/tmp 满？）', cause: 'tmp-write' };
-	}
-	chmod_private(tmp);
-
-	/* busybox nc 候选路径：rpcd 由 procd 拉起，PATH 未必全 */
-	const ncBin = findBinary(['/usr/bin/nc', '/bin/nc', '/usr/sbin/nc', '/sbin/nc']);
-	if (ncBin == '') {
-		try { fs.unlink(tmp); } catch (e) { /* 忽略 */ }
-		return {
-			ok: false,
-			error: '系统缺少 nc（busybox 未编译 nc applet），无法连接后端：请安装 netcat 后重试',
-			cause: 'no-nc'
-		};
-	}
-	const timeoutBin = findBinary(['/usr/bin/timeout', '/bin/timeout', '/usr/sbin/timeout', '/sbin/timeout']);
-
-	/* nc 硬超时：popen 句柄没有 kill 语义，子进程不退出就永久挂在 rpcd
-	 * 上下文里——这是「LuCI 卡死」最经典的根因。busybox timeout 杀掉 nc
-	 * 后管道关闭，read('line') 返回 null，下方把它明确区分为超时。 */
-	const budgetSec = (timeoutSec != null && timeoutSec > 0) ? timeoutSec : TMO_READ;
-	let raw;
-	if (timeoutBin != '') {
-		raw = timeoutBin + ' ' + budgetSec + ' ' + ncBin + " 127.0.0.1 " + port + " < '" + tmp + "'";
-	} else {
-		/* 没有 busybox timeout 时退回 nc 自身的 -w 超时，避免 popen 永久挂住 rpcd。 */
-		raw = ncBin + ' -w ' + budgetSec + " 127.0.0.1 " + port + " < '" + tmp + "'";
-	}
-
-	let p;
+	const payload = sprintf('%J', { id: 1, method: method, params: cleanParams }) + '\n';
+	const deadline = tStart + budgetMs;
+	let conn = null;
+	const connTimeout = (budgetMs > 0 && budgetMs < 2000) ? budgetMs : 2000;
 	try {
-		p = fs.popen(raw, 'r');
+		conn = socket.connect('127.0.0.1', port,
+			{ family: socket.AF_INET, socktype: socket.SOCK_STREAM }, connTimeout);
 	} catch (e) {
-		try { fs.unlink(tmp); } catch (e2) { /* 清不掉不影响主流程 */ }
-		return { ok: false, error: '无法连接 Rust 后端: ' + e.message, cause: 'spawn-failed' };
-	}
-	if (!p) {
-		try { fs.unlink(tmp); } catch (e2) { /* 忽略 */ }
-		return { ok: false, error: '无法连接 Rust 后端', cause: 'spawn-failed' };
-	}
-
-	const line = p.read('line');
-	p.close();
-	try { fs.unlink(tmp); } catch (e) { /* 用完即删 */ }
-
-	if (line == null || length(line) == 0) {
-		/* 三种可能：超时被杀 / nc 连不上 / 后端进程崩了。无论哪种都写熔断
-		 * 标记——同页面其余请求不再各自重复这 12s。 */
-		noteBackendDown();
 		return {
 			ok: false,
-			error: 'Rust 后端应答超时（超过 ' + budgetSec
-				+ 's 未返回）：模组可能正在重连或执行长命令，请稍后重试',
-			cause: timeoutBin != '' ? 'timeout' : 'no-reply'
+			error: '无法连接 Rust 后端（127.0.0.1:' + port + '）：' + e.message,
+			cause: 'connect-failed'
 		};
 	}
-	/* 后端能正常应答：清除熔断标记。注意清标记放在「拿到应答行」之后，
-	 * 而不是「端口在监听」时——端口监听但进程卡死（SIGSTOP）的场景
-	 * 正是要持续熔断的。 */
+	if (!conn) {
+		return { ok: false, error: '无法连接 Rust 后端', cause: 'connect-failed' };
+	}
+	const closeConn = function() {
+		try { conn.close(); } catch (e) { /* 已关闭 */ }
+	};
+
+	let sent = 0;
+	const plen = length(payload);
+	while (sent < plen) {
+		const left = deadline - monoMs();
+		if (left <= 0) {
+			closeConn();
+			return { ok: false, error: '发送 RPC 请求超时', cause: 'send-timeout' };
+		}
+		const pr = pollSocket(conn, socket.POLLOUT, left < 2000 ? left : 2000);
+		if (!pr.ok) {
+			closeConn();
+			return { ok: false, error: '发送通道 poll 异常: ' + pr.error, cause: 'poll-error' };
+		}
+		if (length(pr.ready) == 0)
+			continue;
+		let n = null;
+		let sendErr = '';
+		try { n = conn.send(substr(payload, sent), socket.MSG_NOSIGNAL); } catch (e) { sendErr = '' + e; }
+		if (n == null || n <= 0) {
+			let ecode = 0;
+			try { ecode = socket.error(true); } catch (e) {}
+			if (ecode == 4)
+				continue; // send 被 EINTR 打断且未发出字节，安全重试
+			closeConn();
+			return { ok: false, error: '发送 RPC 请求失败' + (sendErr != '' ? ': ' + sendErr : ''), cause: 'send-failed' };
+		}
+		sent += n;
+	}
+
+	let out = '';
+	while (true) {
+		const left = deadline - monoMs();
+		if (left <= 0) {
+			closeConn();
+			noteAtTimeout();
+			return {
+				ok: false,
+				error: 'Rust 后端应答超时（超过 ' + budgetSec + 's 未返回）：模组可能正在执行长命令，请稍后重试',
+				cause: 'timeout'
+			};
+		}
+		const pr = pollSocket(conn, socket.POLLIN | socket.POLLHUP | socket.POLLERR, left);
+		if (!pr.ok) {
+			closeConn();
+			return { ok: false, error: '接收通道 poll 异常: ' + pr.error, cause: 'poll-error' };
+		}
+		if (length(pr.ready) == 0)
+			continue; // 单次 poll 空转，回到循环顶部按总 deadline 判定是否真超时
+		let chunk = null;
+		try { chunk = conn.recv(65536); } catch (e) { chunk = null; }
+		if (chunk == null) {
+			let ecode = 0;
+			try { ecode = socket.error(true); } catch (e) {}
+			if (ecode == 4)
+				continue;
+			closeConn();
+			noteAtTimeout();
+			return { ok: false, error: '读取 Rust 后端响应失败', cause: 'recv-failed' };
+		}
+		if (length(chunk) == 0)
+			break;
+		out += chunk;
+		if (length(out) > 4194304) {
+			closeConn();
+			return { ok: false, error: 'Rust 后端响应超过 4 MiB 上限', cause: 'too-large' };
+		}
+		if (index(out, '\n') >= 0)
+			break;
+	}
+	closeConn();
+
+	if (length(out) == 0) {
+		/* 服务端可能因 MAX_CONNS 满载未读请求直接关闭；只有非满载类持续空回复
+		 * 才计入熔断计数（连续 3 次才触发 6s 冷却），普通错误如实透传。 */
+		noteAtTimeout();
+		return { ok: false, error: 'Rust 后端提前关闭连接（未返回数据）', cause: 'empty-reply' };
+	}
+	const nl = index(out, '\n');
+	const s = nl >= 0 ? substr(out, 0, nl) : out;
+	/* 拿到任意一行完整 JSON 应答即证明后端未卡死，立即清零失败计数 */
 	clearBackendDown();
-	const s = '' + line;
 	if (substr(s, 0, 1) != '{') {
 		return { ok: false, error: 'Rust 后端应答异常: ' + substr(s, 0, 160), cause: 'bad-reply' };
 	}
@@ -423,7 +493,7 @@ function s(v) {
  * （例如 hangup 后状态页仍显示已连接、锁频后信号页仍是旧值）。 */
 function clear_read_caches() {
 	const keys = ['status', 'info', 'signal', 'pdp', 'net', 'ports.np', 'ports.p',
-		'cell', 'lock', 'rat', 'imei', 'sshfwd'];
+		'cell', 'lock', 'rat', 'imei', 'sshfwd', 'sms.list', 'sms.capacity'];
 	for (let i = 0; i < length(keys); i++) {
 		try { fs.unlink(CACHE_DIR + '/fm350.cache.' + keys[i]); } catch (e) { /* 不存在即忽略 */ }
 	}
@@ -444,12 +514,11 @@ function sms_dispatch(req, readOnly) {
 	let action = (a.action != null) ? s(a.action) : '';
 	if (action == '')
 		return { ok: false, error: '缺少 action' };
-	let readKnown = ['list', 'capacity', 'get_smsc', 'session_open', 'session_renew',
-		'session_release', 'store_stats', 'store_read'];
+	let readKnown = ['list', 'capacity', 'get_smsc', 'storage',
+		'store_stats', 'store_read'];
 	let known = ['list', 'send', 'delete', 'capacity', 'get_smsc',
 		'set_smsc', 'session_open', 'session_renew', 'session_release',
-		'store_stats', 'store_read', 'store_drop'];
-	let memW = (a.mem != null && s(a.mem) != '');
+		'store_stats', 'store_read', 'store_drop', 'storage'];
 	if (readOnly) {
 		if (index(readKnown, action) < 0)
 			return { ok: false, error: '只读方法不支持该短信动作: ' + action };
@@ -477,10 +546,13 @@ function sms_dispatch(req, readOnly) {
 		params.items = a.items;
 	if (type(a.indices) == 'array')
 		params.indices = a.indices;
-	let isWrite = (action == 'send' || action == 'delete' || action == 'set_smsc'
-		|| action == 'store_drop' || (action == 'storage' && memW));
-	let to = isWrite ? TMO_WRITE : TMO_READ;
-	let r = rpc_cached('sms', params, to, null, true);
+	let isWrite = (action == 'send' || action == 'delete' || action == 'set_smsc');
+	let isAtRead = (action == 'list' || action == 'capacity'
+		|| action == 'get_smsc' || action == 'storage');
+	let to = isWrite ? TMO_WRITE : (isAtRead ? TMO_SMS_READ : TMO_READ);
+	let cacheKey = (action == 'list') ? 'sms.list'
+		: ((action == 'capacity' || action == 'storage') ? 'sms.capacity' : null);
+	let r = rpc_cached('sms', params, to, cacheKey, true);
 	if (r.ok && isWrite)
 		clear_read_caches();
 	return r;

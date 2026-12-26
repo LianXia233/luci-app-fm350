@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require fm350/theme';
+'require fm350/icons as FmIcons';
 /* global L, AtTheme */
 /**
  * fm350/tabmenu.js —— LuCI Tab 菜单增强（SVG 图标 + 滚动位置保持）
@@ -154,32 +155,23 @@ var AtTabmenu = (function () {
 	}
 
 	// 生成图标包裹层：span.at-tabmenu-icon > svg
+	function resolveTabIconName(key) {
+		var k = String(key || '').replace(/^fm350-/, '');
+		var direct = {
+			status: 'status', dial: 'dial', network: 'network', sms: 'sms', at: 'at', settings: 'settings',
+			terminal: 'at', config: 'settings', 'modem-settings': 'settings', 'sms-settings': 'sms',
+			scan: 'radar', schedule: 'clock', upgrade: 'refresh', logs: 'archive'
+		};
+		if (direct[k]) return direct[k];
+		if (direct[key]) return direct[key];
+		return 'network';
+	}
+
 	function buildIconEl(key) {
-		var parts = TAB_ICONS[key] || TAB_ICONS._fallback;
-		var svg = svgEl('svg', {
-			viewBox: '0 0 24 24',
-			width: 16,
-			height: 16,
-			fill: 'none',
-			stroke: 'currentColor',
-			'stroke-width': 1.8,
-			'stroke-linecap': 'round',
-			'stroke-linejoin': 'round',
-			'aria-hidden': 'true',
-			focusable: 'false'
-		});
-		for (var i = 0; i < parts.length; i++) {
-			var p = parts[i];
-			var el = svgEl(p.tag, {});
-			for (var k in p) {
-				if (k !== 'tag') el.setAttribute(k, String(p[k]));
-			}
-			svg.appendChild(el);
-		}
 		var wrap = document.createElement('span');
 		wrap.className = 'at-tabmenu-icon';
 		wrap.setAttribute('aria-hidden', 'true');
-		wrap.appendChild(svg);
+		wrap.appendChild(FmIcons.icon(resolveTabIconName(key), { size: 19 }));
 		return wrap;
 	}
 	api.buildIconEl = buildIconEl;
@@ -371,15 +363,56 @@ var AtTabmenu = (function () {
 	/* ================= 增强主流程 ================= */
 
 	var currentItem = null;
+	var lastActiveHref = null;
+	var lastVtActiveHref = null;
 	var pollStarted = false;
 	var eventsBound = false;
 
+	function centerInUl(item, ul) {
+		var ir = item.getBoundingClientRect();
+		var ur = ul.getBoundingClientRect();
+		if (!ur.width || ul.scrollWidth <= ul.clientWidth + 2) return;
+		var delta = (ir.left + ir.width / 2) - (ur.left + ur.width / 2);
+		ul.scrollLeft = clampScrollLeft(ul.scrollLeft, delta, Math.max(0, ul.scrollWidth - ul.clientWidth));
+	}
+
+	/* Vantage 等主题的内联同级页签：ul.vt-nav-tabs > li[data-route] > .vt-nav-row > a.vt-nav-page */
+	/* Vantage 顶栏可见页签：<nav id="vt-tabs"><div class="vt-pagetabs"><a class="vt-tab">
+	 * （ul.vt-nav-tabs 全部属于侧栏折叠树且 display:none，不要往隐藏节点里塞图标）。 */
+	function enhanceVantage() {
+		if (!/(^|\/)admin\/modem\/fm350(\/|$)/.test(location.pathname || '')) return false;
+		var bars = document.querySelectorAll('.vt-pagetabs');
+		var matched = false;
+		for (var i = 0; i < bars.length; i++) {
+			var bar = bars[i];
+			var links = bar.querySelectorAll('a.vt-tab[href*="/admin/modem/fm350/"], a.vt-tab[href*="admin/modem/fm350/"]');
+			if (!links.length) continue;
+			matched = true;
+			bar.classList.add('fm350-vt-pagetabs');
+			var activeLink = null;
+			for (var j = 0; j < links.length; j++) {
+				var a = links[j];
+				var key = (a.getAttribute('href') || '').split('/').pop().split('?')[0] || 'status';
+				if (!a.querySelector('.at-tabmenu-icon')) {
+					a.insertBefore(buildIconEl(key), a.firstChild);
+				}
+				if (a.getAttribute('aria-current') === 'page') activeLink = a;
+			}
+			if (activeLink && activeLink.getAttribute('href') !== lastVtActiveHref) {
+				lastVtActiveHref = activeLink.getAttribute('href');
+				centerInUl(activeLink, bar);
+			}
+		}
+		return matched;
+	}
+
 	function enhance() {
+		var vMatched = enhanceVantage();
 		var container = findTabContainer();
-		if (!container) return false;
+		if (!container) return vMatched;
 
 		var items = container.querySelectorAll('li[class*="tabmenu-item-"]');
-		if (!items.length) return false;
+		if (!items.length) return vMatched;
 
 		var activeLi = null;
 		for (var i = 0; i < items.length; i++) {
@@ -393,10 +426,30 @@ var AtTabmenu = (function () {
 		}
 
 		currentItem = activeLi;
-		if (activeLi) applyScroll(activeLi);
+		if (activeLi) {
+			var href = activeLi.textContent + ':' + (location.pathname || '');
+			if (href !== lastActiveHref) {
+				lastActiveHref = href;
+				applyScroll(activeLi);
+			}
+		}
 		return true;
 	}
 	api.enhance = enhance;
+
+	var menuWatchBound = false;
+	function bindMenuMutationWatch() {
+		if (menuWatchBound || typeof MutationObserver !== 'function' || !document.body) return;
+		menuWatchBound = true;
+		var timer = null;
+		try {
+			var mo = new MutationObserver(function() {
+				if (timer) clearTimeout(timer);
+				timer = setTimeout(function() { timer = null; enhance(); }, 160);
+			});
+			mo.observe(document.body, { childList: true, subtree: true });
+		} catch (e) { /* 降级为单次增强 */ }
+	}
 
 	function bindEvents() {
 		if (eventsBound) return;
@@ -454,7 +507,7 @@ var AtTabmenu = (function () {
 		if (typeof MutationObserver === 'function' && document.body) {
 			try {
 				var mo = new MutationObserver(function () {
-					if (enhance()) { mo.disconnect(); bindEvents(); }
+					if (enhance()) { mo.disconnect(); bindEvents(); bindMenuMutationWatch(); }
 				});
 				mo.observe(document.body, { childList: true, subtree: true });
 			} catch (e) { /* 老引擎降级为纯轮询 */ }

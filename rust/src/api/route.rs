@@ -603,15 +603,15 @@ fn sms_action(at: &AtHandle, cfg: &Config, payload: &Json, q: &HashMap<String, S
             if let Some(e) = modem_absent(cfg) {
                 return err(&e);
             }
-            match crate::sms::list(at, cfg) {
-                Ok(v) => {
+            match crate::sms::list_with_storage(at, cfg) {
+                Ok((v, st, raw_lines)) => {
                     let entries: Vec<Json> = v.iter().map(sms_entry).collect();
-                    let storage = crate::sms::storage(at, cfg)
+                    let storage = st
                         .map(|s| serde_json::json!({ "used": s.used, "total": s.total }))
                         .unwrap_or(Json::Null);
                     ok(serde_json::json!({
                         "entries": entries,
-                        "totalLines": entries.len(),
+                        "totalLines": raw_lines,
                         "storage": storage,
                     }))
                 }
@@ -727,7 +727,12 @@ fn sms_action(at: &AtHandle, cfg: &Config, payload: &Json, q: &HashMap<String, S
                 .min(SMS_SESSION_MAX_TTL);
             if action == "session_open" {
                 let id = crate::sms_mode::open(ttl);
-                ok(serde_json::json!({ "sessionId": id, "ttlMs": ttl.as_millis() as u64 }))
+                ok(serde_json::json!({
+                    "sessionId": id,
+                    "session_id": id,
+                    "ttlMs": ttl.as_millis() as u64,
+                    "renewed": true,
+                }))
             } else {
                 let id = payload
                     .get("session_id")
@@ -735,7 +740,12 @@ fn sms_action(at: &AtHandle, cfg: &Config, payload: &Json, q: &HashMap<String, S
                     .or_else(|| payload.get("sessionId").and_then(|v| v.as_u64()))
                     .unwrap_or(0);
                 if crate::sms_mode::renew(id, ttl) {
-                    ok(serde_json::json!({ "sessionId": id, "ttlMs": ttl.as_millis() as u64 }))
+                    ok(serde_json::json!({
+                        "sessionId": id,
+                        "session_id": id,
+                        "ttlMs": ttl.as_millis() as u64,
+                        "renewed": true,
+                    }))
                 } else {
                     err("会话不存在或已过期")
                 }

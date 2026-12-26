@@ -19,7 +19,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-fm350
 PKG_VERSION:=1.2.0
-PKG_RELEASE:=38
+PKG_RELEASE:=39
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=LianXia233
 PKG_BUILD_PARALLEL:=1
@@ -69,7 +69,7 @@ define Package/$(PKG_NAME)
   SUBMENU:=3. Applications
   TITLE:=Fibocom FM350-GL 5G 模组管理（Rust 后端 fm350d）
   URL:=https://github.com/LianXia233/luci-app-fm350
-  DEPENDS:=+luci-base +rpcd-mod-ucode +kmod-usb-net-rndis +kmod-usb-serial-option
+  DEPENDS:=+luci-base +rpcd-mod-ucode +ucode-mod-socket +kmod-usb-net-rndis +kmod-usb-serial-option
 endef
 
 define Package/$(PKG_NAME)/description

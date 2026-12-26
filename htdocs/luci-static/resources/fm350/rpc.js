@@ -134,6 +134,8 @@ function formatFlow(bytes) {
 	return Math.round(b) + ' B';
 }
 
+var pendingSmsReads = Object.create(null);
+
 var ATClient = (function () {
 	var api = {};
 
@@ -274,14 +276,27 @@ var ATClient = (function () {
 		var argv = [action, params.destination, params.message, params.smsc,
 			params.mem, params.indices, params.session_id, params.ttl_ms,
 			params.dedup_key, params.enable, params.number, params.items, params.all];
+		/* 会话租约（session_open/renew/release）会抑制全局后台预热，属于共享状态
+		 * 变更，只能走写方法；只读 ACL 调用失败时页面已有降级（仍可读短信列表）。 */
 		var readOnly = (action === 'list' || action === 'capacity'
-			|| action === 'get_smsc' || action === 'session_open'
-			|| action === 'session_renew' || action === 'session_release'
+			|| action === 'get_smsc' || action === 'storage'
 			|| action === 'store_stats' || action === 'store_read');
 		var call = readOnly ? rpcSmsRead : rpcSms;
-		return withTimeout(Promise.resolve(call.apply(null, argv)), budget, '请求超时')
+		/* 合并相同参数的并发只读请求，避免连点/多组件同时刷新触发多路 CMGL=4。 */
+		var dedupeKey = readOnly
+			? (action + '|' + (params.number || ''))
+			: null;
+		if (dedupeKey && pendingSmsReads[dedupeKey])
+			return pendingSmsReads[dedupeKey];
+		var p = withTimeout(Promise.resolve(call.apply(null, argv)), budget, '请求超时')
 			.then(unwrapEnvelope)
 			.catch(function (err) { return ubusError(err); });
+		if (dedupeKey) {
+			var clear = function () { delete pendingSmsReads[dedupeKey]; };
+			p.then(clear, clear);
+			pendingSmsReads[dedupeKey] = p;
+		}
+		return p;
 	};
 
 	/* 透传 AT（ui.js 的通用命令助手用；短信页不直接走这里）。 */

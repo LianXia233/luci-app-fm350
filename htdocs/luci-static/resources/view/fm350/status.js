@@ -2,6 +2,7 @@
 'require view';
 'require ui';
 'require fm350.api as api';
+'require fm350.icons as FmIcons';
 
 /*
  * luci-app-fm350 —— 状态总览
@@ -161,15 +162,23 @@ function dot(on) {
 }
 
 function signalBars(level) {
-	var out = [];
+	var lvl = Math.max(0, Math.min(5, parseInt(level, 10) || 0));
+	var uid = 'fmsig' + Math.random().toString(36).slice(2, 8);
+	var rects = [];
 	for (var i = 0; i < 5; i++) {
-		var active = i < level;
-		out.push(E('span', {
-			'class': 'fm350-bar' + (active ? ' fm350-bar-on fm350-bar-lvl-' + level : ''),
-			'style': 'height: ' + (25 + i * 18) + '%'
-		}));
+		var h = 14 + i * 6.5;
+		rects.push('<rect x="' + (5 + i * 10.5).toFixed(1) + '" y="' + (36 - h).toFixed(1) + '" width="7.4" height="' + h + '" rx="2" fill="'
+			+ (i < lvl ? 'url(#' + uid + ')' : 'rgba(148,163,184,0.26)') + '"/>');
 	}
-	return E('div', { 'class': 'fm350-bars-wrap' }, out);
+	var waveCol = lvl > 0 ? '#0ea5e9' : '#94a3b8';
+	var span = E('span', { 'class': 'fm350-signal-meter', 'role': 'img', 'aria-label': _('信号强度 ') + lvl + '/5' });
+	span.innerHTML = '<svg viewBox="0 0 64 44" width="64" height="44" aria-hidden="true">'
+		+ '<defs><linearGradient id="' + uid + '" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#2563eb"/><stop offset="100%" stop-color="#0ea5e9"/></linearGradient></defs>'
+		+ rects.join('')
+		+ '<path class="fm-sig-wave" d="M4 13a12 12 0 0 1 11 0" fill="none" stroke="' + waveCol + '" stroke-width="2.2" stroke-linecap="round"/>'
+		+ '<path class="fm-sig-wave" d="M6.8 17a7 7 0 0 1 5.6 0" fill="none" stroke="' + waveCol + '" stroke-width="2.2" stroke-linecap="round"/>'
+		+ '</svg>';
+	return span;
 }
 
 function tag(text, kind) {
@@ -178,8 +187,13 @@ function tag(text, kind) {
 }
 
 function card(title, valueNode, subText, iconType) {
+	var hdrIcon = null;
+	if (iconType) {
+		try { hdrIcon = FmIcons.icon(iconType, { size: 20 }); } catch (e) { hdrIcon = null; }
+		if (!hdrIcon && SVG_ICONS[iconType]) hdrIcon = SVG_ICONS[iconType]();
+	}
 	var headerNodes = [
-		iconType && SVG_ICONS[iconType] ? E('div', { 'class': 'fm350-card-icon-box' }, SVG_ICONS[iconType]()) : '',
+		hdrIcon ? E('div', { 'class': 'fm350-card-icon-box' }, hdrIcon) : '',
 		E('span', { 'class': 'fm350-card-title' }, title)
 	];
 	return E('div', { 'class': 'fm350-glass-card' }, [
@@ -789,7 +803,7 @@ return view.extend({
 			E('div', { 'class': 'fm350-hero-action' }, [
 				E('button', {
 					'class': 'fm350-refresh-btn',
-					'click': ui.createHandlerFn(self, function(ev) { ev.preventDefault(); location.reload(); })
+					'click': ui.createHandlerFn(self, function(ev) { ev.preventDefault(); doRefresh(ev.currentTarget); })
 				}, [
 					SVG_ICONS.refresh(),
 					_('刷新数据')
@@ -870,19 +884,19 @@ return view.extend({
 				joinParts([
 					sig.rssi_dbm != null ? 'RSSI ' + sig.rssi_dbm + ' dBm' : '',
 					'CSQ ' + v(sig.csq)
-				])),
+				]), 'signal'),
 
 			card(_('信号质量 (RSRQ)'),
 				[ v(sig.rsrq != null ? fmt1(sig.rsrq) + ' dB' : null, _('未知')),
 				  sig.rsrq_grade ? tag(sig.rsrq_grade, rsrqKind(sig.rsrq)) : '' ],
-				_('优 ≥ -10 dB，良 ≥ -15 dB，中 ≥ -19.5 dB')),
+				_('优 ≥ -10 dB，良 ≥ -15 dB，中 ≥ -19.5 dB'), 'band'),
 
 			card(_('信噪比 (SINR)'),
 				v(sig.sinr != null ? fmt1(sig.sinr) + ' dB' : null, _('未知')),
 				joinParts([
 					gText ? _('等级 ') + gText : '',
 					_('优 ≥ 20 dB，良 ≥ 13 dB')
-				])),
+				]), 'zap'),
 
 			card(_('服务小区'),
 				sig.pci ? 'PCI ' + sig.pci : _('未知'),
@@ -890,7 +904,7 @@ return view.extend({
 					sig.arfcn ? 'ARFCN ' + sig.arfcn : '',
 					sig.lac ? 'TAC ' + sig.lac : '',
 					sig.cid ? 'CID ' + sig.cid : ''
-				])),
+				]), 'target'),
 
 			card(_('模组温度'),
 				temp ? v(temp.modem != null ? fmt1(temp.modem) + ' ℃'
@@ -905,7 +919,7 @@ return view.extend({
 
 		/* ---------------- 二、连接与接口 ---------------- */
 		nodes.push(E('div', { 'class': 'fm350-section-title' }, [ SVG_ICONS.chip(), _('连接与接口') ]));
-		nodes.push(E('div', { 'class': 'fm350-grid' }, [
+		nodes.push(E('div', { 'class': 'fm350-grid fm350-grid-conn' }, [
 			card(_('模组型号'),
 				v(info.model, _('未知')),
 				joinParts([ info.manufacturer, info.firmware ]),
@@ -913,15 +927,15 @@ return view.extend({
 
 			card(_('AT 通道'),
 				[ dot(st && st.at_ready), v(st && st.at_ready ? _('就绪') : _('不可用')) ],
-				v(st ? st.at_port : '', '')),
+				v(st ? st.at_port : '', ''), 'usb'),
 
 			card(_('PDP 上下文'),
 				[ dot(pdpActive), pdpStatus ],
-				_('APN ') + v(pdp.apn) + ' · ' + v(pdp.pdp_type, '')),
+				_('APN ') + v(pdp.apn) + ' · ' + v(pdp.pdp_type, ''), 'network'),
 
 			card(_('IPv4 地址'), v(pdpActive ? pdp.ipv4 : null, pdpActive ? _('未分配') : _('未连接')),
-				pdpActive ? v(pdp.ipv6, '') : '', 'ethernet'),
-			card(_('DNS 服务器'), (pdpActive && pdp.dns && pdp.dns.length) ? pdp.dns.join(', ') : '-', _('来自模组 PDP 状态'))
+				pdpActive && pdp.ipv6 ? _('IPv6：') + pdp.ipv6 : _('IPv6 未分配'), 'ethernet'),
+			card(_('DNS 服务器'), (pdpActive && pdp.dns && pdp.dns.length) ? pdp.dns.join(', ') : '-', _('来自模组 PDP 状态'), 'network')
 		]));
 
 		/* ---------------- 三、信号细节 ---------------- */
@@ -1131,20 +1145,38 @@ return view.extend({
 		}
 
 		var host = E('div', { 'class': 'fm350-dashboard-host' });
+		var refreshSeq = 0;
+		var refreshing = false;
+		function doRefresh(manualBtn) {
+			if (refreshing) return;
+			refreshing = true;
+			var seq = ++refreshSeq;
+			if (manualBtn && manualBtn.classList) manualBtn.classList.add('is-refreshing');
+			Promise.all([ api.status(), api.net() ]).then(function(data) {
+				if (seq !== refreshSeq || !host.isConnected) return;
+				while (host.firstChild) host.removeChild(host.firstChild);
+				host.appendChild(build(data, false));
+			}).catch(function(e) {
+				if (seq !== refreshSeq || !host.isConnected) return;
+				var hint = host.querySelector('.fm350-loading-hint');
+				if (hint) hint.textContent = _('读取实时数据失败：') + e;
+			})['finally'](function() {
+				refreshing = false;
+				if (manualBtn && manualBtn.classList) manualBtn.classList.remove('is-refreshing');
+			});
+		}
 
-		/* 1) 先出骨架：界面立刻可见，不再是数秒白屏 */
+		/* 1) 先出骨架：界面立刻可见；数据到达后原地软刷新，不整页 reload */
 		host.appendChild(build(null, true));
+		doRefresh(null);
 
-		/* 2) 并发取数，到达后在同一容器内原地重绘（不整页刷新） */
-		Promise.all([ api.status(), api.net() ]).then(function(data) {
-			host.removeChild(host.firstChild);
-			host.appendChild(build(data, false));
-		}).catch(function(e) {
-			var hint = host.querySelector('.fm350-loading-hint');
-			if (hint)
-				hint.textContent = _('读取实时数据失败：') + e;
-		});
+		/* 2) 20s 低频自动软刷新：页面隐藏时暂停，视图卸载后自清理 */
+		var autoTimer = setInterval(function() {
+			if (!host.isConnected) { clearInterval(autoTimer); return; }
+			if (document.visibilityState === 'visible') doRefresh(null);
+		}, 20000);
 
+		FmIcons.ensureCss();
 		return host;
 	}
 });

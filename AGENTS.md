@@ -10,7 +10,7 @@
 - **产品形态**：适用于 Fibocom FM350-GL 5G 模组的 LuCI JS 前端 + Rust 静态二进制后端 `fm350d`（同时提供 CLI）。无 Lua/Python 后端；前端直连 LuCI/ubus。
 - **主要目录**：
   - `htdocs/luci-static/resources/view/fm350/`：6 个页面 `status.js`、`dial.js`、`network.js`、`sms.js`、`at.js`、`settings.js`。
-  - `htdocs/luci-static/resources/fm350/`：公共模块 `api.js`（RPC 封装、样式注入、小提示增强）、`compat.js`（LuCI 兼容垫片、移动端视口、缓存版本）、`rpc.js`（短信 AtWs 适配）、`parse.js`、`theme.js`、`ui.js`、`mt5700.js`、`tabmenu.js`；样式 `mt5700.css`、`global.css`、`at.css`、`css/{fm350,dialog,mobile,sms,vantage-compat}.css`；以及 `bg/*.webp`、头像、`mascot.png` 等静态资源。
+  - `htdocs/luci-static/resources/fm350/`：公共模块 `api.js`（RPC 封装、样式注入、小提示增强）、`compat.js`（LuCI 兼容垫片、移动端视口与 `fm350-app-page` 作用域、缓存版本）、`rpc.js`（短信 AtWs 适配）、`parse.js`、`theme.js`、`ui.js`、`mt5700.js`、`tabmenu.js`、`icons.js`（全插件统一自绘动态 SVG 图标库）；样式 `mt5700.css`、`global.css`、`at.css`、`css/{fm350,dialog,mobile,sms,vantage-compat,unified}.css`（`unified.css` 仅在 `body.fm350-app-page` 下生效，负责统一收口、`unified.css` 与 `icons.js` 的 `UNIFIED_CSS_VERSION` 需与包版本同步）；以及 `bg/` 下纹理背景等静态资源（不使用外部角色立绘/头像图片）。
   - `root/`：`etc/config/fm350`（UCI 默认配置）、`etc/init.d/fm350d`（procd 服务）、`etc/uci-defaults/99-fm350-network`（首次安装预置 `network.fm350` / `fm350v6` 骨架并设 `auto=1`）、`usr/share/luci/menu.d/luci-app-fm350.json`、`usr/share/rpcd/acl.d/luci-app-fm350.json`、`usr/share/rpcd/ucode/fm350.uc`。
   - `rust/`：单 crate `fm350d`（lib + 薄 bin）。模块包括 `at/`（端口探测、独占 worker、优先级队列、AT 解析/URC/守卫）、`api/`（HTTP 路由、预算）、`rpc/`（本地 newline-JSON RPC）、`daemon/`（拨号、IPv6、数据/公网守卫、端口看护、热插拔、SSH 转发）、`modem/`、`net/`（接口、DNS、网关、v6、自愈）、`nettime.rs`、`sms/`、`imei.rs`、`config.rs`、`state_cache.rs`、`async_runtime.rs`、`rt/`、`cli.rs`。
   - `scripts/`：`build-release.sh`（双格式发布构建）、`clean-release-assets.sh`、`test_network.js`（前端解析回归）及若干实机诊断/部署脚本。

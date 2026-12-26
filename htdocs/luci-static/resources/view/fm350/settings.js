@@ -8,6 +8,7 @@
 'require uci';
 'require ui';
 'require fm350.api as api';
+'require fm350.icons as FmIcons';
 
 /* IMEI Luhn 校验位验证（算法与后端 imei::luhn_ok 一致）。
    仅作客户端提示，不阻断提交——部分厂商 IMEI 不严格符合 Luhn。 */
@@ -1205,6 +1206,7 @@ return view.extend({
 	},
 
 	render: function(data) {
+		FmIcons.ensureCss();
 		api.injectCss();
 		injectFrostedGlassTheme();
 		api.injectMobileCss();
@@ -1949,6 +1951,13 @@ return view.extend({
 
 		/* 渲染整体容器并前置插入 Hero 看板与动效增强 */
 		return m.render().then(function(mapNode) {
+			/* 去掉外部裸 map H2（Hero 已是主标题）；原生折叠提示框 .fm350-hint-wrap 保持原组件交互 */
+			(function() {
+				var kids = mapNode.children;
+				for (var k = 0; k < kids.length; k++) {
+					if (kids[k].tagName === 'H2') kids[k].classList.add('fm350-map-native-head');
+				}
+			})();
 			var sections = mapNode.querySelectorAll('.cbi-section');
 
 			// 按标题文本定位 section，不使用硬编码索引：新增或调整 section 会让
@@ -2052,10 +2061,10 @@ return view.extend({
 
 			var heroBanner = E('div', { 'class': 'fm350-serv-hero' }, [
 				E('div', { 'class': 'fm350-hero-left' }, [
-					E('div', { 'class': 'fm350-hero-avatar' }, [ SVG_ICONS.cogs() ]),
+					E('div', { 'class': 'fm350-hero-avatar' }, [ FmIcons.icon('settings', { size: 26 }) ]),
 					E('div', { 'class': 'fm350-hero-meta' }, [
 						E('h3', {}, [
-							_('FM350D 守护进程'),
+							_('FM350 服务设置'),
 							isDaemonActive
 								? E('span', { 'class': 'fm350-status-pill' }, [
 									E('span', { 'class': 'fm350-dot-pulse' }),
@@ -2067,7 +2076,7 @@ return view.extend({
 								  ])
 						]),
 						E('p', {}, [
-							E('span', {}, _('巡检周期：') + (uci.get('fm350', 'main', 'poll_interval') || '30') + _(' 秒')),
+							E('span', {}, _('守护进程 fm350d · 巡检 ') + (uci.get('fm350', 'main', 'poll_interval') || '30') + _('s')),
 							E('span', { 'style': 'opacity:0.5;' }, '•'),
 							E('span', {}, _('V6 轮询：') + (uci.get('fm350', 'main', 'v6_poll_interval') || '300') + _(' 秒')),
 							E('span', { 'style': 'opacity:0.5;' }, '•'),

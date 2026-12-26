@@ -2,6 +2,7 @@
 'require view';
 'require ui';
 'require fm350.api as api';
+'require fm350.icons as FmIcons';
 
 /* 常用指令分组与快捷入口（均为只读或安全查询操作） */
 var PRESET_GROUPS = [
@@ -621,6 +622,7 @@ return view.extend({
 	},
 
 	render: function() {
+		FmIcons.ensureCss();
 		api.injectCss();
 		injectFrostedGlassTheme();
 		api.injectMobileCss();
@@ -634,7 +636,7 @@ return view.extend({
 		/* ---------------- 一、Hero 状态顶栏 ---------------- */
 		var heroBanner = E('div', { 'class': 'fm350-at-hero' }, [
 			E('div', { 'class': 'fm350-hero-left' }, [
-				E('div', { 'class': 'fm350-hero-avatar' }, [ SVG_ICONS.terminal() ]),
+				E('div', { 'class': 'fm350-hero-avatar' }, [ FmIcons.icon('at', { size: 26 }) ]),
 				E('div', { 'class': 'fm350-hero-meta' }, [
 					E('h2', {}, [ _('AT 交互终端'), E('span', { 'style': 'font-size:0.8rem; font-weight:600; color:#64748b;' }, 'Serial CLI') ]),
 					E('p', {}, _('经由 fm350d 守护进程与独占 AT 串口交互 · 支持方向键历史翻阅'))
@@ -703,7 +705,7 @@ return view.extend({
 				pristine = true;
 				append(_('控制台屏幕已清空。等待输入指令…'), 'wait');
 			}
-		}, [ SVG_ICONS.clear(), _('清屏') ]);
+		}, [ FmIcons.icon('trash', { size: 15 }), _('清屏') ]);
 
 		var btnCopy = E('button', {
 			'class': 'fm350-term-act-btn',
@@ -718,7 +720,7 @@ return view.extend({
 					ui.addNotification(null, E('p', _('浏览器限制，未能直接访问剪贴板')), 'warning');
 				}
 			}
-		}, [ SVG_ICONS.copy(), _('复制回显') ]);
+		}, [ FmIcons.icon('copy', { size: 15 }), _('复制回显') ]);
 
 		var termCard = E('div', { 'class': 'fm350-terminal-card' }, [
 			E('div', { 'class': 'fm350-terminal-header' }, [
@@ -750,7 +752,7 @@ return view.extend({
 				ev.preventDefault();
 				run(input.value.trim());
 			}
-		}, [ SVG_ICONS.play(), _('下发执行 (Enter)') ]);
+		}, [ FmIcons.icon('send', { size: 15 }), _('下发执行 (Enter)') ]);
 
 		function run(cmd) {
 			if (!cmd) return;
@@ -824,7 +826,7 @@ return view.extend({
 						run(item.cmd);
 					}
 				}, [
-					E('span', {}, [ SVG_ICONS.bolt(), item.label ]),
+					E('span', { 'class': 'fm-with-icon' }, [ FmIcons.icon('zap', { size: 14 }), E('span', {}, item.label) ]),
 					E('code', {}, item.cmd)
 				]);
 			});
@@ -946,8 +948,17 @@ return view.extend({
 			}, [ E('span', {}, label) ]);
 		}
 
+		var sfTimers = [];
+		var sfSeq = 0;
+		function clearSfTimers() {
+			for (var i = 0; i < sfTimers.length; i++) clearTimeout(sfTimers[i]);
+			sfTimers = [];
+		}
 		function sfRefresh() {
+			if (!wrap.isConnected) { clearSfTimers(); return; }
+			var seq = ++sfSeq;
 			api.sshfwd().then(function(res) {
+				if (seq !== sfSeq || !wrap.isConnected) return;
 				drawSshfwd(res && res.ok ? (res.value || {}) : null,
 					res && res.ok ? '' : ((res && res.error) || _('后端无响应')));
 			});
@@ -1010,8 +1021,9 @@ return view.extend({
 				sfBtn(toggleLabel, sf.enabled ? '#dc2626' : '#16a34a', function() {
 					api.set('sshfwd_enable', toggleTo).then(function(res) {
 						api.notify(res, _('已保存，守护进程将在下一轮巡检（约 15 秒内）应用'));
-						setTimeout(sfRefresh, 8000);
-						setTimeout(sfRefresh, 20000);
+						clearSfTimers();
+						sfTimers.push(setTimeout(sfRefresh, 8000));
+						sfTimers.push(setTimeout(sfRefresh, 20000));
 					});
 				}),
 				sfBtn(_('刷新状态'), '#2563eb', sfRefresh)

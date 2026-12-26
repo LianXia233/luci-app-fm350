@@ -209,12 +209,10 @@ async fn handle_conn(stream: TcpStream, at: Arc<AtHandle>, cache: Arc<StateCache
 async fn handle(req: RpcRequest, at: Arc<AtHandle>, cache: Arc<StateCache>) -> Value {
     let cfg = crate::config::load_cached();
     let path = format!("/api/{}", req.method.trim().trim_matches('/'));
-    let method = if crate::api::budget::is_write_path(&path) {
-        Method::Post
-    } else {
-        Method::Get
-    };
-    let budget = crate::api::budget::for_request(&cfg, method, &path);
+    // 按真实动作区分读写：只读短信查询不触发全局状态缓存清空，也不套写预算。
+    let is_write = crate::api::budget::rpc_is_write(&path, &req.params);
+    let method = if is_write { Method::Post } else { Method::Get };
+    let budget = crate::api::budget::for_rpc(&cfg, method, &path, &req.params);
     let q = params_to_query(&req.params);
     let payload = req.params.clone();
 

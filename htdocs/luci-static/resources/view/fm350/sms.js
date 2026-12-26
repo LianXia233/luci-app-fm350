@@ -3,6 +3,7 @@
 'require fm350/parse';
 'require fm350/ui';
 'require fm350/mt5700';
+'require fm350/icons as FmIcons';
 /* global L, AtWs, Parse, Ui, Mt5700 */
 
 /* 短信中心专用样式层：在 mt5700.css / global.css / vantage-compat.css 之后注入，
@@ -84,22 +85,15 @@ var SMS_DELETE_CHUNK = 8;
  * 会话头像：收发双方各一张（与演示稿一致）。
  * 存在资源目录下随包安装，架构无关。
  */
-var SMS_AVATAR_RECV = '/luci-static/resources/fm350/avatar-recv.png';
-var SMS_AVATAR_SENT = '/luci-static/resources/fm350/avatar-sent.png';
-
 /* ================= DOM 小工具（模块级，供 render 内使用） ================= */
 
 function smsEl(tag, attrs, children) {
 	return E(tag, attrs || {}, children);
 }
 
-/* 头像：收到（对方）用粉色系，发出（本机）用薰衣草系 */
-function smsAvatar(isSent, sizeCls) {
-	return smsEl('img', {
-		'class': 'mt5700-sms-avatar ' + (sizeCls || 'mt5700-sms-avatar-sm'),
-		'src': isSent ? SMS_AVATAR_SENT : SMS_AVATAR_RECV,
-		'alt': ''
-	});
+/* 会话头像：纯自绘渐变 SVG（按号码哈希配色）+ 缓动轨道环，不使用动漫 PNG 头像 */
+function smsAvatar(isSent, sizeCls, seed) {
+	return FmIcons.avatar(isSent, 'mt5700-sms-avatar ' + (sizeCls || 'mt5700-sms-avatar-sm'), seed || 'sms');
 }
 
 /* 字节数人话化统一走 AtWs.formatFlow（rpc.js 单一来源），本页不再自留一份 */
@@ -109,6 +103,8 @@ return L.view.extend({
 		var self = this;
 		/* 页面级标记：短信专用 CSS 据此隐藏宿主的 CBI 操作条/浮动工具条，只留会话内操作。 */
 		document.body.classList.add('fm350-sms-page');
+		FmIcons.ensureCss();
+		setTimeout(function() { FmIcons.ensureCss(); }, 350);
 		var page = Mt5700.page('短信中心', '即时短信收发、会话列表、长短信拼接与本地归档', 'sms_center', '即时消息 · 会话管理');
 		page.classList.add('mt5700-sms-shell');
 		/*
@@ -161,7 +157,7 @@ return L.view.extend({
 
 		var storageEl = smsEl('span', { 'class': 'mt5700-sms-storage' }, '存储：—');
 		side.appendChild(smsEl('div', { 'class': 'mt5700-sms-side-head' }, [
-			smsEl('div', { 'class': 'mt5700-sms-mark' }, '✦'),
+			smsEl('div', { 'class': 'mt5700-sms-mark' }, [ FmIcons.icon('sms', { size: 20 }) ]),
 			smsEl('span', {}, '短信'),
 			storageEl
 		]));
@@ -183,9 +179,7 @@ return L.view.extend({
 			'class': 'mt5700-sms-search-icon',
 			'aria-hidden': 'true'
 		});
-		searchIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-			+ 'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
-			+ '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>';
+		searchIcon.innerHTML = FmIcons.svgMarkup('probe', { size: 17 });
 		side.appendChild(smsEl('div', { 'class': 'mt5700-sms-search' }, [
 			searchIcon,
 			searchInput
@@ -266,10 +260,10 @@ return L.view.extend({
 			'class': 'mt5700-sms-back',
 			title: '返回会话列表',
 			'aria-label': '返回会话列表'
-		}, '‹');
+		}, [ FmIcons.icon('back', { size: 20 }) ]);
 		backBtn.addEventListener('click', function () { showChat(false); });
 
-		var headAvatar = smsAvatar(false, 'mt5700-sms-avatar-md');
+		var headAvatar = smsAvatar(false, 'mt5700-sms-avatar-md', 'sms');
 		var chatTitle = smsEl('h2', {}, '短信对话');
 		var chatChannel = smsEl('span', { 'class': 'mt5700-sms-channel' }, [
 			smsEl('span', { 'class': 'mt5700-sms-dot online' }),
@@ -289,7 +283,7 @@ return L.view.extend({
 				channelStatus.textContent = '';
 				return;
 			}
-			var left = Math.max(0, Math.ceil((SMS_SESSION_TTL_MS - (Date.now() - lastRenewAt)) / 1000));
+			var left = Math.max(0, Math.ceil((SMS_SESSION_TTL_MS - (performance.now() - lastRenewAt)) / 1000));
 			channelStatus.textContent = '优先模式生效中 · 后台暂停（剩余 ' + left + 's）';
 		}
 
@@ -498,30 +492,27 @@ return L.view.extend({
 		}
 
 		/* 会话列表右上角的时刻：只要 HH:MM */
-		function shortTime(t) {
-			if (!t) {
-				return '';
+		function timeLabels(t) {
+			var str = String(t || '');
+			var pad = function (n) { return (String(n).length < 2 ? '0' : '') + n; };
+			var m = /(\d{2,4})[-\/](\d{1,2})[-\/](\d{1,2})[,\s]+(\d{1,2}):(\d{2})/.exec(str);
+			if (m) {
+				var y = m[1].length === 2 ? '20' + m[1] : m[1];
+				var datePart = y + '-' + pad(m[2]) + '-' + pad(m[3]);
+				return {
+					full: datePart + ' ' + pad(m[4]) + ':' + m[5],
+					short: pad(m[2]) + '-' + pad(m[3]) + ' ' + pad(m[4]) + ':' + m[5]
+				};
 			}
-			var part = String(t).split(',')[1] || String(t);
-			return String(part).slice(0, 5);
+			var hm = str.split(',')[1];
+			var short = hm ? hm.slice(0, 5) : str.slice(0, 12);
+			return { full: str.replace(',', ' ').slice(0, 19), short: short };
 		}
 
-		/* 空态插画：静态受控 SVG，不依赖外部图片；CSS 负责圆底与明暗主题。 */
+		/* 空态插画：		/* 空态插画：静态受控 SVG，不依赖外部图片；CSS 负责圆底与明暗主题。 */
 		function smsEmptyIcon(kind) {
 			var box = smsEl('span', { 'class': 'mt5700-sms-empty-icon', 'aria-hidden': 'true' });
-			var svg;
-			if (kind === 'search') {
-				svg = '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/>';
-			} else if (kind === 'inbox') {
-				svg = '<rect x="3.2" y="5.2" width="17.6" height="13.6" rx="3"/>'
-					+ '<path d="m4.5 7.2 7.5 5.8 7.5-5.8"/>';
-			} else {
-				svg = '<path d="M20.5 11.2a8 8 0 0 1-8.2 8 8.6 8.6 0 0 1-3.7-.8L4 20l1.1-4a7.8 7.8 0 0 1-1-3.8 8 8 0 0 1 8.2-8 8 8 0 0 1 8.2 7z"/>'
-					+ '<path d="M8.4 10.4h7.2M8.4 13.7h4.6"/>';
-			}
-			box.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-				+ 'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'
-				+ svg + '</svg>';
+			box.innerHTML = FmIcons.svgMarkup(kind === 'search' ? 'probe' : 'sms', { size: 30 });
 			return box;
 		}
 
@@ -558,7 +549,7 @@ return L.view.extend({
 					'class': 'mt5700-sms-conv'
 						+ (c.number === state.selectedContact ? ' active' : '')
 				});
-				item.appendChild(smsAvatar(false, 'mt5700-sms-avatar-lg'));
+				item.appendChild(smsAvatar(false, 'mt5700-sms-avatar-lg', c.number));
 
 				var copy = smsEl('span', { 'class': 'mt5700-sms-conv-copy' });
 				copy.appendChild(smsEl('span', { 'class': 'mt5700-sms-conv-name' },
@@ -567,8 +558,11 @@ return L.view.extend({
 					c.lastMessage || ''));
 				item.appendChild(copy);
 
-				item.appendChild(smsEl('time', { 'class': 'mt5700-sms-conv-time' },
-					shortTime(c.lastTime)));
+				var tl = timeLabels(c.lastTime);
+				item.appendChild(smsEl('time', { 'class': 'mt5700-sms-conv-time' }, [
+					smsEl('span', { 'class': 'fm-t-full' }, tl.full),
+					smsEl('span', { 'class': 'fm-t-short' }, tl.short)
+				]));
 
 				item.addEventListener('click', function () { selectContact(c.number); });
 				convList.appendChild(item);
@@ -596,9 +590,9 @@ return L.view.extend({
 			});
 			if (isSent) {
 				row.appendChild(bubble);
-				row.appendChild(smsAvatar(true, 'mt5700-sms-avatar-sm'));
+				row.appendChild(smsAvatar(true, 'mt5700-sms-avatar-sm', 'self'));
 			} else {
-				row.appendChild(smsAvatar(false, 'mt5700-sms-avatar-sm'));
+				row.appendChild(smsAvatar(false, 'mt5700-sms-avatar-sm', state.selectedContact));
 				row.appendChild(bubble);
 			}
 			return row;
@@ -789,6 +783,7 @@ return L.view.extend({
 			var hasTarget = !!state.selectedContact;
 			chat.classList.toggle('is-idle', !hasTarget);
 			chatTitle.textContent = hasTarget ? state.selectedContact : '短信对话';
+			headAvatar.innerHTML = FmIcons.avatarMarkup(false, hasTarget ? state.selectedContact : 'sms');
 			msgArea.innerHTML = '';
 			var msgs = currentMessages();
 			msgArea.classList.toggle('is-empty', !msgs.length);
@@ -1769,8 +1764,8 @@ return L.view.extend({
 				if (!res.success || !res.result) {
 					return;
 				}
-				sessionId = res.result.session_id || 0;
-				lastRenewAt = Date.now();
+				sessionId = res.result.sessionId || res.result.session_id || 0;
+				lastRenewAt = performance.now();
 				refreshChannelStatus();
 				/* 秒表：每秒刷新一次剩余租约，让倒计时真的在走 */
 				if (statusTicker) {
@@ -1798,7 +1793,7 @@ return L.view.extend({
 							refreshChannelStatus();
 							openSession();
 						} else {
-							lastRenewAt = Date.now();
+							lastRenewAt = performance.now();
 							refreshChannelStatus();
 						}
 					});

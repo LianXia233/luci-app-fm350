@@ -3,6 +3,7 @@
 'require fm350/compat';
 'require fm350/theme';
 'require fm350/tabmenu';
+'require fm350/icons as FmIcons';
 /* global L, AtTheme */
 /**
  * MT5700 LuCI 前端公共组件库：页面骨架、卡片/面板、表单控件、
@@ -18,6 +19,7 @@ var MT5700_CSS_VERSION = '2.46.2';
 var GLOBAL_CSS_VERSION = '1.0.0';
 // 先落主题明暗结论（html.at-dark / at-light），再注入样式，避免首屏明暗闪烁
 if (window.AtTheme) window.AtTheme.apply();
+try { FmIcons.ensureCss(); } catch (e) {}
 if (window.AtTheme) window.AtTheme.injectCss('/luci-static/resources/fm350/mt5700.css?v=' + MT5700_CSS_VERSION);
 // 放在 mt5700.css 之后加载，作为最终修订层（同特异性时后者胜出）
 if (window.AtTheme) window.AtTheme.injectCss('/luci-static/resources/fm350/global.css?v=' + GLOBAL_CSS_VERSION);
@@ -46,81 +48,16 @@ else if (!document.getElementById('fm350-vantage-compat-css')) {
 	document.head.appendChild(__vc);
 }
 
-/*
- * 插件全局背景：三角网格铺底（网格明暗由 CSS html.at-dark 切换），两个角色每次
- * 刷新随机显示其一、随机落位。PC 与手机各用一套角色图，显示哪张由 CSS 断点决定
- * （不依赖 UA）；角色立绘分 light / dark 两套变体，随主题明暗选择
- * （fm350/theme.js 判定），运行时切换主题自动换图。
- * 网格层 fixed + pointer-events:none，应用内容经 .mt5700-app{z-index:1} 抬到其上。
- */
+/* 短信页不再加载任何跨项目角色立绘或 at-webserver 壁纸配置；若历史残留节点存在则清理。 */
 (function () {
-	function mountGlobalBg() {
-		if (document.getElementById('mt5700-global-bg')) return;
-		var layer = document.createElement('div');
-		layer.id = 'mt5700-global-bg';
-
-		var base = '/luci-static/resources/fm350/bg/';
-		var variant = function () {
-			return (window.AtTheme && typeof window.AtTheme.dark === 'function' && window.AtTheme.dark()) ? 'dark' : 'light';
-		};
-		var mk = function (cls, kind) {
-			var img = document.createElement('img');
-			img.className = 'mt-bg-char ' + cls;
-			img.alt = '';
-			img.setAttribute('data-kind', kind);
-			img.src = base + 'character-' + kind + '-' + variant() + '.webp';
-			layer.appendChild(img);
-			return img;
-		};
-		var pc = mk('mt-bg-pc', 'pc');
-		var mobile = mk('mt-bg-mobile', 'mobile');
-
-		/* 主题运行时切换（Aurora 顶部按钮等）→ 换对应明暗变体立绘 */
-		if (window.AtTheme && typeof window.AtTheme.onChange === 'function') {
-			window.AtTheme.onChange(function () {
-				var v = variant();
-				if (pc) pc.src = base + 'character-pc-' + v + '.webp';
-				if (mobile) mobile.src = base + 'character-mobile-' + v + '.webp';
-			});
-		}
-
-		/* 随机落位：一律右侧，仅垂直偏移 / 旋转 / 透明度随机，水平只做少量抖动。
-		 * 层级由 CSS 保证：#mt5700-global-bg(z:0) 恒在 #maincontent(z:1) 之下，
-		 * 角色只出现在文字与数据的下层，绝不遮挡正文。 */
-		var rand = function (a, b) { return a + Math.random() * (b - a); };
-		var chars = layer.querySelectorAll('.mt-bg-char');
-		for (var i = 0; i < chars.length; i++) {
-			var el = chars[i];
-			el.style.right = rand(0, 3).toFixed(1) + 'vw';
-			el.style.bottom = rand(-2, 2).toFixed(1) + 'vh';
-			el.style.transform = 'rotate(' + rand(-5, 5).toFixed(1) + 'deg)';
-			el.style.opacity = rand(0.82, 0.96).toFixed(2);
-		}
-
-		(document.body || document.documentElement).appendChild(layer);
+	function cleanLegacyBg() {
+		var el = document.getElementById('mt5700-global-bg');
+		if (el && el.parentNode) el.parentNode.removeChild(el);
 	}
-
-	function startGlobalBg() {
-		/* 壁纸总开关：UCI at-webserver.config.wallpaper_enabled（服务配置页「界面」卡片），
-		 * 缺省视为开启；uci 读取失败（异常/超时）也按开启兜底，避免配置问题弄丢背景。 */
-		var boot = function (on) { if (on !== false) mountGlobalBg(); };
-		try {
-			if (window.L && L.uci && L.resolveDefault) {
-				L.resolveDefault(L.uci.load('at-webserver')).then(function () {
-					boot((L.uci.get('at-webserver', 'config', 'wallpaper_enabled') || '1') !== '0');
-				}).catch(function () { boot(true); });
-			} else {
-				boot(true);
-			}
-		} catch (e) {
-			boot(true);
-		}
-	}
-
 	if (document.readyState === 'loading') {
-		document.addEventListener('DOMContentLoaded', startGlobalBg);
+		document.addEventListener('DOMContentLoaded', cleanLegacyBg, { once: true });
 	} else {
-		startGlobalBg();
+		cleanLegacyBg();
 	}
 })();
 
@@ -373,23 +310,13 @@ var Mt5700 = (function () {
 		return svg;
 	};
 
-	/*
-	 * 看板娘：保留头像本体（图片 + 悬浮动效），对话气泡功能已移除。
-	 * 之前的气泡会挤占英雄栏标题并在窄屏下遮挡内容，按需求不再提供。
-	 */
+	
+	/* 页头右侧徽标：自绘动态 SVG 信号徽标（替代外部角色图片） */
 	api.mascot = function () {
-		var wrap = E('div', { 'class': 'mt-mascot-speech-wrap' });
-
-		// 二次元蓝发猫耳看板娘头像图片，外圈带光环与悬浮动效
-		var avatar = E('div', { 'class': 'mt-mascot-avatar' });
-		var img = E('img', {
-			'class': 'mt-mascot-img',
-			'src': '/luci-static/resources/fm350/mascot.png?v=' + MT5700_CSS_VERSION,
-			'alt': '可可的看板娘'
-		});
-		avatar.appendChild(img);
-		wrap.appendChild(avatar);
-
+		var wrap = E('div', { 'class': 'mt-mascot-speech-wrap fm-hero-emblem-wrap' });
+		var holder = E('div', { 'class': 'mt-mascot-avatar fm-hero-emblem' });
+		holder.appendChild(FmIcons.emblem());
+		wrap.appendChild(holder);
 		return { el: wrap };
 	};
 
@@ -483,7 +410,7 @@ var Mt5700 = (function () {
 
 		var badge = E('div', { 'class': 'mt5700-hero-badge' }, [
 			E('span', { 'class': 'mt5700-hero-badge-dot' }),
-			E('span', {}, badgeText || 'MT5700 5G 模组')
+			E('span', {}, badgeText || 'FM350 5G 模组')
 		]);
 		content.appendChild(badge);
 
@@ -495,7 +422,7 @@ var Mt5700 = (function () {
 
 		var art = E('div', { 'class': 'mt5700-hero-art' });
 
-		/* 看板娘头像（图片 + 悬浮动效）；对话气泡已按需求移除，见 api.mascot 注释 */
+		/* 页头右侧自绘动态 SVG 信号徽标 */
 		var mascot = api.mascot();
 		art.appendChild(mascot.el);
 		hero.appendChild(art);
@@ -615,7 +542,29 @@ var Mt5700 = (function () {
 
 	api.button = function (label, onClick, variant) {
 		variant = variant || 'secondary';
-		var btn = E('button', { 'class': 'mt5700-btn mt5700-btn-' + variant }, label);
+		var btn = E('button', { 'class': 'mt5700-btn mt5700-btn-' + variant });
+		if (typeof label === 'string') {
+			var rules = [
+				[ /^\+?\s*新(建)?短信$/, 'plus', '新短信' ],
+				[ /^发送/, 'send', null ],
+				[ /^刷新/, 'refresh', null ],
+				[ /删除/, 'trash', null ],
+				[ /归档/, 'archive', null ],
+				[ /^(关闭|取消)$/, 'close', null ],
+				[ /^确定$/, 'check', null ]
+			];
+			var matched = false;
+			for (var i = 0; i < rules.length; i++) {
+				if (rules[i][0].test(label)) {
+					FmIcons.withIcon(btn, rules[i][1], rules[i][2] || label, { size: 16 });
+					matched = true;
+					break;
+				}
+			}
+			if (!matched) btn.textContent = label;
+		} else if (label != null) {
+			btn.appendChild(label);
+		}
 		if (onClick) btn.addEventListener('click', onClick);
 		return btn;
 	};
@@ -686,30 +635,10 @@ var Mt5700 = (function () {
 
 	api.loading = function (text) {
 		var el = E('div', { 'class': 'mt5700-loading' });
-		var sp = E('div', { 'class': 'mt-anime-spinner-box' });
-		var svg = svgEl('svg', {
-			'class': 'mt-anime-spinner-svg mt-anim-spin',
-			viewBox: '0 0 50 50',
-			width: '38',
-			height: '38',
-			fill: 'none',
-			xmlns: 'http://www.w3.org/2000/svg'
-		});
-		svg.appendChild(svgEl('circle', {
-			cx: '25', cy: '25', r: '20',
-			stroke: 'rgba(167, 139, 250, 0.25)',
-			'stroke-width': '4'
-		}));
-		svg.appendChild(svgEl('path', {
-			d: 'M25 5 A20 20 0 0 1 45 25',
-			stroke: '#8b5cf6',
-			'stroke-width': '4',
-			'stroke-linecap': 'round'
-		}));
-		svg.appendChild(svgEl('circle', { cx: '25', cy: '5', r: '3.5', fill: '#f472b6' }));
-		sp.appendChild(svg);
+		var sp = E('div', { 'class': 'fm-loading-icon', style: 'color:#2563eb; display:flex; justify-content:center;' });
+		sp.appendChild(FmIcons.icon('refresh', { size: 36 }));
 		el.appendChild(sp);
-		el.appendChild(E('div', { 'class': 'mt5700-loading-text' }, text || '正在全力加载中喵~ ♡'));
+		el.appendChild(E('div', { 'class': 'mt5700-loading-text' }, text || '正在加载模组数据…'));
 		return el;
 	};
 

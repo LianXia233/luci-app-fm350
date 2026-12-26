@@ -25,6 +25,13 @@ use crate::rpc::Method;
 /// 必须 < rpcd fm350.uc 的读类兜底（TMO_READ = 12 s）。
 pub const READ: Duration = Duration::from_secs(10);
 
+/// 短信 AT 读查询（list / capacity / get_smsc）的 daemon 预算。
+///
+/// 预算链：`SMS_READ(25s) < rpcd TMO_SMS_READ(28s) < 前端 rpc.js 短信读护栏(45s)`。
+/// 必须高于普通 READ(10s)：短信列表需读取数十条 PDU 原始报文，队列高峰易超 10s；
+/// 又必须小于 rpcd 28s 兜底，保证由 daemon 返回结构化超时而不是代理先掐断。
+pub const SMS_READ: Duration = Duration::from_secs(25);
+
 /// 写类预算下限（拨号全流程、锁频等长操作的最低保障）。
 const WRITE_MIN: u64 = 60;
 /// 写类预算上限：必须 ≤ CLI 写类转发上限（cli.rs CLI_WRITE_TIMEOUT_MAX=85）
@@ -77,6 +84,40 @@ pub fn is_write_path(path: &str) -> bool {
     WRITE_PATHS.contains(&path)
 }
 
+/// `/api/sms` 聚合路由里真正会改写模组状态的动作（与 fm350.uc `sms_dispatch`
+/// 的 `isWrite` 集合严格一致）。session/store/list/capacity 均不算模组写。
+pub fn sms_action_is_write(action: &str) -> bool {
+    matches!(action, "send" | "delete" | "set_smsc")
+}
+
+fn sms_action_uses_at_read(action: &str) -> bool {
+    matches!(action, "list" | "capacity" | "get_smsc" | "storage")
+}
+
+/// RPC 入口写判据：只读短信动作不应当作 POST 写去清空全部 AT 状态缓存。
+pub fn rpc_is_write(path: &str, params: &serde_json::Value) -> bool {
+    if path != "/api/sms" {
+        return is_write_path(path);
+    }
+    let action = params.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    sms_action_is_write(action)
+}
+
+/// RPC 入口预算：区分短信聚合动作，避免列表按 60s 写预算运行而代理 12s 先超时。
+pub fn for_rpc(cfg: &Config, method: Method, path: &str, params: &serde_json::Value) -> Duration {
+    if path == "/api/sms" {
+        let action = params.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        if sms_action_is_write(action) {
+            return for_request(cfg, Method::Post, path);
+        }
+        if sms_action_uses_at_read(action) {
+            return SMS_READ;
+        }
+        return READ; // session_* / store_* 只操作内存租约或本地归档
+    }
+    for_request(cfg, method, path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +164,46 @@ mod tests {
     fn write_max_below_rpcd_write_tmo() {
         let max = WRITE_MAX;
         assert!(max < 90);
+    }
+
+    #[test]
+    fn sms_read_budget_chain_and_cache_invalidation_align() {
+        let cfg = Config::default();
+        assert_eq!(
+            for_rpc(
+                &cfg,
+                M::Get,
+                "/api/sms",
+                &serde_json::json!({ "action": "list" })
+            ),
+            SMS_READ
+        );
+        assert!(READ < Duration::from_secs(12));
+        assert!(SMS_READ < Duration::from_secs(28));
+        // 只读短信动作不应触发写预算，也不应触发模组状态缓存清空
+        for a in [
+            "list",
+            "capacity",
+            "get_smsc",
+            "storage",
+            "session_open",
+            "session_renew",
+            "session_release",
+            "store_stats",
+            "store_read",
+            "store_drop",
+        ] {
+            assert!(
+                !rpc_is_write("/api/sms", &serde_json::json!({ "action": a })),
+                "{a}"
+            );
+        }
+        for a in ["send", "delete", "set_smsc"] {
+            assert!(
+                rpc_is_write("/api/sms", &serde_json::json!({ "action": a })),
+                "{a}"
+            );
+        }
     }
 
     #[test]

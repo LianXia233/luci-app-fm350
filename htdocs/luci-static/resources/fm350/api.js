@@ -3,6 +3,8 @@
 'require fm350/compat';
 'require rpc';
 'require ui';
+'require fm350.tabmenu as fmTabmenu';
+'require fm350.icons as FmIcons';
 
 /*
  * luci-app-fm350 —— 前端统一后端调用层
@@ -121,12 +123,21 @@ function injectMobileCss() {
 	return ready;
 }
 
+var UNIFIED_CSS_VERSION = '1.2.0-r39';
+
 function injectAllCss() {
+	var unified = ensureCssLink('fm350-unified-css', L.resource('fm350/css/unified.css') + '?v=' + UNIFIED_CSS_VERSION);
 	return Promise.all([
 		ensureCssLink('fm350-css', L.resource('fm350/css/fm350.css') + '?v=' + FM350_CSS_VERSION),
 		ensureCssLink('fm350-dialog-css', L.resource('fm350/css/dialog.css') + '?v=' + DIALOG_CSS_VERSION),
-		injectMobileCss()
-	]);
+		injectMobileCss(),
+		unified
+	]).then(function(r) {
+		/* 移动端样式异步就绪后把收口层重新移到 head 末尾，保证最高级 */
+		var u = document.getElementById('fm350-unified-css');
+		if (u && document.head && document.head.lastElementChild !== u) document.head.appendChild(u);
+		return r;
+	});
 }
 
 /* ---------------- 可展开小提示（点击 ⓘ 展开 / 收起） ----------------
@@ -387,10 +398,15 @@ return baseclass.extend({
 		 * 85 秒的拨号全流程占住，页面与其它调用保持响应。 */
 		var submit = decl(OBJ, 'task_submit', [ 'kind', 'apn', 'pdp_type' ]);
 		var query = decl(OBJ, 'task', [ 'id' ]);
-		var deadline = Date.now() + 90000;
+		var cancelTask = decl(OBJ, 'task_cancel', [ 'id' ]);
+		var monoNow = function() { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); };
+		var deadline = monoNow() + 90000;
 		function poll(id) {
-			if (Date.now() > deadline)
+			if (monoNow() > deadline) {
+				/* 前端放弃等待时同步取消后端异步任务，避免守护进程继续盲拨 */
+				try { var cp = cancelTask(id); if (cp && typeof cp.catch === 'function') cp.catch(function() {}); } catch (e) {}
 				return Promise.resolve({ ok: false, error: _('拨号超时，请稍后刷新链路状态') });
+			}
 			return new Promise(function(resolve) {
 				setTimeout(resolve, 500);
 			}).then(function() {

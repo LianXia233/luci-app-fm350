@@ -3,6 +3,7 @@
 'require form';
 'require uci';
 'require ui';
+'require fm350.icons as FmIcons';
 'require fm350.api as api';
 
 /*
@@ -938,6 +939,7 @@ return view.extend({
 	},
 
 	render: function(data) {
+		FmIcons.ensureCss();
 		api.injectCss();
 		injectTheme();
 		api.injectMobileCss();
@@ -1154,26 +1156,32 @@ function buildTrend(state) {
 	]);
 }
 
-/* 诊断结论 */
+/* 诊断结论（全部使用空闲态持续微动的自绘动态 SVG，替代 emoji） */
 function buildDiagnose(state) {
 	var s = state.cells.serving;
 	var list = [];
+	function diagItem(kind, iconName, text) {
+		return E('div', { 'class': 'fm350-net2-diag ' + kind }, [
+			FmIcons.icon(iconName, { size: 18 }),
+			E('span', {}, text)
+		]);
+	}
 
 	if (!s) {
-		list.push(E('div', { 'class': 'fm350-net2-diag warn' }, '模组尚未捕获有效驻留小区信号，建议执行「立即扫描」。'));
+		list.push(diagItem('warn', 'info', '模组尚未捕获有效驻留小区信号，建议执行「立即扫描」。'));
 		return E('div', { 'class': 'fm350-diag-grid' }, list);
 	}
 
 	if (s.rsrp != null) {
 		if (s.rsrp < -110) {
-			list.push(E('div', { 'class': 'fm350-net2-diag danger' },
-				'🚨 弱覆盖预警：当前 RSRP 为 ' + fmtNum(s.rsrp, 0) + ' dBm，极易发生调制降阶或掉网，建议微调天线极化方向或外接高增益天线。'));
+			list.push(diagItem('danger', 'warn',
+				'弱覆盖预警：当前 RSRP 为 ' + fmtNum(s.rsrp, 0) + ' dBm，极易发生调制降阶或掉网，建议微调天线极化方向或外接高增益天线。'));
 		} else if (s.rsrp < -100) {
-			list.push(E('div', { 'class': 'fm350-net2-diag warn' },
-				'⚠️ 覆盖边缘：信号接收功率 ' + fmtNum(s.rsrp, 0) + ' dBm，处于小区边缘盲区边缘。'));
+			list.push(diagItem('warn', 'zap',
+				'覆盖边缘：信号接收功率 ' + fmtNum(s.rsrp, 0) + ' dBm，处于小区边缘盲区边缘。'));
 		} else {
-			list.push(E('div', { 'class': 'fm350-net2-diag ok' },
-				'✨ 射频链路良好：当前物理信道信号强度充足 (' + fmtNum(s.rsrp, 0) + ' dBm)。'));
+			list.push(diagItem('ok', 'check',
+				'射频链路良好：当前物理信道信号强度充足 (' + fmtNum(s.rsrp, 0) + ' dBm)。'));
 		}
 	}
 
@@ -1181,19 +1189,19 @@ function buildDiagnose(state) {
 	if (coAll.length > 0) {
 		var strong = coAll.filter(function(n) { return n.rsrp != null && s.rsrp != null && n.rsrp > s.rsrp - 6; });
 		if (strong.length) {
-			list.push(E('div', { 'class': 'fm350-net2-diag warn' },
-				'⚡ 强同频干扰源：检测到 ' + strong.length + ' 个强同频邻区信号相差不足 6 dB (最强 PCI: ' + (strong[0].pci || '—') + ' / ' + fmtNum(strong[0].rsrp, 0) + ' dBm)，可能压制下行速率，建议手动锁定至纯净 PCI。'));
+			list.push(diagItem('warn', 'zap',
+				'强同频干扰源：检测到 ' + strong.length + ' 个强同频邻区信号相差不足 6 dB (最强 PCI: ' + (strong[0].pci || '—') + ' / ' + fmtNum(strong[0].rsrp, 0) + ' dBm)，可能压制下行速率，建议手动锁定至纯净 PCI。'));
 		}
 	}
 
 	if (state.pciChanges >= 2) {
-		list.push(E('div', { 'class': 'fm350-net2-diag warn' },
-			'🔄 乒乓重选警报：会话期间物理基站 PCI 已发生 ' + state.pciChanges + ' 次跳变，建议进行物理小区锁定以固化路由。'));
+		list.push(diagItem('warn', 'refresh',
+			'乒乓重选警报：会话期间物理基站 PCI 已发生 ' + state.pciChanges + ' 次跳变，建议进行物理小区锁定以固化路由。'));
 	}
 
 	if (state.emm.locked) {
-		list.push(E('div', { 'class': 'fm350-net2-diag ok' },
-			'🔒 锁定防护生效：设备已锁定于专有物理小区，漫游及自动重选已被隔离。'));
+		list.push(diagItem('ok', 'lock',
+			'锁定防护生效：设备已锁定于专有物理小区，漫游及自动重选已被隔离。'));
 	}
 
 	return E('div', { 'class': 'fm350-diag-grid' }, list);
@@ -1242,18 +1250,30 @@ function buildNeighbors(state, host) {
 		refreshTable(state, host);
 	});
 
-	var tbody = E('tbody');
-	var table = E('table', { 'class': 'fm350-net2-table' }, [
+	function sortTh(key, label) {
+			return E('th', { 'data-key': key, 'tabindex': '0', 'role': 'button', 'aria-label': '按' + label + '排序' }, [
+				E('span', { 'class': 'fm-th-inner' }, [ E('span', {}, label), FmIcons.icon('sort', { size: 14, cls: 'fm-ico-sort' }) ])
+			]);
+		}
+		function syncSortIcons() {
+			for (var i = 0; i < ths.length; i++) {
+				var k = ths[i].getAttribute('data-key');
+				var svg = ths[i].querySelector('.fm-ico-sort');
+				if (svg) svg.setAttribute('data-sort', state.sortKey === k ? (state.sortDesc ? 'desc' : 'asc') : 'none');
+			}
+		}
+		var tbody = E('tbody');
+		var table = E('table', { 'class': 'fm350-net2-table' }, [
 		E('thead', {}, [E('tr', {}, [
 			E('th', {}, '基站属性'),
 			E('th', {}, '制式'),
 			E('th', {}, '频段'),
-			E('th', { 'data-key': 'arfcn' }, '频点 ARFCN ↕'),
-			E('th', { 'data-key': 'pci' }, '物理小区 PCI ↕'),
+			sortTh('arfcn', '频点 ARFCN'),
+			sortTh('pci', '物理小区 PCI'),
 			E('th', {}, '基站标识 ECI/NCI'),
-			E('th', { 'data-key': 'rsrp' }, 'RSRP 强度 ↕'),
-			E('th', { 'data-key': 'rsrq' }, 'RSRQ 质量 ↕'),
-			E('th', { 'data-key': 'sinr' }, 'SINR 信噪比 ↕'),
+			sortTh('rsrp', 'RSRP 强度'),
+			sortTh('rsrq', 'RSRQ 质量'),
+			sortTh('sinr', 'SINR 信噪比'),
 			E('th', { 'style': 'text-align:right' }, '快捷操作')
 		])]),
 		tbody
@@ -1263,13 +1283,18 @@ function buildNeighbors(state, host) {
 	for (var i = 0; i < ths.length; i++) {
 		(function(th) {
 			th.addEventListener('click', function() {
-				var k = th.getAttribute('data-key');
-				if (state.sortKey === k) state.sortDesc = !state.sortDesc;
-				else { state.sortKey = k; state.sortDesc = true; }
-				refreshTable(state, host);
-			});
-		})(ths[i]);
-	}
+					var k = th.getAttribute('data-key');
+					if (state.sortKey === k) state.sortDesc = !state.sortDesc;
+					else { state.sortKey = k; state.sortDesc = true; }
+					syncSortIcons();
+					refreshTable(state, host);
+				});
+				th.addEventListener('keydown', function(ev) {
+					if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); th.click(); }
+				});
+			})(ths[i]);
+		}
+		syncSortIcons();
 
 	state.tbody = tbody;
 
@@ -1487,7 +1512,8 @@ function buildBandLock(state, host) {
 
 	var presetRow = E('div', { 'class': 'fm350-chips-flex' },
 		BAND_PRESETS.map(function(p) {
-			return E('span', {
+			return E('button', {
+				'type': 'button',
 				'class': 'fm350-net2-chip preset',
 				'title': p.hint,
 				'click': function() {
@@ -1497,7 +1523,7 @@ function buildBandLock(state, host) {
 						applyLockBand(state, host, p.args, '即将应用「' + p.label + '」预设配置');
 					}
 				}
-			}, '⚡ ' + p.label);
+			}, [ FmIcons.icon('zap', { size: 15 }), E('span', {}, p.label) ]);
 		})
 	);
 
@@ -1567,7 +1593,7 @@ function buildCellLock(state, host) {
 	return E('div', { 'class': 'fm350-glass-card' }, [
 		E('div', { 'class': 'fm350-card-header' }, [
 			E('h3', { 'class': 'fm350-net2-title' }, [DYNAMIC_ICONS.target(), '物理小区锁定 (Cell Lock / PCI)']),
-			state.emm.locked ? E('span', { 'class': 'fm350-badge lock' }, '🔒 当前已物理锁定') : E('span', { 'class': 'fm350-badge muted' }, '🔓 当前未锁小区')
+			state.emm.locked ? E('span', { 'class': 'fm350-badge lock' }, [ FmIcons.icon('lock', { size: 13 }), E('span', {}, '当前已物理锁定') ]) : E('span', { 'class': 'fm350-badge muted' }, [ FmIcons.icon('unlock', { size: 13 }), E('span', {}, '当前未锁小区') ])
 		]),
 		E('p', { 'class': 'fm350-net2-sub' },
 			'将模组收发机完全固化于单颗物理小区 (频点 + PCI)。彻底杜绝在多个发射塔之间来回漂移。'),
@@ -1636,17 +1662,19 @@ function buildRat(state, host) {
 	var modeBtns = Object.keys(GTACT_MODE).map(function(k) {
 		var info = GTACT_MODE[k];
 		var isCur = String(cur) === String(k);
-		return E('span', {
-			'class': 'fm350-net2-chip' + (isCur ? ' on' : ''),
-			'title': info.desc,
-			'click': function() {
-				if (isCur) return;
-				applyRat(state, host, k, '即将切换网络制式为「' + info.label + '」');
-			}
-		}, [
-			E('i', { 'class': 'fm350-dot', 'style': 'background:' + (isCur ? '#fff' : '#059669') }),
-			info.label
-		]);
+		return E('button', {
+				'type': 'button',
+				'class': 'fm350-net2-chip' + (isCur ? ' on' : ''),
+				'title': info.desc + '（对应 AT+GTACT 制式切换，走 lock_band 下发）',
+				'aria-pressed': isCur ? 'true' : 'false',
+				'click': function() {
+					if (isCur) return;
+					applyRat(state, host, k, '即将切换网络制式为「' + info.label + '」');
+				}
+			}, [
+				E('span', { 'class': 'fm350-dot', 'style': 'background:' + (isCur ? '#fff' : '#059669') }),
+				E('span', {}, info.label)
+			]);
 	});
 
 	return E('div', { 'class': 'fm350-glass-card' }, [
@@ -1691,6 +1719,8 @@ function applyLockCell(state, host, args, desc) {
 	}, '物理小区锁定指令已下发');
 }
 
+/** 制式码 1/2/4/10/14/16/17/20 属于 AT+GTACT（后端走 lock/band）；
+ * 不可误改为 api.rat（/api/rat 是 +EPRATL 顺序表接口，编码不同）。 */
 function applyRat(state, host, mode, desc) {
 	return applyOp(state, host, desc, function() {
 		return api.lockBand(String(mode));

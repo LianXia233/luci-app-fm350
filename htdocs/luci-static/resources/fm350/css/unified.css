@@ -1,0 +1,1232 @@
+/* ==========================================================================
+ * luci-app-fm350 统一视觉收口层 css/unified.css
+ * 作用域：仅在 body.fm350-app-page 下生效（compat.js 只在 FM350 六个页面挂载），
+ *         绝不修改路由器其它 LuCI 插件或主题全局样式。
+ * 加载顺序：由 icons.js ensureCss() 与 api.js injectAllCss() 放到 <head> 最后，
+ *           选择器统一带 body.fm350-app-page 提升特异性，避免与 mt5700.css 抢序。
+ * 明暗主题：支持 html.at-dark / html.at-light。
+ * ========================================================================== */
+
+body.fm350-app-page {
+	--fm-p: #2563eb;
+	--fm-p2: #0ea5e9;
+	--fm-ink: #0f172a;
+	--fm-body: #334155;
+	--fm-muted: #64748b;
+	--fm-card: rgba(255, 255, 255, 0.88);
+	--fm-card-solid: #ffffff;
+	--fm-line: rgba(148, 163, 184, 0.24);
+	--fm-line-strong: rgba(37, 99, 235, 0.22);
+	--fm-shadow: 0 8px 26px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+	--fm-shadow-hover: 0 12px 32px rgba(37, 99, 235, 0.10), 0 2px 6px rgba(15, 23, 42, 0.05);
+	--fm-ico-accent: #0ea5e9;
+	color: var(--fm-ink);
+}
+
+html.at-dark body.fm350-app-page {
+	--fm-ink: #e2e8f0;
+	--fm-body: #cbd5e1;
+	--fm-muted: #94a3b8;
+	--fm-card: rgba(30, 41, 59, 0.86);
+	--fm-card-solid: #1e293b;
+	--fm-line: rgba(148, 163, 184, 0.20);
+	--fm-line-strong: rgba(56, 189, 248, 0.32);
+	--fm-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+	--fm-ico-accent: #38bdf8;
+}
+
+/* ================= 1. 动态 SVG 基础与空闲动画 ================= */
+
+.fm-ico {
+	display: inline-block;
+	vertical-align: middle;
+	flex: 0 0 auto;
+	overflow: visible;
+	pointer-events: none;
+}
+.fm-ico .fm-ac { stroke: var(--fm-ico-accent, #0ea5e9); }
+.fm-ico .fm-ac[fill="currentColor"] { fill: var(--fm-ico-accent, #0ea5e9); }
+.fm-ico [class*="fm-a-"] { transform-box: view-box; }
+
+@keyframes fm-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes fm-rotate-rev { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
+@keyframes fm-ping-ring {
+	0% { transform: scale(0.72); opacity: 0.65; }
+	75% { opacity: 0.2; }
+	100% { transform: scale(1.32); opacity: 0; }
+}
+@keyframes fm-wave-soft { 0%, 100% { opacity: 0.32; } 50% { opacity: 1; } }
+@keyframes fm-blink-soft { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+@keyframes fm-cursor-blink { 0%, 45% { opacity: 1; } 55%, 95% { opacity: 0.12; } 100% { opacity: 1; } }
+@keyframes fm-pkt-x {
+	0% { transform: translate(var(--x0, -5px), 0); opacity: 0; }
+	18% { opacity: 1; }
+	82% { opacity: 1; }
+	100% { transform: translate(var(--x1, 5px), 0); opacity: 0; }
+}
+@keyframes fm-pkt-y {
+	0% { transform: translate(0, var(--y0, 4px)); opacity: 0; }
+	18% { opacity: 1; }
+	82% { opacity: 1; }
+	100% { transform: translate(0, var(--y1, -4px)); opacity: 0; }
+}
+@keyframes fm-dash-flow { to { stroke-dashoffset: -24; } }
+@keyframes fm-wave-x { 0%, 100% { transform: translateX(-1.8px); } 50% { transform: translateX(1.8px); } }
+@keyframes fm-float-y { 0%, 100% { transform: translateY(0.8px); } 50% { transform: translateY(-1.8px); } }
+@keyframes fm-glow-soft { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes fm-sort-a { 0%, 100% { transform: translateY(1.3px); opacity: 0.55; } 50% { transform: translateY(-1.3px); opacity: 1; } }
+@keyframes fm-sort-b { 0%, 100% { transform: translateY(-1.3px); opacity: 1; } 50% { transform: translateY(1.3px); opacity: 0.55; } }
+@keyframes fm-fly-plane { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(1.7px, -1.7px); } }
+@keyframes fm-lid-tilt { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-7deg); } }
+@keyframes fm-nudge-left { 0%, 100% { transform: translateX(1.4px); } 50% { transform: translateX(-1.8px); } }
+
+.fm-a-spin { animation: fm-rotate 8s linear infinite; }
+.fm-a-spin-slow { animation: fm-rotate 11s linear infinite; }
+.fm-a-spin-rev { animation: fm-rotate-rev 9s linear infinite; }
+.fm-a-spin-hour { animation: fm-rotate 72s linear infinite; }
+.fm-a-spin-min { animation: fm-rotate 10s linear infinite; }
+.fm-a-ping { animation: fm-ping-ring 2.5s ease-out infinite; opacity: 0.45; }
+.fm-a-wave { animation: fm-wave-soft 2.4s ease-in-out infinite; }
+.fm-a-wave-b { animation: fm-wave-soft 2.4s ease-in-out 1.2s infinite; }
+.fm-a-blink-a { animation: fm-blink-soft 2.4s ease-in-out 0s infinite; }
+.fm-a-blink-b { animation: fm-blink-soft 2.4s ease-in-out 0.4s infinite; }
+.fm-a-blink-c { animation: fm-blink-soft 2.4s ease-in-out 0.8s infinite; }
+.fm-a-cursor { animation: fm-cursor-blink 1.35s linear infinite; }
+.fm-a-pkt-x { animation: fm-pkt-x 2.2s linear infinite; }
+.fm-a-pkt-y { animation: fm-pkt-y 2.2s linear infinite; }
+.fm-a-flow { stroke-dasharray: 3 3; animation: fm-dash-flow 1.8s linear infinite; }
+.fm-a-wave-x { animation: fm-wave-x 2.6s ease-in-out infinite; }
+.fm-a-float { animation: fm-float-y 2.8s ease-in-out infinite; }
+.fm-a-glow { animation: fm-glow-soft 2.2s ease-in-out infinite; }
+.fm-a-sort-up { animation: fm-sort-a 2.2s ease-in-out infinite; }
+.fm-a-sort-down { animation: fm-sort-b 2.2s ease-in-out infinite; }
+.fm-a-fly { animation: fm-fly-plane 2.8s ease-in-out infinite; }
+.fm-a-lid { animation: fm-lid-tilt 2.8s ease-in-out infinite; }
+.fm-a-nudge { animation: fm-nudge-left 2s ease-in-out infinite; }
+
+.fm-ico-sort[data-sort="asc"] .fm-sort-up,
+.fm-ico-sort[data-sort="desc"] .fm-sort-down {
+	stroke: #2563eb !important;
+	opacity: 1 !important;
+}
+.fm-ico-sort[data-sort="asc"] .fm-sort-up [class],
+.fm-ico-sort[data-sort="desc"] .fm-sort-down [class] { stroke: #2563eb !important; }
+
+.fm-av-spin { animation: fm-rotate 14s linear infinite; transform-box: view-box; }
+
+/* 头像：容器尺寸沿用 .mt5700-sms-avatar-sm/md/lg */
+body.fm350-app-page .fm-avatar-box,
+span.fm-avatar-box {
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	flex: 0 0 auto !important;
+	border-radius: 50% !important;
+	background: transparent !important;
+	box-shadow: none !important;
+	border: 0 !important;
+	padding: 0 !important;
+	overflow: visible !important;
+}
+.fm-avatar-box > svg { width: 100%; height: 100%; display: block; }
+
+/* 横幅立体徽标 */
+.fm-emblem { display: block; width: 72px; height: 72px; }
+body.fm350-app-page .fm-hero-emblem-wrap { margin: 0 !important; padding: 0 !important; }
+body.fm350-app-page .fm-hero-emblem {
+	width: 76px !important;
+	height: 76px !important;
+	background: transparent !important;
+	box-shadow: none !important;
+	border-radius: 50% !important;
+	display: flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+}
+
+/* reduced-motion：回到干净完整的静态图形，不隐藏元素、不停在半路残缺态 */
+@media (prefers-reduced-motion: reduce) {
+	.fm-ico *, .fm-emblem *, .fm-avatar-box *, .fm-signal-meter * {
+		animation: none !important;
+		transition: none !important;
+		transform: none !important;
+	}
+	.fm-a-ping { opacity: 0.35 !important; }
+}
+
+/* 通用「动态图标 + 文本」按钮对齐 */
+.fm-with-icon {
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	gap: 6px !important;
+}
+.fm-with-icon .fm-ico { margin: 0 !important; vertical-align: middle !important; }
+
+/* ================= 2. 页签栏：Vantage .vt-nav-tabs 与经典 #tabmenu 双兼容 ================= */
+
+body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs,
+body.fm350-app-page #tabmenu {
+	width: 100% !important;
+	max-width: none !important;
+	box-sizing: border-box !important;
+	margin: 0 0 18px 0 !important;
+	padding: 6px !important;
+	border-radius: 16px !important;
+	background-color: var(--fm-card) !important;
+	background-image: none !important;
+	border: 1px solid var(--fm-line) !important;
+	box-shadow: var(--fm-shadow) !important;
+	backdrop-filter: blur(16px) saturate(150%);
+	-webkit-backdrop-filter: blur(16px) saturate(150%);
+	float: none !important;
+	display: grid !important;
+	grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+	gap: 4px !important;
+	list-style: none !important;
+	overflow: visible !important;
+}
+
+body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs > li,
+body.fm350-app-page #tabmenu li {
+	float: none !important;
+	width: auto !important;
+	min-width: 0 !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	border: 0 !important;
+	background: transparent !important;
+	box-shadow: none !important;
+	list-style: none !important;
+}
+
+body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs .vt-nav-row {
+	display: flex !important;
+	width: 100% !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	border: 0 !important;
+	background: transparent !important;
+}
+
+body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs .vt-nav-pin {
+	display: none !important;
+}
+
+body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs a.vt-nav-page,
+body.fm350-app-page #tabmenu li > a {
+	display: flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	gap: 7px !important;
+	width: 100% !important;
+	min-height: 38px !important;
+	padding: 7px 10px !important;
+	margin: 0 !important;
+	border: 0 !important;
+	border-radius: 11px !important;
+	background-color: transparent !important;
+	background-image: none !important;
+	box-shadow: none !important;
+	color: var(--fm-body) !important;
+	font-size: 0.84rem !important;
+	font-weight: 600 !important;
+	line-height: 1.2 !important;
+	text-decoration: none !important;
+	white-space: nowrap !important;
+	box-sizing: border-box !important;
+	cursor: pointer !important;
+	transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease !important;
+}
+body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs a.vt-nav-page::before,
+body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs a.vt-nav-page::after,
+body.fm350-app-page #tabmenu li > a::before,
+body.fm350-app-page #tabmenu li > a::after {
+	content: none !important;
+	display: none !important;
+}
+body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs a.vt-nav-page:hover,
+body.fm350-app-page #tabmenu li:not(.cbi-tab):not(.active) > a:hover {
+	background-color: rgba(37, 99, 235, 0.08) !important;
+	color: var(--fm-p) !important;
+}
+
+body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs a.vt-nav-page[aria-current="page"],
+body.fm350-app-page #tabmenu li.cbi-tab > a,
+body.fm350-app-page #tabmenu li.active > a,
+body.fm350-app-page #tabmenu li > a.cbi-tab {
+	background: linear-gradient(135deg, #2563eb, #0ea5e9) !important;
+	color: #ffffff !important;
+	box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28) !important;
+	border-color: transparent !important;
+	--fm-ico-accent: #ffffff !important;
+}
+body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs a.vt-nav-page[aria-current="page"] *,
+body.fm350-app-page #tabmenu li.cbi-tab > a * {
+	color: inherit !important;
+}
+
+body.fm350-app-page .at-tabmenu-icon {
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	width: 19px !important;
+	height: 19px !important;
+	flex: 0 0 19px !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	background: transparent !important;
+	box-shadow: none !important;
+}
+body.fm350-app-page .at-tabmenu-icon .fm-ico { width: 19px; height: 19px; }
+
+body.fm350-app-page .at-tabmenu-fix li > a:not(.cbi-tab) { color: inherit !important; }
+
+@media (max-width: 820px) {
+	body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs,
+	body.fm350-app-page #tabmenu {
+		display: flex !important;
+		flex-wrap: nowrap !important;
+		overflow-x: auto !important;
+		overflow-y: hidden !important;
+		-webkit-overflow-scrolling: touch;
+		scroll-snap-type: x proximity;
+		scrollbar-width: none !important;
+		gap: 4px !important;
+		padding: 5px !important;
+		margin-bottom: 14px !important;
+	}
+	body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs::-webkit-scrollbar,
+	body.fm350-app-page #tabmenu::-webkit-scrollbar { display: none !important; height: 0 !important; }
+	body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs > li { flex: 0 0 auto !important; scroll-snap-align: center; }
+	body.fm350-app-page ul.vt-nav-tabs.fm350-vt-tabs a.vt-nav-page,
+	body.fm350-app-page #tabmenu li > a {
+		min-height: 40px !important;
+		padding: 8px 13px !important;
+		font-size: 0.81rem !important;
+		gap: 6px !important;
+	}
+}
+
+/* ================= 3. 玻璃卡片与标题统一（5 页 fm350 + 短信页 mt5700 骨架） ================= */
+
+body.fm350-app-page .fm350-glass-card,
+body.fm350-app-page .fm350-hero,
+body.fm350-app-page .fm350-at-hero,
+body.fm350-app-page .fm350-table-card,
+body.fm350-app-page .fm350-pdp-hero,
+body.fm350-app-page .fm350-serv-hero,
+body.fm350-app-page .mt5700-hero-card,
+body.fm350-app-page .mt5700-card,
+body.fm350-app-page .mt5700-sms-side,
+body.fm350-app-page .mt5700-sms-chat {
+	background-color: var(--fm-card) !important;
+	background-image: radial-gradient(130% 90% at 0% 0%, rgba(37, 99, 235, 0.045), transparent 58%) !important;
+	border: 1px solid var(--fm-line) !important;
+	border-radius: 18px !important;
+	box-shadow: var(--fm-shadow) !important;
+	backdrop-filter: blur(18px) saturate(145%);
+	-webkit-backdrop-filter: blur(18px) saturate(145%);
+	color: var(--fm-ink) !important;
+	box-sizing: border-box;
+}
+
+body.fm350-app-page .fm350-glass-card { padding: 18px 20px; margin-bottom: 14px; }
+body.fm350-app-page .mt5700-hero-card {
+	padding: 18px 24px !important;
+	margin-bottom: 16px !important;
+	min-height: 0 !important;
+	display: flex !important;
+	align-items: center !important;
+	justify-content: space-between !important;
+	gap: 18px !important;
+}
+body.fm350-app-page .mt5700-hero-badge {
+	background: rgba(37, 99, 235, 0.09) !important;
+	color: var(--fm-p) !important;
+	border: 1px solid rgba(37, 99, 235, 0.18) !important;
+	border-radius: 999px !important;
+	padding: 4px 11px !important;
+	font-size: 0.74rem !important;
+	font-weight: 600 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	gap: 6px !important;
+	width: fit-content;
+}
+body.fm350-app-page .mt5700-hero-badge-dot {
+	width: 7px !important;
+	height: 7px !important;
+	background: #10b981 !important;
+	border-radius: 50% !important;
+	box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18) !important;
+	animation: fm-glow-soft 2s ease-in-out infinite;
+}
+body.fm350-app-page .mt5700-hero-title {
+	color: var(--fm-ink) !important;
+	font-size: 1.32rem !important;
+	font-weight: 700 !important;
+	letter-spacing: 0.01em;
+	margin: 8px 0 5px !important;
+}
+body.fm350-app-page .mt5700-hero-desc {
+	color: var(--fm-muted) !important;
+	font-size: 0.84rem !important;
+	margin: 0 !important;
+	overflow-wrap: anywhere;
+}
+body.fm350-app-page .mt5700-hero-art { flex: 0 0 76px !important; width: 76px !important; display: flex !important; align-items: center; justify-content: center; }
+
+body.fm350-app-page .fm350-card-header,
+body.fm350-app-page .mt5700-card-header {
+	display: flex !important;
+	align-items: center !important;
+	justify-content: space-between !important;
+	flex-wrap: wrap !important;
+	gap: 8px 12px !important;
+}
+body.fm350-app-page .fm350-card-title,
+body.fm350-app-page .fm350-net2-title,
+body.fm350-app-page .mt5700-card-title {
+	color: var(--fm-ink) !important;
+	font-weight: 650 !important;
+	letter-spacing: 0.01em;
+}
+body.fm350-app-page .fm350-net2-title { display: inline-flex !important; align-items: center; gap: 8px; }
+body.fm350-app-page .fm350-card-sub,
+body.fm350-app-page .fm350-net2-sub {
+	color: var(--fm-muted) !important;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+body.fm350-app-page .fm350-section-title {
+	display: flex !important;
+	align-items: center !important;
+	gap: 8px !important;
+	color: var(--fm-ink) !important;
+	font-weight: 700 !important;
+}
+body.fm350-app-page .fm350-section-title .fm-ico { color: var(--fm-p); }
+
+/* 卡片与表格长字符串完整换行，绝不省略号截断固件/串口/IP/IPv6 */
+body.fm350-app-page .fm350-card-value,
+body.fm350-app-page .fm350-card-sub,
+body.fm350-app-page .fm350-table-val,
+body.fm350-app-page .fm350-hero-desc,
+body.fm350-app-page .mt5700-sms-conv-name {
+	overflow-wrap: anywhere !important;
+	word-break: break-word;
+}
+body.fm350-app-page .fm350-card-value {
+	white-space: normal !important;
+	text-overflow: clip !important;
+	overflow: visible !important;
+}
+body.fm350-app-page .fm350-card-sub {
+	white-space: normal !important;
+	text-overflow: clip !important;
+}
+
+/* 状态页信号动态 SVG 仪表 */
+.fm350-signal-meter { width: 64px; height: 42px; display: inline-block; vertical-align: middle; }
+.fm350-signal-meter .fm-sig-wave { animation: fm-wave-soft 2.4s ease-in-out infinite; }
+.fm350-signal-meter .fm-sig-flow { animation: fm-pkt-x 2.2s linear infinite; }
+
+/* 连接与接口 5 张卡片自适应排布：宽屏 5 列、中屏 2+2+全宽、手机 2+2+全宽，无孤列左空 */
+@media (min-width: 1200px) {
+	body.fm350-app-page .fm350-grid-conn { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+}
+@media (max-width: 1199px) {
+	body.fm350-app-page .fm350-grid-conn { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+	body.fm350-app-page .fm350-grid-conn > *:nth-child(5):last-child { grid-column: 1 / -1 !important; }
+}
+@media (max-width: 359px) {
+	body.fm350-app-page .fm350-grid-conn { grid-template-columns: 1fr !important; }
+	body.fm350-app-page .fm350-grid-conn > *:nth-child(5):last-child { grid-column: auto !important; }
+}
+
+/* ================= 4. 按钮 / 输入框 / 胶囊统一 ================= */
+
+body.fm350-app-page .fm350-refresh-btn,
+body.fm350-app-page .mt5700-btn,
+body.fm350-app-page button.cbi-button,
+body.fm350-app-page .cbi-button-row .cbi-button,
+body.fm350-app-page .cbi-page-actions button,
+body.fm350-app-page .cbi-page-actions input[type="button"],
+body.fm350-app-page .cbi-page-actions input[type="submit"] {
+	min-height: 40px !important;
+	padding: 8px 15px !important;
+	border-radius: 10px !important;
+	font-size: 0.85rem !important;
+	font-weight: 600 !important;
+	line-height: 1.25 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	gap: 6px !important;
+	box-sizing: border-box;
+	cursor: pointer;
+	transition: transform 0.15s ease, box-shadow 0.2s ease, background-color 0.2s ease, border-color 0.2s ease !important;
+}
+body.fm350-app-page .fm350-refresh-btn,
+body.fm350-app-page .mt5700-btn-primary,
+body.fm350-app-page button.cbi-button-action:not(.cbi-button-negative),
+body.fm350-app-page .cbi-page-actions .cbi-button-save {
+	background: linear-gradient(135deg, #2563eb, #0ea5e9) !important;
+	background-image: linear-gradient(135deg, #2563eb, #0ea5e9) !important;
+	color: #ffffff !important;
+	border: 1px solid transparent !important;
+	box-shadow: 0 4px 12px rgba(37, 99, 235, 0.22) !important;
+	--fm-ico-accent: #ffffff !important;
+}
+body.fm350-app-page .mt5700-btn-primary .fm-ico,
+body.fm350-app-page .fm350-refresh-btn .fm-ico { color: #ffffff; }
+
+body.fm350-app-page .mt5700-btn-secondary,
+body.fm350-app-page .mt5700-btn-ghost,
+body.fm350-app-page button.cbi-button:not(.cbi-button-action):not(.cbi-button-negative) {
+	background: rgba(255, 255, 255, 0.92) !important;
+	color: var(--fm-body) !important;
+	border: 1px solid rgba(148, 163, 184, 0.34) !important;
+	box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+}
+html.at-dark body.fm350-app-page .mt5700-btn-secondary,
+html.at-dark body.fm350-app-page .mt5700-btn-ghost,
+html.at-dark body.fm350-app-page button.cbi-button:not(.cbi-button-action):not(.cbi-button-negative) {
+	background: rgba(30, 41, 59, 0.92) !important;
+}
+
+body.fm350-app-page .mt5700-btn-danger,
+body.fm350-app-page button.cbi-button-negative,
+body.fm350-app-page .fm350-danger-btn {
+	background: rgba(254, 242, 242, 0.95) !important;
+	color: #dc2626 !important;
+	border: 1px solid rgba(248, 113, 113, 0.42) !important;
+	box-shadow: none !important;
+	--fm-ico-accent: #ef4444 !important;
+}
+body.fm350-app-page .mt5700-btn:hover,
+body.fm350-app-page .fm350-refresh-btn:hover,
+body.fm350-app-page button.cbi-button:hover { transform: translateY(-1px); }
+body.fm350-app-page .fm350-refresh-btn.is-refreshing .fm-ico { animation: fm-rotate 0.9s linear infinite; }
+body.fm350-app-page button:focus-visible,
+body.fm350-app-page a:focus-visible,
+body.fm350-app-page select:focus-visible,
+body.fm350-app-page input:focus-visible {
+	outline: 2px solid rgba(37, 99, 235, 0.65) !important;
+	outline-offset: 2px;
+}
+
+body.fm350-app-page input[type="text"],
+body.fm350-app-page input[type="number"],
+body.fm350-app-page input[type="password"],
+body.fm350-app-page select,
+body.fm350-app-page textarea {
+	border-radius: 10px !important;
+	min-height: 40px;
+	box-sizing: border-box;
+}
+body.fm350-app-page input:focus,
+body.fm350-app-page select:focus,
+body.fm350-app-page textarea:focus {
+	border-color: #60a5fa !important;
+	box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14) !important;
+	outline: none !important;
+}
+
+/* 幽灵按钮防线：隐藏态绝不可见，不用可见性覆盖主题 */
+body.fm350-app-page .cbi-hidden,
+body.fm350-app-page .hide,
+body.fm350-app-page [hidden],
+body.fm350-app-page .cbi-value.cbi-hidden {
+	display: none !important;
+	visibility: hidden !important;
+}
+
+/* 药丸/频段按钮（从 <span> 升级为 <button> 后的统一样式） */
+body.fm350-app-page .fm350-net2-chip {
+	appearance: none !important;
+	font-family: inherit !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	gap: 6px !important;
+	min-height: 40px !important;
+	padding: 8px 14px !important;
+	border-radius: 11px !important;
+	border: 1px solid rgba(148, 163, 184, 0.32) !important;
+	background: rgba(255, 255, 255, 0.95) !important;
+	color: var(--fm-body) !important;
+	font-size: 0.84rem !important;
+	font-weight: 600 !important;
+	line-height: 1.2 !important;
+	box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+	cursor: pointer !important;
+	transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease !important;
+}
+body.fm350-app-page .fm350-net2-chip:hover { transform: translateY(-1px); border-color: rgba(37, 99, 235, 0.4) !important; }
+body.fm350-app-page .fm350-net2-chip.on {
+	background: linear-gradient(135deg, #2563eb, #0ea5e9) !important;
+	color: #ffffff !important;
+	border-color: transparent !important;
+	box-shadow: 0 4px 12px rgba(37, 99, 235, 0.24) !important;
+	--fm-ico-accent: #ffffff !important;
+}
+body.fm350-app-page .fm350-net2-chip .fm350-dot {
+	display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px;
+}
+body.fm350-app-page .fm350-chips-flex { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* 网络页诊断告警与排序表头 */
+body.fm350-app-page .fm350-net2-diag {
+	display: flex !important;
+	align-items: flex-start !important;
+	gap: 10px !important;
+	line-height: 1.55 !important;
+	border-radius: 12px !important;
+	padding: 11px 14px !important;
+	margin-bottom: 8px !important;
+	overflow-wrap: anywhere;
+}
+body.fm350-app-page .fm350-net2-diag .fm-ico { margin-top: 2px; flex: 0 0 auto; }
+body.fm350-app-page th[data-key="arfcn"],
+body.fm350-app-page th[data-key="pci"],
+body.fm350-app-page th[data-key="rsrp"],
+body.fm350-app-page th[data-key="rsrq"],
+body.fm350-app-page th[data-key="sinr"] { cursor: pointer; user-select: none; }
+body.fm350-app-page .fm-th-inner { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+
+/* 设置页/拨号页图例图标盒 */
+body.fm350-app-page .cbi-section-legend,
+body.fm350-app-page h3.cbi-section-legend {
+	display: flex !important;
+	align-items: center !important;
+	gap: 9px !important;
+}
+body.fm350-app-page .fm350-legend-icon {
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	width: 30px !important;
+	height: 30px !important;
+	border-radius: 9px !important;
+	background: rgba(37, 99, 235, 0.09) !important;
+	color: var(--fm-p) !important;
+	flex: 0 0 30px !important;
+	margin: 0 !important;
+}
+body.fm350-app-page .fm350-legend-icon svg { width: 19px; height: 19px; }
+
+/* 拨号与设置：隐藏 mapNode 原生的外部裸标题，改由统一 Hero 承载 */
+body.fm350-app-page .fm350-map-native-head { display: none !important; }
+body.fm350-app-page .fm350-map-lead {
+	display: flex; align-items: flex-start; gap: 7px;
+	margin: 2px 0 12px; padding: 10px 13px;
+	border-radius: 11px; background: rgba(37, 99, 235, 0.055);
+	color: var(--fm-muted); font-size: 0.8rem; line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+body.fm350-app-page .fm350-map-lead .fm-ico { flex: 0 0 auto; margin-top: 2px; }
+
+/* Hero 徽章内嵌 svg 对齐 */
+body.fm350-app-page .fm350-badge,
+body.fm350-app-page .fm350-status-pill,
+body.fm350-app-page .fm350-chip-pill {
+	border-radius: 999px !important;
+	white-space: normal !important;
+}
+body.fm350-app-page .fm350-chip-pill code { overflow-wrap: anywhere; word-break: break-all; }
+
+/* AT 页快捷库按钮与工具按钮 */
+body.fm350-app-page .fm350-at-hero { padding: 18px 22px !important; }
+body.fm350-app-page .fm350-at-hero .fm-hero-avatar { background: rgba(37, 99, 235, 0.09) !important; color: var(--fm-p) !important; }
+
+/* ================= 5. 短信页收口（去二次元后统一玻璃风） ================= */
+
+body.fm350-app-page .mt5700-sms-shell { background: transparent !important; }
+body.fm350-app-page .mt5700-sms-side-head {
+	display: flex !important;
+	align-items: center !important;
+	gap: 9px !important;
+	padding: 12px 14px 8px !important;
+	font-weight: 700 !important;
+	color: var(--fm-ink) !important;
+}
+body.fm350-app-page .mt5700-sms-mark {
+	width: 34px !important;
+	height: 34px !important;
+	border-radius: 10px !important;
+	background: rgba(37, 99, 235, 0.10) !important;
+	color: var(--fm-p) !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	font-size: 0 !important;
+	flex: 0 0 34px !important;
+	box-shadow: none !important;
+}
+body.fm350-app-page .mt5700-sms-storage {
+	margin-left: auto !important;
+	font-size: 0.72rem !important;
+	font-weight: 500 !important;
+	color: var(--fm-muted) !important;
+	background: rgba(148, 163, 184, 0.12) !important;
+	padding: 3px 9px !important;
+	border-radius: 999px !important;
+	white-space: nowrap !important;
+}
+body.fm350-app-page .mt5700-sms-filters {
+	background: rgba(148, 163, 184, 0.13) !important;
+	border-radius: 11px !important;
+	padding: 3px !important;
+	gap: 3px !important;
+	margin: 8px 12px !important;
+}
+body.fm350-app-page .mt5700-sms-filter {
+	min-height: 34px !important;
+	border-radius: 8px !important;
+	border: 0 !important;
+	background: transparent !important;
+	color: var(--fm-muted) !important;
+	font-weight: 600 !important;
+	font-size: 0.8rem !important;
+	box-shadow: none !important;
+}
+body.fm350-app-page .mt5700-sms-filter.active {
+	background: var(--fm-card-solid) !important;
+	color: var(--fm-p) !important;
+	box-shadow: 0 2px 6px rgba(15, 23, 42, 0.09) !important;
+}
+
+body.fm350-app-page .mt5700-sms-conv {
+	border-radius: 12px !important;
+	border: 1px solid transparent !important;
+	background: transparent !important;
+	margin: 3px 8px !important;
+	padding: 10px 11px !important;
+	min-height: 68px !important;
+	display: flex !important;
+	align-items: center !important;
+	gap: 10px !important;
+	text-align: left !important;
+	width: calc(100% - 16px) !important;
+	box-sizing: border-box;
+}
+body.fm350-app-page .mt5700-sms-conv.active {
+	background: rgba(37, 99, 235, 0.08) !important;
+	border-color: rgba(37, 99, 235, 0.2) !important;
+}
+body.fm350-app-page .mt5700-sms-conv-copy { flex: 1 1 auto !important; min-width: 0 !important; }
+body.fm350-app-page .mt5700-sms-conv-name { color: var(--fm-ink) !important; font-weight: 600 !important; }
+body.fm350-app-page .mt5700-sms-conv-preview {
+	display: block !important;
+	min-width: 0 !important;
+	max-width: 100% !important;
+	overflow: hidden !important;
+	text-overflow: ellipsis !important;
+	white-space: nowrap !important;
+	font-size: 0.76rem !important;
+	color: var(--fm-muted) !important;
+}
+body.fm350-app-page .mt5700-sms-conv-time {
+	flex: 0 0 auto !important;
+	margin-left: 4px !important;
+	font-size: 0.69rem !important;
+	color: #94a3b8 !important;
+	max-width: none !important;
+	overflow: visible !important;
+	text-overflow: clip !important;
+	white-space: nowrap !important;
+	align-self: flex-start;
+	padding-top: 1px;
+}
+body.fm350-app-page .fm-t-short { display: none; }
+
+body.fm350-app-page .mt5700-sms-newbtn {
+	background: linear-gradient(135deg, #2563eb, #0ea5e9) !important;
+	color: #ffffff !important;
+	border-radius: 11px !important;
+	min-height: 42px !important;
+	font-weight: 600 !important;
+	box-shadow: 0 4px 12px rgba(37, 99, 235, 0.22) !important;
+}
+body.fm350-app-page .mt5700-sms-back {
+	min-width: 40px !important;
+	min-height: 40px !important;
+	border-radius: 10px !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+}
+body.fm350-app-page .mt5700-sms-empty-icon {
+	display: inline-flex !important; align-items: center; justify-content: center;
+	background: rgba(37, 99, 235, 0.08) !important; color: var(--fm-p) !important;
+	border-radius: 18px !important;
+}
+body.fm350-app-page .mt5700-sms-search-icon .fm-ico { color: var(--fm-muted); }
+
+/* 短信空态/加载态去掉纯文本单调感 */
+body.fm350-app-page .mt5700-loading-text { color: var(--fm-muted) !important; font-size: 0.85rem !important; }
+body.fm350-app-page .mt5700-toast { border-radius: 12px !important; backdrop-filter: blur(12px); box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16) !important; }
+
+@media (max-width: 640px) {
+	body.fm350-app-page .fm-t-full { display: none; }
+	body.fm350-app-page .fm-t-short { display: inline; }
+	body.fm350-app-page .mt5700-sms-side-head { padding: 10px 12px 6px !important; }
+	body.fm350-app-page .mt5700-sms-filter { min-height: 36px !important; }
+	body.fm350-app-page .mt5700-btn { min-height: 38px !important; padding: 7px 11px !important; font-size: 0.8rem !important; }
+	body.fm350-app-page .mt5700-hero-card { padding: 13px 15px !important; border-radius: 15px !important; margin-bottom: 12px !important; }
+	body.fm350-app-page .mt5700-hero-title { font-size: 1.08rem !important; margin: 5px 0 3px !important; }
+	body.fm350-app-page .mt5700-hero-desc { font-size: 0.76rem !important; }
+	body.fm350-app-page .fm-hero-emblem { width: 58px !important; height: 58px !important; }
+	body.fm350-app-page .fm-emblem { width: 56px; height: 56px; }
+	body.fm350-app-page .mt5700-hero-art { flex-basis: 58px !important; width: 58px !important; }
+}
+
+/* ================= 6. 模态框：右上角简洁 × + 底部固定操作栏 ================= */
+
+body.fm350-app-page .mt5700-modal,
+body.fm350-app-page .modal {
+	border-radius: 20px !important;
+	border: 1px solid var(--fm-line) !important;
+	background: var(--fm-card-solid) !important;
+	color: var(--fm-ink) !important;
+	box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24) !important;
+	max-width: min(94vw, 560px) !important;
+	max-height: 88dvh !important;
+	overflow: auto !important;
+	box-sizing: border-box;
+}
+body.fm350-app-page .mt5700-modal { position: relative; padding: 20px !important; }
+body.fm350-app-page .mt5700-modal-footer {
+	display: flex !important;
+	flex-wrap: wrap !important;
+	justify-content: flex-end !important;
+	gap: 8px !important;
+	margin-top: 18px !important;
+	padding-top: 12px !important;
+	border-top: 1px solid var(--fm-line) !important;
+	background: var(--fm-card-solid) !important;
+	position: sticky !important;
+	bottom: -20px !important;
+	padding-bottom: 2px !important;
+}
+body.fm350-app-page .mt5700-modal-close,
+body.fm350-app-page .modal > .close {
+	position: absolute !important;
+	top: 12px !important;
+	right: 12px !important;
+	width: 32px !important;
+	height: 32px !important;
+	min-height: 32px !important;
+	padding: 0 !important;
+	border-radius: 50% !important;
+	background: rgba(148, 163, 184, 0.12) !important;
+	color: var(--fm-muted) !important;
+	border: 0 !important;
+	box-shadow: none !important;
+	font-size: 0 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+}
+body.fm350-app-page .mt5700-modal-close:hover { background: rgba(148, 163, 184, 0.22) !important; color: var(--fm-ink) !important; }
+
+@media (max-width: 640px) {
+	body.fm350-app-page .mt5700-modal {
+		width: calc(100vw - 24px) !important;
+		max-width: calc(100vw - 24px) !important;
+		padding: 16px !important;
+		border-radius: 16px !important;
+	}
+	body.fm350-app-page .mt5700-modal-footer button { flex: 1 1 auto !important; min-height: 42px !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	body.fm350-app-page *,
+	body.fm350-app-page *::before,
+	body.fm350-app-page *::after {
+		transition-duration: 0.01ms !important;
+	}
+	body.fm350-app-page .mt5700-hero-badge-dot { animation: none !important; }
+}
+
+
+/* ---------- 补充：页头徽标不被旧圆形头像框裁剪、at-modal 收口与右上关闭按钮 ---------- */
+body.fm350-app-page .fm-hero-emblem,
+body.fm350-app-page .mt-mascot-avatar.fm-hero-emblem {
+	width: 84px !important;
+	height: 84px !important;
+	background: transparent !important;
+	border: 0 !important;
+	border-radius: 0 !important;
+	box-shadow: none !important;
+	overflow: visible !important;
+	margin: 0 !important;
+	padding: 0 !important;
+}
+body.fm350-app-page .fm-hero-emblem .fm-emblem { width: 84px !important; height: 84px !important; }
+body.fm350-app-page .at-modal-mask {
+	position: fixed !important;
+	inset: 0 !important;
+	display: flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	padding: 16px !important;
+	background: rgba(15, 23, 42, 0.45) !important;
+	backdrop-filter: blur(6px) !important;
+	-webkit-backdrop-filter: blur(6px) !important;
+	z-index: 9999 !important;
+}
+body.fm350-app-page .at-modal {
+	position: relative !important;
+	width: min(520px, calc(100vw - 32px)) !important;
+	max-width: calc(100vw - 32px) !important;
+	max-height: min(86vh, 820px) !important;
+	display: flex !important;
+	flex-direction: column !important;
+	background: rgba(255, 255, 255, 0.97) !important;
+	color: #1e293b !important;
+	border-radius: 20px !important;
+	box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28) !important;
+	overflow: hidden !important;
+}
+body.fm350-app-page.at-dark .at-modal,
+body.fm350-app-page html.at-dark .at-modal {
+	background: rgba(20, 30, 52, 0.97) !important;
+	color: #e2e8f0 !important;
+}
+body.fm350-app-page .at-modal-wide { width: min(560px, calc(100vw - 32px)) !important; }
+body.fm350-app-page .at-modal-head {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 16px 20px 12px;
+	border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+body.fm350-app-page .at-modal-title { margin: 0 !important; font-size: 17px !important; font-weight: 700 !important; }
+body.fm350-app-page .fm-modal-close {
+	flex: 0 0 auto;
+	width: 40px !important;
+	height: 40px !important;
+	min-width: 40px !important;
+	min-height: 40px !important;
+	border-radius: 12px !important;
+	border: 1px solid rgba(148, 163, 184, 0.28) !important;
+	background: rgba(148, 163, 184, 0.1) !important;
+	color: inherit !important;
+	font-size: 22px !important;
+	line-height: 1 !important;
+	cursor: pointer;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	visibility: visible !important;
+	opacity: 1 !important;
+}
+body.fm350-app-page .fm-modal-close:hover { background: rgba(37, 99, 235, 0.14) !important; }
+body.fm350-app-page .at-modal .at-modal-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto !important;
+	padding: 16px 20px !important;
+	margin: 0 !important;
+}
+body.fm350-app-page .at-modal .at-modal-actions {
+	flex: 0 0 auto;
+	position: sticky !important;
+	bottom: 0 !important;
+	margin: 0 !important;
+	padding: 12px 20px 16px !important;
+	background: inherit !important;
+	border-top: 1px solid rgba(148, 163, 184, 0.2);
+	display: flex !important;
+	flex-direction: row !important;
+	justify-content: flex-end !important;
+	gap: 10px !important;
+}
+body.fm350-app-page .at-modal .at-modal-actions .at-btn,
+body.fm350-app-page .at-modal .at-modal-actions .cbi-button {
+	min-height: 44px !important;
+	min-width: 96px !important;
+	border-radius: 12px !important;
+	width: auto !important;
+}
+@media (max-width: 640px) {
+	body.fm350-app-page .at-modal-mask { align-items: flex-end !important; padding: 8px !important; }
+	body.fm350-app-page .at-modal { max-height: 90dvh !important; border-radius: 20px 20px 14px 14px !important; }
+	body.fm350-app-page .at-modal .at-modal-actions .at-btn { flex: 1 1 0 !important; }
+}
+body.fm350-app-page .fm-loading-icon svg { animation: none; }
+
+
+/* ================= 真实可见 Vantage 页签 .vt-pagetabs（覆盖主题样式） ================= */
+body.fm350-app-page nav#vt-tabs.vt-tabs {
+	margin: 0 0 16px !important;
+	padding: 0 !important;
+	background: transparent !important;
+	border: 0 !important;
+	border-bottom: 0 !important;
+	box-shadow: none !important;
+}
+body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs,
+body.fm350-app-page nav#vt-tabs .vt-pagetabs {
+	display: grid !important;
+	grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+	flex-wrap: nowrap !important;
+	gap: 6px !important;
+	width: 100% !important;
+	margin: 0 !important;
+	padding: 5px !important;
+	overflow-x: visible !important;
+	border-radius: 16px !important;
+	background: rgba(255, 255, 255, 0.78) !important;
+	border: 1px solid rgba(148, 163, 184, 0.2) !important;
+	box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06) !important;
+	backdrop-filter: blur(14px) !important;
+	-webkit-backdrop-filter: blur(14px) !important;
+}
+body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab {
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	gap: 7px !important;
+	min-height: 42px !important;
+	min-width: 0 !important;
+	padding: 8px 8px !important;
+	border-radius: 12px !important;
+	border: 1px solid transparent !important;
+	background: transparent !important;
+	color: #475569 !important;
+	box-shadow: none !important;
+	font-size: 13.5px !important;
+	font-weight: 500 !important;
+	line-height: 1.3 !important;
+	text-decoration: none !important;
+	white-space: nowrap !important;
+	transition: background-color 0.2s ease, color 0.2s ease, transform 0.15s ease !important;
+}
+body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab::before,
+body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab::after {
+	display: none !important;
+	content: none !important;
+}
+body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab .at-tabmenu-icon {
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	width: 20px !important;
+	height: 20px !important;
+	flex: 0 0 20px !important;
+	margin: 0 !important;
+	color: #2563eb !important;
+	vertical-align: middle !important;
+}
+body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab .at-tabmenu-icon svg {
+	width: 20px !important;
+	height: 20px !important;
+	color: inherit !important;
+}
+body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab:hover {
+	background: rgba(37, 99, 235, 0.09) !important;
+	color: #1d4ed8 !important;
+	border-color: rgba(37, 99, 235, 0.15) !important;
+}
+body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab[aria-current="page"] {
+	background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%) !important;
+	color: #ffffff !important;
+	border-color: transparent !important;
+	box-shadow: 0 8px 18px rgba(37, 99, 235, 0.26) !important;
+	font-weight: 600 !important;
+}
+body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab[aria-current="page"] .at-tabmenu-icon {
+	color: #ffffff !important;
+}
+body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab:focus-visible {
+	outline: 2px solid #0ea5e9 !important;
+	outline-offset: 2px !important;
+}
+@media (max-width: 820px) {
+	body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs,
+	body.fm350-app-page nav#vt-tabs .vt-pagetabs {
+		display: flex !important;
+		flex-wrap: nowrap !important;
+		overflow-x: auto !important;
+		overflow-y: hidden !important;
+		scrollbar-width: none !important;
+		-ms-overflow-style: none !important;
+		scroll-snap-type: x proximity;
+		padding: 5px !important;
+		gap: 5px !important;
+	}
+	body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs::-webkit-scrollbar { display: none !important; }
+	body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab {
+		flex: 0 0 auto !important;
+		scroll-snap-align: center !important;
+		min-height: 40px !important;
+		padding: 7px 12px !important;
+		font-size: 13px !important;
+	}
+}
+
+/* ---------- 状态卡头部/数值布局与图标盒统一 ---------- */
+body.fm350-app-page .fm350-glass-card .fm350-card-header {
+	justify-content: flex-start !important;
+	align-items: center !important;
+	gap: 10px !important;
+}
+body.fm350-app-page .fm350-glass-card .fm350-card-icon-box {
+	flex: 0 0 34px !important;
+	width: 34px !important;
+	height: 34px !important;
+	min-width: 34px !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	border-radius: 10px !important;
+	background: linear-gradient(135deg, rgba(37, 99, 235, 0.11), rgba(14, 165, 233, 0.08)) !important;
+	border: 1px solid rgba(37, 99, 235, 0.12) !important;
+	color: #2563eb !important;
+}
+body.fm350-app-page .fm350-glass-card .fm350-card-title {
+	flex: 1 1 auto;
+	min-width: 0;
+	text-align: left !important;
+	font-weight: 600 !important;
+	color: #334155 !important;
+}
+body.fm350-app-page .fm350-glass-card .fm350-card-value {
+	display: flex !important;
+	flex-direction: row !important;
+	align-items: center !important;
+	flex-wrap: wrap !important;
+	gap: 10px !important;
+	font-size: clamp(19px, 1.65vw, 25px) !important;
+	line-height: 1.28 !important;
+	font-weight: 700 !important;
+	letter-spacing: -0.01em;
+	overflow-wrap: anywhere !important;
+	word-break: normal !important;
+}
+body.fm350-app-page .fm350-glass-card .fm350-card-value .fm350-signal-meter {
+	flex: 0 0 auto !important;
+	width: 56px !important;
+	display: inline-flex !important;
+	align-items: center !important;
+}
+body.fm350-app-page .fm350-glass-card .fm350-card-value .fm350-signal-meter svg {
+	width: 56px !important;
+	height: 40px !important;
+	max-width: none !important;
+}
+body.fm350-app-page .fm350-glass-card .fm350-card-sub {
+	overflow-wrap: anywhere !important;
+	line-height: 1.5 !important;
+}
+
+/* ---------- map 说明单一条（原地美化） ---------- */
+body.fm350-app-page .cbi-map > .fm350-map-native-head { display: none !important; }
+body.fm350-app-page .cbi-map > .fm350-map-lead,
+body.fm350-app-page .fm350-hint-wrap.fm350-map-lead {
+	display: flex !important;
+	align-items: flex-start !important;
+	gap: 10px !important;
+	margin: 0 0 16px !important;
+	padding: 11px 14px !important;
+	border-radius: 12px !important;
+	background: rgba(37, 99, 235, 0.07) !important;
+	border: 1px solid rgba(37, 99, 235, 0.12) !important;
+	color: #334155 !important;
+	font-size: 13px !important;
+	line-height: 1.55 !important;
+}
+body.fm350-app-page .fm350-map-lead .fm-lead-ico {
+	flex: 0 0 auto;
+	color: #2563eb;
+	display: inline-flex;
+	margin-top: 1px;
+}
+
+
+/* ---------- 反制 vantage-compat.css 的 :is(#view, ...) 高特异性规则（ID 级特异性 + 末尾加载） ---------- */
+html body.fm350-app-page :is(#view, #modal_overlay, .at-modal-mask, .mt5700-modal-mask, .fm350-net2-mask) :is(.at-modal-actions, .mt5700-modal-actions, .mt5700-modal-footer, .modal-footer, .cbi-modal-actions) {
+	flex-direction: row !important;
+	flex-wrap: wrap !important;
+	justify-content: flex-end !important;
+	align-items: center !important;
+	gap: 10px !important;
+}
+html body.fm350-app-page :is(#view, #modal_overlay, .at-modal-mask, .mt5700-modal-mask, .fm350-net2-mask) :is(.at-btn-primary, .mt5700-btn-primary, .cbi-button-action, .cbi-button-apply, .fm350-refresh-btn) {
+	background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%) !important;
+	background-color: #2563eb !important;
+	border: 1px solid transparent !important;
+	color: #ffffff !important;
+	box-shadow: 0 6px 16px rgba(37, 99, 235, 0.22) !important;
+}
+html body.fm350-app-page :is(#view, #modal_overlay, .at-modal-mask, .mt5700-modal-mask, .fm350-net2-mask) :is(.at-btn-primary, .mt5700-btn-primary, .cbi-button-action, .cbi-button-apply, .fm350-refresh-btn):hover:not(:disabled) {
+	background: linear-gradient(135deg, #1d4ed8 0%, #0284c7 100%) !important;
+	color: #ffffff !important;
+}
+html body.fm350-app-page :is(#view, #modal_overlay, .at-modal-mask, .mt5700-modal-mask, .fm350-net2-mask) :is(.at-btn-neutral, .mt5700-btn-secondary, .cbi-button-neutral) {
+	background: rgba(148, 163, 184, 0.12) !important;
+	border: 1px solid rgba(148, 163, 184, 0.3) !important;
+	color: #334155 !important;
+	box-shadow: none !important;
+}
+html body.fm350-app-page :is(#view, #modal_overlay, .at-modal-mask, .mt5700-modal-mask, .fm350-net2-mask) .at-btn:focus-visible {
+	outline: 2px solid #0ea5e9 !important;
+	outline-offset: 2px !important;
+}
+@media (max-width: 640px) {
+	html body.fm350-app-page :is(.at-modal-mask, .mt5700-modal-mask, #modal_overlay) :is(.at-modal-actions, .mt5700-modal-footer, .modal-footer) {
+		flex-direction: row !important;
+		flex-wrap: nowrap !important;
+	}
+	html body.fm350-app-page :is(.at-modal-mask, .mt5700-modal-mask, #modal_overlay) :is(.at-modal-actions, .mt5700-modal-footer, .modal-footer) > :is(.at-btn, .mt5700-btn, .btn) {
+		flex: 1 1 0 !important;
+		width: auto !important;
+		min-height: 44px !important;
+	}
+}
+
+/* 原生折叠提示条在 Hero 与首个 section 之间的干净间距 */
+body.fm350-app-page .cbi-map > .fm350-hint-wrap {
+	position: relative !important;
+	top: auto !important;
+	bottom: auto !important;
+	margin: 4px 0 14px !important;
+}
+body.fm350-app-page .cbi-map > .fm350-hint-wrap .fm350-hint-toggle {
+	min-width: 32px !important;
+	min-height: 32px !important;
+}
+
+
+/* ---------- 卡片内容顶部紧凑对齐与 Hero 手机端换行收口 ---------- */
+body.fm350-app-page .fm350-glass-card .fm350-card-body {
+	justify-content: flex-start !important;
+	align-items: flex-start !important;
+	gap: 8px !important;
+}
+body.fm350-app-page .fm350-glass-card .fm350-card-value { margin-top: 2px !important; margin-bottom: 0 !important; }
+body.fm350-app-page .fm350-glass-card .fm350-card-sub { margin-top: 0 !important; }
+body.fm350-app-page .fm350-net2-table th:focus,
+body.fm350-app-page .fm350-net2-table th:focus-visible {
+	outline: 2px solid #0ea5e9 !important;
+	outline-offset: -2px !important;
+	border-radius: 8px !important;
+}
+@media (max-width: 640px) {
+	body.fm350-app-page .fm350-hero { flex-wrap: wrap !important; row-gap: 8px !important; }
+	body.fm350-app-page .fm350-hero > div:first-child,
+	body.fm350-app-page .fm350-hero-info,
+	body.fm350-app-page .fm350-hero-text { flex: 1 1 calc(100% - 112px) !important; min-width: 0 !important; }
+	body.fm350-app-page .fm350-hero-desc,
+	body.fm350-app-page .fm350-hero-sub,
+	body.fm350-app-page .fm350-hero p { flex: 1 1 100% !important; width: 100% !important; overflow-wrap: anywhere !important; }
+}
+
+body.fm350-app-page .fm350-glass-card { justify-content: flex-start !important; }
+body.fm350-app-page .fm350-glass-card .fm350-card-header { margin-bottom: 10px !important; }

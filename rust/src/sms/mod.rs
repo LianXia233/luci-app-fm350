@@ -106,12 +106,38 @@ fn run(at: &AtHandle, prio: AtPriority, cfg: &Config, cmd: &str) -> AtResult<Str
     at.run(prio, cfg, move |p, _| p.command(&owned))
 }
 
-/// 列出全部短信。
+/// 在**单个** worker 闭包内执行列表事务（`AtHandle::run` 的 Job 边界即事务边界）。
+///
+/// 旧实现把 CMGF=0 / CSCS / CMGL=4 拆成 3 次独立的 P2 排队调用：每条都可能
+/// 被后台巡检或其它请求插队，各自最多等 QUEUE_WAIT（P2 = 15 s），最坏 45 s
+/// 远超 rpcd 12 s 读超时。合并为 P1 单 Job 后中途不再被抢占，预算也稳定收敛。
+fn list_on_port(p: &mut crate::at::AtPort) -> AtResult<(Vec<Sms>, Option<Storage>, usize)> {
+    let _ = p.command(at_cmd::CMGF_PDU);
+    let _ = p.command(at_cmd::CSCS_GSM);
+    let resp = p.command(at_cmd::CMGL_ALL)?;
+    let raw_lines = resp
+        .lines()
+        .filter(|l| l.trim_start().starts_with("+CMGL:"))
+        .count();
+    let entries = parse_list(&resp);
+    // 存储用量顺带在同一事务里读取：失败不影响已取回的短信列表。
+    let storage = p.command(at_cmd::CPMS_READ).ok().map(|r| parse_storage(&r));
+    Ok((entries, storage, raw_lines))
+}
+
+/// 列出全部短信（P1 用户级单事务）。
 pub fn list(at: &AtHandle, cfg: &Config) -> AtResult<Vec<Sms>> {
-    let _ = run(at, AtPriority::Normal, cfg, at_cmd::CMGF_PDU)?;
-    let _ = run(at, AtPriority::Normal, cfg, at_cmd::CSCS_GSM)?;
-    let resp = run(at, AtPriority::Normal, cfg, at_cmd::CMGL_ALL)?;
-    Ok(parse_list(&resp))
+    at.run(AtPriority::High, cfg, |p, _| {
+        list_on_port(p).map(|(v, _, _)| v)
+    })
+}
+
+/// 一次列表事务同时返回短信列表、存储用量与原始 +CMGL 行数。
+pub fn list_with_storage(
+    at: &AtHandle,
+    cfg: &Config,
+) -> AtResult<(Vec<Sms>, Option<Storage>, usize)> {
+    at.run(AtPriority::High, cfg, |p, _| list_on_port(p))
 }
 
 /// 发送短信。
@@ -173,7 +199,7 @@ pub fn delete(at: &AtHandle, cfg: &Config, index: i64) -> AtResult<String> {
 
 /// 查询短信存储用量。
 pub fn storage(at: &AtHandle, cfg: &Config) -> AtResult<Storage> {
-    let r = run(at, AtPriority::Normal, cfg, at_cmd::CPMS_READ)?;
+    let r = run(at, AtPriority::High, cfg, at_cmd::CPMS_READ)?;
     Ok(parse_storage(&r))
 }
 

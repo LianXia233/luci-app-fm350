@@ -81,7 +81,27 @@ var Ui = (function () {
 	api.promptModal = function (title, fields, onOk) {
 		var mask = E('div', { 'class': 'at-modal-mask' });
 		var box = E('div', { 'class': 'at-modal at-modal-wide' });
-		var h = E('h4', { 'class': 'at-modal-title' }, title);
+		var h = E('div', { 'class': 'at-modal-head' }, [
+			E('h4', { 'class': 'at-modal-title' }, title)
+		]);
+		var closeBtn = E('button', {
+			type: 'button',
+			'class': 'fm-modal-close',
+			'aria-label': _('关闭弹窗')
+		}, '×');
+		var closed = false;
+		function closeModal() {
+			if (closed) return;
+			closed = true;
+			document.removeEventListener('keydown', onKeydown, true);
+			if (mask.parentNode) mask.parentNode.removeChild(mask);
+		}
+		function onKeydown(ev) {
+			if (ev.key === 'Escape') { ev.preventDefault(); closeModal(); }
+		}
+		closeBtn.addEventListener('click', closeModal);
+		h.appendChild(closeBtn);
+		document.addEventListener('keydown', onKeydown, true);
 		var body = E('div', { 'class': 'at-modal-body' });
 		var inputs = {};
 		for (var i = 0; i < fields.length; i++) {
@@ -114,23 +134,23 @@ var Ui = (function () {
 			inputs[f.key] = input;
 		}
 		var actions = E('div', { 'class': 'at-modal-actions' });
-		var cancel = api.button('取消', 'cbi-button-neutral', function () {
-			if (mask.parentNode) mask.parentNode.removeChild(mask);
-		});
-		var ok = api.button('确定', 'cbi-button-positive', function () {
+		var cancel = api.button(_('取消'), 'cbi-button-neutral', function () { closeModal(); });
+		var ok = api.button(_('确定'), 'cbi-button-positive', function () {
 			var values = {};
 			for (var key in inputs) values[key] = inputs[key].value;
-			if (mask.parentNode) mask.parentNode.removeChild(mask);
+			closeModal();
 			if (onOk) onOk(values);
 		});
 		actions.appendChild(cancel);
 		actions.appendChild(ok);
 		box.appendChild(h);
+		box.setAttribute('role', 'dialog');
+		box.setAttribute('aria-modal', 'true');
 		box.appendChild(body);
 		box.appendChild(actions);
 		mask.appendChild(box);
 		mask.addEventListener('click', function (e) {
-			if (e.target === mask && mask.parentNode) mask.parentNode.removeChild(mask);
+			if (e.target === mask) closeModal();
 		});
 		document.body.appendChild(mask);
 		return mask;
@@ -203,7 +223,7 @@ var Ui = (function () {
 		}
 
 		var err = AtWs.client.error || AtWs.client.backendDownError
-			|| '正在等待 at-webserver 服务启动，页面会在恢复后自动刷新。';
+			|| '正在等待 FM350 后端服务启动，页面会在恢复后自动刷新。';
 		var banner = E('div', {
 			'class': 'alert-message warning mt5700-float-notice',
 			'role': 'status',

@@ -53,7 +53,8 @@
 					"events",
 					"task",
 					"task_submit",
-					"task_cancel"
+					"task_cancel",
+					"time_sync"
 				],
 				"luci.fm350.sms": [
 					"send",

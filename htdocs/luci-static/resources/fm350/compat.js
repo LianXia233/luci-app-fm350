@@ -60,7 +60,7 @@
 /* 插件 UI 整体版本：与 Makefile 的 PKG_VERSION 同步 bump，
  * 作为 resource_version 的插件分量驱动所有 JS 模块的缓存失效；
  * 每次发版必须连同 -rPKG_RELEASE 一起递增（手机浏览器无法硬刷新）。 */
-var MT5700_UI_VERSION = '1.2.0-r38';
+var MT5700_UI_VERSION = '1.2.0-r39';
 
 var AtCompat = (function () {
 	var api = {};
@@ -133,6 +133,10 @@ var AtCompat = (function () {
 			if (typeof document === 'undefined') return false;
 			var root = document.documentElement;
 			if (root && root.classList) root.classList.add('fm350-ui');
+			/* 仅 FM350 六个页面挂载插件级作用域类，unified.css 只在此作用域生效 */
+			if (typeof location !== 'undefined' && /(^|\/)admin\/modem\/fm350(\/|$)/.test(location.pathname || '')) {
+				if (document.body && document.body.classList) document.body.classList.add('fm350-app-page');
+			}
 			if (!document.querySelector('meta[name="viewport"]')) {
 				var meta = document.createElement('meta');
 				meta.setAttribute('name', 'viewport');

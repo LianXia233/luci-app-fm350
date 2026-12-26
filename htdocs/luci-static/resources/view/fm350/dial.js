@@ -4,6 +4,7 @@
 'require uci';
 'require ui';
 'require fm350.api as api';
+'require fm350.icons as FmIcons';
 
 /* 后端调用统一走 fm350.api（rpcd ucode 代理 → fm350d） */
 function notify(res, okMsg) {
@@ -491,6 +492,7 @@ return view.extend({
 	},
 
 	render: function(data) {
+		FmIcons.ensureCss();
 		api.injectCss();
 		injectFrostedGlassTheme();
 		api.injectMobileCss();
@@ -649,6 +651,13 @@ return view.extend({
 
 		/* 渲染整体容器并前置插入 PDP Hero 实时态势看板 */
 		return m.render().then(function(mapNode) {
+			/* 去掉外部裸 map H2（Hero 已是主标题）；原生折叠提示框 .fm350-hint-wrap 保持原组件交互 */
+			(function() {
+				var kids = mapNode.children;
+				for (var k = 0; k < kids.length; k++) {
+					if (kids[k].tagName === 'H2') kids[k].classList.add('fm350-map-native-head');
+				}
+			})();
 			var sectionIcons = [
 				[ 'PDP 上下文配置', 'sliders' ],
 				[ '链路运行细节', 'activity' ],
@@ -674,15 +683,15 @@ return view.extend({
 			var heroBanner = E('div', { 'class': 'fm350-pdp-hero' }, [
 				E('div', { 'class': 'fm350-hero-left' }, [
 					E('div', { 'class': 'fm350-hero-avatar ' + (isActive ? 'is-active' : 'is-down') }, [
-						isActive ? SVG_ICONS.antenna() : SVG_ICONS.globe()
+						FmIcons.icon(isActive ? 'dial' : 'network', { size: 26 })
 					]),
 					E('div', { 'class': 'fm350-hero-details' }, [
 						E('h3', {}, [
-							_('PDP 无线链路'),
+							_('FM350 拨号与 APN'),
 							isActive ? E('span', { 'class': 'fm350-badge fm350-badge-online' }, _('● 已在线接入'))
 							         : E('span', { 'class': 'fm350-badge fm350-badge-offline' }, _('○ 未连接'))
 						]),
-						E('p', {}, _('接入点：') + (pdp.apn || uci.get('fm350', 'main', 'apn') || '-') + ' · ' + _('模式：') + (pdp.pdp_type || 'IPV4V6'))
+						E('p', {}, _('PDP 无线链路') + ' · ' + _('接入点：') + (pdp.apn || uci.get('fm350', 'main', 'apn') || '-') + ' · ' + _('模式：') + (pdp.pdp_type || 'IPV4V6'))
 					])
 				]),
 				E('div', { 'class': 'fm350-hero-badges' }, ipList.length ? ipList : [
