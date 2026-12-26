@@ -207,20 +207,25 @@ pub fn is_duplicate_activate(resp: &str) -> bool {
     resp.contains("5847") || resp.contains("5702")
 }
 
+/// 数据网卡物理链路（RNDIS `carrier`）是否在线。
+///
+/// RNDIS 协议在承载断开时通知主机媒体断开（驱动清 `LOWER_UP` / carrier=0），
+/// 可用来交叉印证 `CGPADDR` 里的地址是否为当前活会话而非历史残留。
+fn data_iface_carrier_up(cfg: &Config) -> bool {
+    crate::net::probe::detect_dev(cfg)
+        .and_then(|dev| std::fs::read_to_string(format!("/sys/class/net/{}/carrier", dev)).ok())
+        .map(|s| s.trim() == "1")
+        .unwrap_or(false)
+}
+
 /// `AT+CGACT?` 无 `+CGACT:` 行（本模组方言，恒返回 None）时的激活回落判据。
 ///
-/// 单独看 `CGPADDR` 会把去激活后的残留 IPv4 误判成已激活；这里额外要求
-/// `CGCONTRDP` 对应行带有非零数值 `<bearer>`（3GPP PDN 连接标识，激活时由
-/// 网络分配为整数，去激活残留行该字段为空字符串），两者交叉才采信地址。
-fn fallback_active(
-    contr_ipv4: &str,
-    contr_ipv6: &str,
-    addr_ipv4: &str,
-    contr_bearer_present: bool,
-) -> bool {
-    !contr_ipv4.is_empty()
-        || !contr_ipv6.is_empty()
-        || (contr_bearer_present && !addr_ipv4.is_empty())
+/// 单独看 `CGPADDR` 会把去激活后的残留 IPv4 误判成已激活；这里在地址字段之外
+/// 要求数据网卡 `carrier=1` 同时成立：去激活后 RNDIS 链路掉线、carrier=0，
+/// 残留地址不会被采信；而激活态即便 `CGCONTRDP` 地址位与 `<bearer>` 为空（29.24
+/// 固件实测）也能凭 `CGPADDR` 活地址 + 物理链路在线正确判为激活。
+fn fallback_active(contr_ipv4: &str, contr_ipv6: &str, addr_ipv4: &str, carrier_up: bool) -> bool {
+    !contr_ipv4.is_empty() || !contr_ipv6.is_empty() || (carrier_up && !addr_ipv4.is_empty())
 }
 
 /// 解析 `AT+CGATT?` 的附着状态。
@@ -408,7 +413,6 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
     let mut contr_gw4 = String::new();
     let mut contr_gw6 = String::new();
     let mut contr_mtu: Option<u32> = None;
-    let mut contr_bearer_present = false;
     // 承载 APN / IMS 判定：先于地址解析算好，IMS 承载的地址随后一律不采信。
     let (bearer_apn, contr_ims) = contr
         .as_deref()
@@ -416,13 +420,6 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
         .unwrap_or_default();
     if let Some(r) = &contr {
         for row in crate::at::rows(r, "+CGCONTRDP") {
-            if row
-                .get(1)
-                .and_then(|x| x.trim_matches('"').parse::<u32>().ok())
-                .is_some_and(|v| v > 0)
-            {
-                contr_bearer_present = true;
-            }
             // <cid>,<bearer>,"<apn>","<PDP_addr>","<gw>","<dns1>","<dns2>",...
             //
             // 手册 §12.2.10 的字段 3 是 `<local_addr and subnet_mask>`：
@@ -534,14 +531,19 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
     // 「已激活且已有地址」处短路、永不下发 `AT+CGACT=1,<cid>`。
     //
     // 首选 CGCONTRDP 的**地址字段**（`contr_ipv4` / `contr_ipv6`）；若该固件在
-    // 激活态也不回填第 3 字段（实测 29.24 固件 + CTNET 承载出现地址位为空但
-    // `<bearer>` 为非零整数、`CGPADDR` 有真实地址），则要求 `<bearer>` 非零
-    // 与 `CGPADDR` IPv4 同时成立才判激活，去激活残留行（`<bearer>` 为空）仍判未激活。
+    // 激活态不回填第 3 字段（实测 29.24 固件 `CGCONTRDP=<cid>` 地址位为空、
+    // `CGPADDR` 有真实地址），则要求数据网卡 RNDIS `carrier=1` 与 `CGPADDR`
+    // IPv4 同时成立才判激活，去激活掉线后的残留地址（carrier=0）仍判未激活。
+    let carrier_up = if cgact.is_none() {
+        data_iface_carrier_up(cfg)
+    } else {
+        false
+    };
     let active = cgact.unwrap_or(fallback_active(
         &contr_ipv4,
         &contr_ipv6,
         &addr_ipv4,
-        contr_bearer_present,
+        carrier_up,
     ));
 
     // 未激活时的地址是上一轮会话的残留，一律不采信，避免上层把死地址写进接口。
@@ -1089,14 +1091,14 @@ mod active_and_dup_tests {
     }
 
     #[test]
-    fn fallback_active_distinguishes_stale_pdpaddr_from_live_bearer() {
-        // 去激活残留：CGPADDR 有旧地址，但 CGCONTRDP 地址与 <bearer> 均为空 -> 未激活
+    fn fallback_active_cross_checks_rndis_carrier_with_cgpaddr() {
+        // 去激活残留：CGPADDR 有旧地址但 RNDIS carrier=0 -> 未激活
         assert!(!fallback_active("", "", "10.6.204.67", false));
-        // FM350 激活态地址字段为空，但 <bearer> 非零且 CGPADDR 有地址 -> 已激活
+        // 激活态 CGCONTRDP 地址位空：CGPADDR 有地址且 carrier=1 -> 已激活
         assert!(fallback_active("", "", "10.6.204.67", true));
         // 常规 CGCONTRDP 有 IPv4 地址 -> 已激活
         assert!(fallback_active("10.20.0.2", "", "", false));
-        // 仅有非零 <bearer> 但 CGPADDR 也无 IPv4 -> 不判 IPv4 激活
+        // 仅有 carrier=1 但 CGPADDR 与 CGCONTRDP 都无 IPv4 -> 不判 IPv4 激活
         assert!(!fallback_active("", "", "", true));
     }
 }
