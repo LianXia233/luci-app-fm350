@@ -973,9 +973,11 @@ body.fm350-app-page nav#vt-tabs.vt-tabs {
 }
 body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs,
 body.fm350-app-page nav#vt-tabs .vt-pagetabs {
-	display: grid !important;
-	grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
-	flex-wrap: nowrap !important;
+	display: flex !important;
+	grid-template-columns: none !important;
+	flex-wrap: wrap !important;
+	justify-content: flex-start !important;
+	align-items: center !important;
 	gap: 6px !important;
 	width: 100% !important;
 	margin: 0 !important;
@@ -990,12 +992,14 @@ body.fm350-app-page nav#vt-tabs .vt-pagetabs {
 }
 body.fm350-app-page .vt-pagetabs.fm350-vt-pagetabs a.vt-tab {
 	display: inline-flex !important;
+	flex: 0 0 auto !important;
+	width: auto !important;
 	align-items: center !important;
 	justify-content: center !important;
 	gap: 7px !important;
-	min-height: 42px !important;
+	min-height: 40px !important;
 	min-width: 0 !important;
-	padding: 8px 8px !important;
+	padding: 8px 16px !important;
 	border-radius: 12px !important;
 	border: 1px solid transparent !important;
 	background: transparent !important;

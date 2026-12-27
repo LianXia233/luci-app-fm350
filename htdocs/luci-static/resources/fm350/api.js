@@ -123,7 +123,7 @@ function injectMobileCss() {
 	return ready;
 }
 
-var UNIFIED_CSS_VERSION = '1.2.0-r53';
+var UNIFIED_CSS_VERSION = '1.2.0-r54';
 
 function injectAllCss() {
 	var unified = ensureCssLink('fm350-unified-css', L.resource('fm350/css/unified.css') + '?v=' + UNIFIED_CSS_VERSION);

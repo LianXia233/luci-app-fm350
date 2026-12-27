@@ -379,6 +379,32 @@ var AtTabmenu = (function () {
 	/* Vantage 等主题的内联同级页签：ul.vt-nav-tabs > li[data-route] > .vt-nav-row > a.vt-nav-page */
 	/* Vantage 顶栏可见页签：<nav id="vt-tabs"><div class="vt-pagetabs"><a class="vt-tab">
 	 * （ul.vt-nav-tabs 全部属于侧栏折叠树且 display:none，不要往隐藏节点里塞图标）。 */
+	/* Vantage 把 nav#vt-tabs 放在主内容容器外侧（与侧栏/顶栏通铺），
+	 * 直接把宽度设为 100% 会偏离下方卡片内容列；这里按 #maincontent 内容盒
+	 * 实时同步页签栏左边界与宽度，PC 居中列和移动端内边距均与卡片对齐。 */
+	function syncVtTabsGeometry(nav) {
+		if (!nav) return;
+		try {
+			var main = document.getElementById('maincontent') || document.querySelector('main');
+			if (!main) return;
+			var navParent = nav.parentElement || nav.offsetParent || document.body;
+			var mcs = window.getComputedStyle(main);
+			var mr = main.getBoundingClientRect();
+			var pr = navParent.getBoundingClientRect();
+			var pl = parseFloat(mcs.paddingLeft) || 0;
+			var prPad = parseFloat(mcs.paddingRight) || 0;
+			var contentLeft = mr.left + pl;
+			var contentW = mr.width - pl - prPad;
+			if (contentW < 80) return;
+			var ml = Math.round(contentLeft - pr.left);
+			nav.style.setProperty('box-sizing', 'border-box', 'important');
+			nav.style.setProperty('margin-left', ml + 'px', 'important');
+			nav.style.setProperty('margin-right', '0px', 'important');
+			nav.style.setProperty('width', Math.round(contentW) + 'px', 'important');
+			nav.style.setProperty('max-width', 'none', 'important');
+		} catch (e) { /* 对齐失败不影响导航功能 */ }
+	}
+
 	function enhanceVantage() {
 		if (!/(^|\/)admin\/modem\/fm350(\/|$)/.test(location.pathname || '')) return false;
 		var bars = document.querySelectorAll('.vt-pagetabs');
@@ -389,6 +415,7 @@ var AtTabmenu = (function () {
 			if (!links.length) continue;
 			matched = true;
 			bar.classList.add('fm350-vt-pagetabs');
+			syncVtTabsGeometry(bar.closest('nav') || bar.parentElement);
 			var activeLink = null;
 			for (var j = 0; j < links.length; j++) {
 				var a = links[j];
@@ -461,6 +488,7 @@ var AtTabmenu = (function () {
 		// 视口变化 / 字体加载后 tab 宽度可能变化，重新校正选中项位置
 		var reapply = debounce(function () {
 			if (currentItem) applyScroll(currentItem);
+			enhanceVantage();
 		}, 150);
 
 		window.addEventListener('resize', reapply);

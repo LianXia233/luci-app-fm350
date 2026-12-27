@@ -1,3 +1,8 @@
+## 1.2.0-r54 (2026-12-27)
+
+- 修复 Vantage 主题顶部 FM350 页签栏（状态 / 拨号与 APN / 网络与锁频 / 短信 / AT 终端 / 服务设置）与页面内容错位：主题将 `nav#vt-tabs` 放在主内容容器外侧通铺，导致页签栏左边缘比下方卡片左移两百多像素、右边缘又短一截；现由 `tabmenu.js` 按 `#maincontent` 实际内容盒实时同步页签栏左边界与宽度，桌面居中列与移动端内边距均与卡片左右严格对齐，并在窗口缩放时自动重算。
+- 页签由 6 等分拉伸大按钮改为紧凑自适应胶囊组（宽度贴合文字、统一 40px 高、6px 间距、左对齐排列），消除超大蓝色色块与页签间巨大空隙；移动端保留横向平滑滑动页签并同样对齐内容边距。
+
 ## 1.2.0-r53 (2026-12-27)
 
 - 修复 OpenWrt 全源码构建（固件 CI 内 `make world`）时 Rust 后端编译报 `error[E0463]: can't find crate for std/core` 的问题：OpenWrt 会把 `staging_dir/host/bin` 放在 `PATH` 最前，原 Makefile 的 `CARGO?=cargo` 实际命中 OpenWrt 自编译的 host `cargo`/`rustc`（只含宿主目标标准库，不含 `aarch64-unknown-linux-musl`），导致外部 CI 步骤里 `rustup target add` 安装的标准库完全用不上。现默认通过 `rustup which cargo` / `rustup which rustc` 定位工具链真实二进制绝对路径（仍支持外部 `CARGO=`/`RUSTC=` 覆盖），缺失目标标准库时自动执行 `rustup target add`。
