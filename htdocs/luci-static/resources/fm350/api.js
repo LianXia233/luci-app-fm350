@@ -123,7 +123,7 @@ function injectMobileCss() {
 	return ready;
 }
 
-var UNIFIED_CSS_VERSION = '1.2.0-r55';
+var UNIFIED_CSS_VERSION = '1.2.0-r56';
 
 function injectAllCss() {
 	var unified = ensureCssLink('fm350-unified-css', L.resource('fm350/css/unified.css') + '?v=' + UNIFIED_CSS_VERSION);
@@ -168,7 +168,7 @@ function enhanceHint(desc) {
 	btn.setAttribute('aria-expanded', 'false');
 	btn.setAttribute('aria-label', _('展开提示'));
 	btn.title = _('展开提示');
-	btn.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5.5"></path><circle class="fm-a-glow" cx="12" cy="7.6" r=".7" fill="currentColor" stroke="none"></circle></svg>';
+	btn.innerHTML = '<span class="fm-hint-toggle-label">' + _('详情') + '</span><svg class="fm-hint-chevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 	wrap.appendChild(btn);
 
 	var userExpanded = false;
@@ -191,6 +191,8 @@ function enhanceHint(desc) {
 		if (!userExpanded) wrap.classList.add('is-collapsed');
 		else wrap.classList.remove('is-collapsed');
 		btn.setAttribute('aria-expanded', userExpanded ? 'true' : 'false');
+		var lbl = btn.querySelector('.fm-hint-toggle-label');
+		if (lbl) lbl.textContent = userExpanded ? _('收起') : _('详情');
 		btn.setAttribute('aria-label', userExpanded ? _('收起提示') : _('展开提示'));
 		btn.title = userExpanded ? _('收起提示') : _('展开提示');
 	}

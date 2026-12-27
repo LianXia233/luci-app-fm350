@@ -617,6 +617,10 @@ function injectFrostedGlassTheme() {
 }
 
 return view.extend({
+	/* 非 form.Map 页面：去掉 LuCI view 基类默认挂载的 Save & Apply 页脚 */
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null,
 	load: function() {
 		return api.cssReady();
 	},

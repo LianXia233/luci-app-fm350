@@ -2698,3 +2698,107 @@ html body.fm350-app-page .fm350-dashboard .fm350-table-val {
 	html body.fm350-app-page .fm350-sensor-card { min-height: 80px !important; }
 	html body.fm350-app-page .fm350-dashboard .fm350-pair-grid .fm350-table-key { width: 38% !important; max-width: 38% !important; }
 }
+
+/* ================= r56：6 个菜单页 PC 细节收尾 ================= */
+/* A) status IPv6 主值：点、地址、复制图标同一行内流，图标跟随地址末尾不再被 flex 挤成独立行 */
+html body.fm350-app-page .fm-ip-hero {
+	display: block !important;
+	font-size: 1.05rem !important;
+	line-height: 1.5 !important;
+}
+html body.fm350-app-page .fm-ip-hero .fm-ip-dot {
+	display: inline-block !important;
+	vertical-align: 1px !important;
+	margin-right: 7px !important;
+}
+html body.fm350-app-page .fm-ip-hero .fm-ip-hero-code { display: inline !important; }
+html body.fm350-app-page .fm-ip-hero .fm-chip-ico {
+	display: inline-flex !important;
+	vertical-align: -2px !important;
+	margin-left: 6px !important;
+}
+@media (max-width: 767px) {
+	html body.fm350-app-page .fm-ip-hero { font-size: 0.9rem !important; }
+}
+
+/* B) 拨号「链路操作」：覆盖 line 1939 通用表单 grid，改标签在上 + 自然宽度按钮并排 */
+html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair {
+	display: flex !important;
+	grid-template-columns: none !important;
+	flex-wrap: wrap !important;
+	align-items: flex-end !important;
+	gap: 14px 22px !important;
+	width: 100% !important;
+	padding: 4px 0 !important;
+}
+html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair > .cbi-value.cbi-value {
+	display: flex !important;
+	flex-direction: column !important;
+	align-items: flex-start !important;
+	gap: 8px !important;
+	width: auto !important;
+	padding: 0 !important;
+	margin: 0 !important;
+	border: 0 !important;
+	background: transparent !important;
+	box-shadow: none !important;
+}
+html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair .cbi-value-title {
+	font-size: 0.78rem !important;
+	font-weight: 600 !important;
+	color: var(--fm-muted) !important;
+	padding: 0 !important;
+	margin: 0 !important;
+}
+html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair .cbi-value-field {
+	width: auto !important;
+	max-width: 100% !important;
+}
+html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair button {
+	width: auto !important;
+	min-width: 152px !important;
+	max-width: 100% !important;
+	min-height: 40px !important;
+	padding: 8px 18px !important;
+	font-size: 0.84rem !important;
+	border-radius: 10px !important;
+	margin: 0 !important;
+}
+@media (max-width: 640px) {
+	html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+	html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair > .cbi-value.cbi-value { width: 100% !important; }
+	html body.fm350-app-page .fm350-dial-page .fm-dial-action-pair button { width: 100% !important; min-width: 0 !important; padding: 8px 10px !important; font-size: 0.8rem !important; }
+}
+
+/* C) 折叠说明条：柔和渐隐 + 明确「详情 / 收起」胶囊开关，去掉生硬半截字观感 */
+html body.fm350-app-page .fm350-hint-wrap { align-items: flex-start !important; gap: 8px !important; }
+html body.fm350-app-page .fm350-hint-wrap.is-collapsed { align-items: center !important; }
+html body.fm350-app-page .fm350-hint-wrap > .fm350-hint-text { flex: 1 1 auto !important; width: 0 !important; min-width: 0 !important; }
+html body.fm350-app-page .fm350-hint-wrap.is-collapsed > .fm350-hint-text {
+	-webkit-mask-image: linear-gradient(to right, #000 calc(100% - 4rem), transparent 100%) !important;
+	mask-image: linear-gradient(to right, #000 calc(100% - 4rem), transparent 100%) !important;
+}
+html body.fm350-app-page .fm350-hint-toggle {
+	width: auto !important;
+	min-width: 54px !important;
+	height: 24px !important;
+	margin: 0 !important;
+	padding: 2px 9px !important;
+	gap: 4px !important;
+	border-radius: 999px !important;
+	background: rgba(37, 99, 235, 0.07) !important;
+	border: 1px solid rgba(37, 99, 235, 0.15) !important;
+	color: #2563eb !important;
+	font-size: 0.71rem !important;
+	font-weight: 600 !important;
+	line-height: 1.2 !important;
+	white-space: nowrap !important;
+	flex: 0 0 auto !important;
+}
+html body.fm350-app-page .fm350-hint-toggle[aria-expanded="true"] { background: rgba(37, 99, 235, 0.12) !important; color: #1d4ed8 !important; }
+html body.fm350-app-page .fm350-hint-toggle .fm-hint-chevron { width: 12px !important; height: 12px !important; flex: 0 0 12px !important; transition: transform 0.2s ease; }
+html body.fm350-app-page .fm350-hint-toggle[aria-expanded="true"] .fm-hint-chevron { transform: rotate(180deg); }
+html.at-dark body.fm350-app-page .fm350-hint-toggle { background: rgba(96, 165, 250, 0.12) !important; border-color: rgba(96, 165, 250, 0.25) !important; color: #93c5fd !important; }
+@media (max-width: 767px) {
+	html body.fm350-app-page .fm350-hint-toggle { height: 32px !important; font-size: 0.75rem !important; padding: 4px 11px !important; }
+}
