@@ -761,7 +761,10 @@ return view.extend({
 		   net.status 仅是主机内核快照，用于接口/路由就绪态，不用于展示当前 PDP IP/DNS。 */
 		var pdpActive = !!pdp.active;
 		var pdpHasIpv4 = pdpActive && !!pdp.ipv4;
-		var pdpHasIpv6 = pdpActive && !!pdp.ipv6;
+		/* IPv6 地址展示优先看接口实际持有的全球 IPv6（odhcp6c/RA 协商结果），
+		 * 兼容模组 AT 侧 CGPADDR 槽位回占位符导致 pdp.ipv6 为空的固件。 */
+		var ipv6Addr = api.effectiveIpv6(pdp, net);
+		var pdpHasIpv6 = pdpActive && !!ipv6Addr;
 		var pdpStatus = pdpActive ? _('已连接') :
 			(!info.iccid ? _('SIM 未就绪 / 无服务') :
 				(sig.reg_state && sig.reg_state.indexOf('已注册') < 0 ? _('无服务 / 未注册') : _('PDP 未激活')));
@@ -934,7 +937,7 @@ return view.extend({
 				_('APN ') + v(pdp.apn) + ' · ' + v(pdp.pdp_type, ''), 'network'),
 
 			card(_('IPv4 地址'), v(pdpActive ? pdp.ipv4 : null, pdpActive ? _('未分配') : _('未连接')),
-				pdpActive && pdp.ipv6 ? _('IPv6：') + pdp.ipv6 : _('IPv6 未分配'), 'ethernet'),
+				pdpHasIpv6 ? _('IPv6：') + ipv6Addr : _('IPv6 未分配'), 'ethernet'),
 			card(_('DNS 服务器'), (pdpActive && pdp.dns && pdp.dns.length) ? pdp.dns.join(', ') : '-', _('来自模组 PDP 状态'), 'network')
 		]));
 
@@ -1103,7 +1106,8 @@ return view.extend({
 						row(_('IPv6 接口'), net.iface_v6),
 						row(_('物理网卡'), net.dev),
 						row(_('PDP IPv4 地址'), pdpHasIpv4 ? pdp.ipv4 : null),
-						row(_('PDP IPv6 地址'), pdpHasIpv6 ? pdp.ipv6 : null),
+						row(_('接口 IPv6 地址'), pdpHasIpv6 ? ipv6Addr : null),
+						row(_('模组 AT 侧 IPv6'), (pdpActive && pdp.ipv6) ? pdp.ipv6 : (pdpHasIpv6 ? _('AT 未单独回报（由接口 DHCPv6/RA 获取）') : null)),
 						/* 观测主机侧默认路由是否就位（v4/v6 分开看），并结合模组 PDP
 						   状态与内核接口/路由快照给出链路就绪结论。 */
 						row(_('默认路由 IPv4'), pdpHasIpv4 && net.default4 != null ? (net.default4 ? _('已就位') : _('未就位')) : null),

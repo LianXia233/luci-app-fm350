@@ -42,9 +42,9 @@ var OBJ_SMS = 'luci.fm350.sms';
 
 /* 静态样式缓存版本戳：uhttpd 对静态资源长期缓存，改样式必须同步递增。 */
 var FM350_CSS_VERSION = '1.0.0';
-var DIALOG_CSS_VERSION = '1.2.0-r44';
+var DIALOG_CSS_VERSION = '1.2.0-r45';
 var CONTROLS_CSS_VERSION = '1.0.1';
-var MOBILE_CSS_VERSION = '1.2.0-r44';
+var MOBILE_CSS_VERSION = '1.2.0-r45';
 
 function cssLinkReady(link) {
 	if (!link) return Promise.resolve();
@@ -123,7 +123,7 @@ function injectMobileCss() {
 	return ready;
 }
 
-var UNIFIED_CSS_VERSION = '1.2.0-r44';
+var UNIFIED_CSS_VERSION = '1.2.0-r45';
 
 function injectAllCss() {
 	var unified = ensureCssLink('fm350-unified-css', L.resource('fm350/css/unified.css') + '?v=' + UNIFIED_CSS_VERSION);
@@ -463,6 +463,26 @@ return baseclass.extend({
 	sim: wrap(OBJ, 'sim', [ 'slot' ], 'result', 95000),
 	usbmode: wrap(OBJ, 'usbmode', [ 'mode' ], 'result', 95000),
 	set: wrap(OBJ, 'set', [ 'key', 'value' ], 'result', 95000),
+
+	/* 展示层有效 IPv6：部分固件（如 29.24）的 IPv6 由主机侧 odhcp6c/RA 在
+	 * fm350v6 子接口协商下发，AT 的 CGPADDR/CGCONTRDP 地址槽只回 0.0.0.0
+	 * 占位串或空值。因此界面展示优先取接口实际生效的全球 IPv6（net.ipv6
+	 * 已由后端排除 fe80::/10 与过期地址），接口尚未拿到时再回退 AT 侧
+	 * pdp.ipv6。后端 V6Watch 内部同步仍用 pdp.ipv6，不改动后端语义。 */
+	effectiveIpv6: function(pdp, net) {
+		var bad = function(a) {
+			a = String(a == null ? '' : a).trim().toLowerCase();
+			return !a || a.indexOf(':') < 0 || a === '::' || a === '::1' ||
+				/^fe[89ab][0-9a-f]?:/.test(a);
+		};
+		if (net && net.ipv6 && net.ipv6.length) {
+			for (var i = 0; i < net.ipv6.length; i++) {
+				if (!bad(net.ipv6[i])) return String(net.ipv6[i]).trim();
+			}
+		}
+		if (pdp && pdp.ipv6 && !bad(pdp.ipv6)) return String(pdp.ipv6).trim();
+		return '';
+	},
 
 	/* ---- IMEI（写入需后端开关 + 二次确认） ---- */
 	imeiRead: wrap(OBJ, 'imei_read', [], 'imei'),

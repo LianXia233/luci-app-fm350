@@ -492,7 +492,8 @@ return view.extend({
 			uci.load('fm350'),
 			api.pdp()
 	,
-			api.cssReady()
+			api.cssReady(),
+			api.net()
 		]);
 	},
 
@@ -503,6 +504,8 @@ return view.extend({
 		api.injectMobileCss();
 
 		var pdp = (data[1] && data[1].ok && data[1].value) || {};
+		var netSnap = (data[3] && data[3].ok && data[3].value) || {};
+		var ipv6Addr = api.effectiveIpv6(pdp, netSnap);
 		var isActive = !!pdp.active;
 		var m, s, o;
 
@@ -619,7 +622,7 @@ return view.extend({
 				return _('未连接');
 			var parts = [];
 			if (pdp.ipv4) parts.push(pdp.ipv4);
-			if (pdp.ipv6) parts.push(pdp.ipv6);
+			if (ipv6Addr) parts.push(ipv6Addr);
 			return parts.length ? parts.join('  |  ') : _('未分配');
 		};
 
@@ -708,7 +711,7 @@ return view.extend({
 			}
 			var ipList = [];
 			if (isActive && pdp.ipv4) ipList.push(E('div', { 'class': 'fm350-chip-pill' }, [ 'IPv4', E('code', {}, pdp.ipv4) ]));
-			if (isActive && pdp.ipv6) ipList.push(E('div', { 'class': 'fm350-chip-pill' }, [ 'IPv6', E('code', {}, pdp.ipv6) ]));
+			if (isActive && ipv6Addr) ipList.push(E('div', { 'class': 'fm350-chip-pill' }, [ 'IPv6', E('code', {}, ipv6Addr) ]));
 			if (isActive && pdp.dns && pdp.dns.length) {
 				ipList.push(E('div', { 'class': 'fm350-chip-pill' }, [ 'DNS', E('code', {}, pdp.dns.join(', ')) ]));
 			}

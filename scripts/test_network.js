@@ -252,6 +252,19 @@ eq('SIM 卡槽空值', simSlotText(''), '');
 eq('SIM 卡槽非法值保留原文', simSlotText('garbage'), 'garbage');
 eq('SIM 卡槽非法卡槽号保留原文', simSlotText('2,"SUB1","L"'), '2,"SUB1","L"');
 
+// ---- 展示层有效 IPv6 选择（接口 DHCPv6/RA 优先，回退 AT 侧，过滤链路本地/::1）----
+var API_SRC = fs.readFileSync(
+  path.join(ROOT, 'htdocs/luci-static/resources/fm350/api.js'), 'utf8');
+var es = API_SRC.indexOf('effectiveIpv6: function(pdp, net) {');
+if (es < 0) { console.error('未找到 effectiveIpv6'); process.exit(2); }
+var ee = API_SRC.indexOf('\n\t},', es);
+var effIpv6 = (0, eval)('(' + API_SRC.slice(es + 'effectiveIpv6: '.length, ee) + '})');
+eq('IPv6 展示：接口地址优先（pdp.ipv6 空也能显示）', effIpv6({ ipv6: '' }, { ipv6: ['2001:db8::10'] }), '2001:db8::10');
+eq('IPv6 展示：接口链路本地被忽略并回退 AT 侧', effIpv6({ ipv6: '2001:db8::20' }, { ipv6: ['fe80::1'] }), '2001:db8::20');
+eq('IPv6 展示：::1 与 :: 过滤', effIpv6({ ipv6: '::1' }, { ipv6: ['::1'] }), '');
+eq('IPv6 展示：接口为空时回退 AT 侧', effIpv6({ ipv6: '2001:db8::30' }, { ipv6: [] }), '2001:db8::30');
+eq('IPv6 展示：两者均无返回空串', effIpv6({}, null), '');
+
 console.log('');
 console.log('test_network.js: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
