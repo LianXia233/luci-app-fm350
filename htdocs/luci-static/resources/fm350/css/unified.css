@@ -2802,3 +2802,8 @@ html.at-dark body.fm350-app-page .fm350-hint-toggle { background: rgba(96, 165, 
 @media (max-width: 767px) {
 	html body.fm350-app-page .fm350-hint-toggle { height: 32px !important; font-size: 0.75rem !important; padding: 4px 11px !important; }
 }
+
+/* r57：IPv6 38 位地址在 PC 三列卡片内连同圆点与复制图标单行完整容纳，避免复制图标单独折行 */
+@media (min-width: 1200px) {
+	html body.fm350-app-page .fm-ip-hero-v6 { font-size: 0.92rem !important; }
+}
