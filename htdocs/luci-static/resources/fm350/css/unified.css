@@ -2895,3 +2895,20 @@ html body.fm350-app-page .fm350-at-page button.fm350-chip-btn.fm-at-chip .fm-at-
 	text-overflow: ellipsis !important;
 	line-height: 1.45 !important;
 }
+
+/* r59：修复指令按钮固定高度下被 flex-wrap: wrap 挤成右侧第二纵列导致 code 块越界 */
+html body.fm350-app-page .fm350-at-page button.fm350-chip-btn.fm-at-chip {
+	flex-wrap: nowrap !important;
+	height: 68px !important;
+	min-height: 68px !important;
+	max-height: 68px !important;
+	align-items: stretch !important;
+	padding: 8px 11px !important;
+}
+html body.fm350-app-page .fm350-at-page button.fm350-chip-btn.fm-at-chip .fm-at-chip-code {
+	flex: 0 0 auto !important;
+	box-sizing: border-box !important;
+	height: 23px !important;
+	line-height: 17px !important;
+	padding: 3px 7px !important;
+}
