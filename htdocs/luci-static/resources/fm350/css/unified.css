@@ -432,13 +432,13 @@ body.fm350-app-page .fm350-card-sub {
 .fm350-signal-meter .fm-sig-wave { animation: fm-wave-soft 2.4s ease-in-out infinite; }
 .fm350-signal-meter .fm-sig-flow { animation: fm-pkt-x 2.2s linear infinite; }
 
-/* 连接与接口 5 张卡片自适应排布：宽屏 5 列、中屏 2+2+全宽、手机 2+2+全宽，无孤列左空 */
-@media (min-width: 1200px) {
-	body.fm350-app-page .fm350-grid-conn { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+/* 连接与接口 6 张卡片自适应：宽屏 3×2（给足 IP/IPv6 芯片单行宽度），窄屏 2×3，超窄 1 列 */
+@media (min-width: 1024px) {
+	body.fm350-app-page .fm350-grid-conn { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
 }
-@media (max-width: 1199px) {
+@media (max-width: 1023px) {
 	body.fm350-app-page .fm350-grid-conn { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-	body.fm350-app-page .fm350-grid-conn > *:nth-child(5):last-child { grid-column: 1 / -1 !important; }
+	body.fm350-app-page .fm350-grid-conn > *:nth-child(5):last-child { grid-column: auto !important; }
 }
 @media (max-width: 359px) {
 	body.fm350-app-page .fm350-grid-conn { grid-template-columns: 1fr !important; }
@@ -2095,4 +2095,398 @@ html.fm350-ui body.fm350-app-page:not(.fm350-sms-page) :is(#cbi-page-actions, .c
 html.fm350-ui body.fm350-sms-page :is(#cbi-page-actions, .cbi-page-actions),
 html body.fm350-app-page.fm350-sms-page .cbi-page-actions {
 	display: none !important;
+}
+
+/* ================= 状态页数据展示排版（IP/DNS 芯片、单位分级、状态徽章） ================= */
+
+html body.fm350-app-page .fm350-dashboard .fm350-card-value > .fm-chip-wrap {
+	flex: 1 1 100% !important;
+	width: 100% !important;
+	min-width: 0 !important;
+	margin-top: 2px !important;
+}
+
+html body.fm350-app-page .fm-chip-wrap {
+	display: flex !important;
+	flex-wrap: wrap !important;
+	align-items: center !important;
+	gap: 6px !important;
+	min-width: 0 !important;
+	max-width: 100% !important;
+}
+
+html body.fm350-app-page .fm-chip-wrap-sm { gap: 5px !important; }
+
+html body.fm350-app-page .fm-ip-chip {
+	display: inline-flex !important;
+	align-items: center !important;
+	flex: 0 1 auto;
+	max-width: 100%;
+	min-width: 0;
+	gap: 6px;
+	padding: 5px 8px 5px 9px;
+	border-radius: 9px;
+	border: 1px solid var(--fm-line);
+	background: rgba(255, 255, 255, 0.72);
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+	cursor: pointer;
+	user-select: all;
+	transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+	font-family: inherit !important;
+	vertical-align: middle;
+}
+html.at-dark body.fm350-app-page .fm-ip-chip { background: rgba(15, 23, 42, 0.5); }
+html body.fm350-app-page .fm-ip-chip:hover {
+	border-color: var(--fm-line-strong);
+	box-shadow: 0 3px 10px rgba(37, 99, 235, 0.10);
+	transform: translateY(-1px);
+}
+html body.fm350-app-page .fm-ip-chip:focus-visible {
+	outline: 2px solid var(--fm-p);
+	outline-offset: 2px;
+}
+html body.fm350-app-page .fm-ip-chip:active { transform: scale(0.985); }
+
+html body.fm350-app-page .fm-ip-dot {
+	flex: 0 0 7px;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: #64748b;
+	box-shadow: 0 0 0 3px rgba(100, 116, 139, 0.12);
+}
+html body.fm350-app-page .fm-ip-v4 .fm-ip-dot { background: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14); }
+html body.fm350-app-page .fm-ip-v6 .fm-ip-dot { background: #7c3aed; box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.14); }
+html body.fm350-app-page .fm-ip-v4 .fm-ip-dot { border: none; }
+html body.fm350-app-page .fm-ip-chip { position: relative; }
+
+html body.fm350-app-page .fm-ip-text,
+html body.fm350-app-page .fm-mono-val,
+html body.fm350-app-page .fm-mono-plain,
+html body.fm350-app-page .fm-route-code {
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace !important;
+	font-variant-numeric: tabular-nums;
+}
+
+html body.fm350-app-page .fm-ip-text {
+	flex: 1 1 auto;
+	min-width: 0;
+	font-size: 12.5px !important;
+	font-weight: 600 !important;
+	line-height: 1.4 !important;
+	letter-spacing: -0.01em;
+	color: var(--fm-ink) !important;
+	white-space: normal !important;
+	overflow-wrap: anywhere !important;
+	word-break: break-all !important;
+	background: transparent !important;
+	padding: 0 !important;
+	border: none !important;
+}
+html body.fm350-app-page .fm-ip-v4 .fm-ip-text { color: #1d4ed8 !important; }
+html body.fm350-app-page .fm-ip-v6 .fm-ip-text { color: #6d28d9 !important; }
+html.at-dark body.fm350-app-page .fm-ip-v4 .fm-ip-text { color: #60a5fa !important; }
+html.at-dark body.fm350-app-page .fm-ip-v6 .fm-ip-text { color: #c4b5fd !important; }
+
+html body.fm350-app-page .fm-chip-ico {
+	display: inline-flex !important;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 13px;
+	width: 13px;
+	height: 13px;
+	color: var(--fm-muted);
+	opacity: 0.72;
+	transition: opacity 0.2s ease, color 0.2s ease;
+}
+html body.fm350-app-page .fm-ip-chip:hover .fm-chip-ico,
+html body.fm350-app-page .fm-mono-copy:hover .fm-chip-ico { opacity: 1; color: var(--fm-p); }
+html body.fm350-app-page .fm-chip-ico svg { width: 13px; height: 13px; display: block; }
+
+html body.fm350-app-page .fm-ip-chip.is-copied {
+	border-color: rgba(16, 185, 129, 0.55) !important;
+	background: rgba(16, 185, 129, 0.10) !important;
+	box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.10) !important;
+}
+html body.fm350-app-page .fm-ip-chip.is-copied .fm-chip-ico,
+html body.fm350-app-page .fm-mono-copy.is-copied .fm-chip-ico { color: #10b981 !important; opacity: 1 !important; }
+
+html body.fm350-app-page .fm-val-text {
+	display: inline-block;
+	min-width: 0;
+	font-size: 1.1rem !important;
+	font-weight: 650 !important;
+	line-height: 1.32 !important;
+	color: var(--fm-ink) !important;
+	letter-spacing: -0.01em;
+	overflow-wrap: anywhere !important;
+}
+
+html body.fm350-app-page .fm-val-muted {
+	font-size: 0.92rem !important;
+	font-weight: 500 !important;
+	color: var(--fm-muted) !important;
+}
+
+html body.fm350-app-page .fm-num-group {
+	display: inline-flex !important;
+	align-items: baseline !important;
+	gap: 5px !important;
+	flex-wrap: wrap;
+	line-height: 1.2 !important;
+}
+html body.fm350-app-page .fm-num-val {
+	font-size: 1.5rem !important;
+	font-weight: 750 !important;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.02em;
+	color: var(--fm-ink) !important;
+	line-height: 1.15 !important;
+}
+html body.fm350-app-page .fm-num-unit {
+	font-size: 0.82rem !important;
+	font-weight: 600 !important;
+	color: var(--fm-muted) !important;
+	letter-spacing: 0 !important;
+}
+
+html body.fm350-app-page .fm-sub-chips {
+	display: flex !important;
+	flex-wrap: wrap !important;
+	align-items: center !important;
+	gap: 5px 6px !important;
+	width: 100%;
+	min-width: 0;
+}
+html body.fm350-app-page .fm-sub-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	width: 100%;
+}
+html body.fm350-app-page .fm-sub-meta { font-size: 0.76rem; color: var(--fm-muted); font-weight: 500; overflow-wrap: anywhere; }
+html body.fm350-app-page .fm-sub-code {
+	display: inline-block;
+	word-break: normal !important;
+	overflow-wrap: normal !important;
+	max-width: 100%;
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace !important;
+	font-size: 0.71rem !important;
+	font-weight: 500 !important;
+	line-height: 1.45 !important;
+	color: var(--fm-body) !important;
+	background: rgba(148, 163, 184, 0.12) !important;
+	padding: 2px 6px !important;
+	border-radius: 6px !important;
+	white-space: normal !important;
+	overflow-wrap: anywhere !important;
+}
+html body.fm350-app-page .fm-sub-hint { font-size: 0.72rem; color: var(--fm-muted); line-height: 1.45; }
+
+html body.fm350-app-page .fm-kv-mini {
+	display: inline-flex !important;
+	align-items: baseline !important;
+	gap: 4px !important;
+	max-width: 100%;
+	padding: 2px 7px;
+	border-radius: 6px;
+	background: rgba(148, 163, 184, 0.11);
+	border: 1px solid rgba(148, 163, 184, 0.12);
+	white-space: nowrap !important;
+	line-height: 1.4;
+}
+html body.fm350-app-page .fm-kv-k { font-size: 0.68rem; font-weight: 600; color: var(--fm-muted); letter-spacing: 0; }
+html body.fm350-app-page .fm-kv-v {
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace !important;
+	font-size: 0.71rem !important;
+	font-weight: 600 !important;
+	color: var(--fm-body) !important;
+	white-space: nowrap !important;
+}
+
+html body.fm350-app-page .fm-mini-tag {
+	display: inline-flex;
+	align-items: center;
+	max-width: 100%;
+	padding: 2px 8px;
+	border-radius: 7px;
+	font-size: 0.72rem !important;
+	font-weight: 600 !important;
+	line-height: 1.4;
+	color: #1e40af !important;
+	background: rgba(37, 99, 235, 0.08) !important;
+	border: 1px solid rgba(37, 99, 235, 0.14) !important;
+	white-space: nowrap !important;
+	overflow-wrap: anywhere;
+}
+html.at-dark body.fm350-app-page .fm-mini-tag { color: #93c5fd !important; background: rgba(37, 99, 235, 0.18) !important; }
+html body.fm350-app-page .fm-mini-accent {
+	color: #6d28d9 !important;
+	background: rgba(124, 58, 237, 0.09) !important;
+	border-color: rgba(124, 58, 237, 0.16) !important;
+}
+html.at-dark body.fm350-app-page .fm-mini-accent { color: #c4b5fd !important; background: rgba(124, 58, 237, 0.2) !important; }
+html body.fm350-app-page .fm-mini-mono {
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace !important;
+	font-weight: 500 !important;
+}
+
+html body.fm350-app-page .fm-state-badge {
+	display: inline-flex !important;
+	align-items: center !important;
+	gap: 6px !important;
+	padding: 3px 10px !important;
+	border-radius: 999px !important;
+	font-size: 0.75rem !important;
+	font-weight: 600 !important;
+	line-height: 1.45 !important;
+	white-space: nowrap !important;
+	max-width: 100%;
+}
+html body.fm350-app-page .fm350-card-sub .fm-state-badge { margin-top: 2px; }
+html body.fm350-app-page .fm-state-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px; background: currentColor; }
+html body.fm350-app-page .fm-state-good { color: #047857 !important; background: rgba(16, 185, 129, 0.12) !important; border: 1px solid rgba(16, 185, 129, 0.22) !important; }
+html body.fm350-app-page .fm-state-ok, html body.fm350-app-page .fm-state-info { color: #1d4ed8 !important; background: rgba(37, 99, 235, 0.10) !important; border: 1px solid rgba(37, 99, 235, 0.20) !important; }
+html body.fm350-app-page .fm-state-mid { color: #b45309 !important; background: rgba(245, 158, 11, 0.13) !important; border: 1px solid rgba(245, 158, 11, 0.25) !important; }
+html body.fm350-app-page .fm-state-bad { color: #dc2626 !important; background: rgba(239, 68, 68, 0.11) !important; border: 1px solid rgba(239, 68, 68, 0.22) !important; }
+html body.fm350-app-page .fm-state-muted { color: var(--fm-muted) !important; background: rgba(148, 163, 184, 0.14) !important; border: 1px solid rgba(148, 163, 184, 0.22) !important; }
+html.at-dark body.fm350-app-page .fm-state-good { color: #34d399 !important; background: rgba(16, 185, 129, 0.18) !important; }
+html.at-dark body.fm350-app-page .fm-state-ok, html.at-dark body.fm350-app-page .fm-state-info { color: #60a5fa !important; background: rgba(37, 99, 235, 0.22) !important; }
+html.at-dark body.fm350-app-page .fm-state-mid { color: #fbbf24 !important; background: rgba(245, 158, 11, 0.18) !important; }
+html.at-dark body.fm350-app-page .fm-state-bad { color: #f87171 !important; background: rgba(239, 68, 68, 0.18) !important; }
+
+/* 表格内值排版：数值单位在表格里收紧到行内尺寸 */
+html body.fm350-app-page .fm350-table-val .fm-num-val { font-size: 0.86rem !important; font-weight: 700 !important; }
+html body.fm350-app-page .fm350-table-val .fm-num-unit { font-size: 0.74rem !important; }
+html body.fm350-app-page .fm350-table-val .fm-val-text { font-size: 0.84rem !important; font-weight: 600 !important; }
+html body.fm350-app-page .fm350-table-val .fm-chip-wrap { gap: 5px; }
+
+html body.fm350-app-page .fm-cell-flex {
+	display: flex !important;
+	flex-wrap: wrap !important;
+	align-items: center !important;
+	gap: 6px 10px !important;
+	min-width: 0;
+}
+html body.fm350-app-page .fm-td-note {
+	font-size: 0.76rem !important;
+	font-weight: 500 !important;
+	color: var(--fm-muted) !important;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+html body.fm350-app-page .fm-mono-plain {
+	font-size: 0.8rem !important;
+	font-weight: 500 !important;
+	color: var(--fm-body) !important;
+	white-space: normal !important;
+	overflow-wrap: anywhere !important;
+	background: transparent !important;
+	border: none !important;
+	padding: 0 !important;
+}
+
+html body.fm350-app-page .fm-mono-copy {
+	display: inline-flex !important;
+	align-items: center !important;
+	gap: 6px !important;
+	max-width: 100%;
+	min-width: 0;
+	padding: 3px 8px;
+	border-radius: 7px;
+	border: 1px solid transparent;
+	cursor: pointer;
+	transition: background 0.2s ease, border-color 0.2s ease;
+}
+html body.fm350-app-page .fm-mono-copy:hover { background: rgba(37, 99, 235, 0.06); border-color: rgba(37, 99, 235, 0.15); }
+html body.fm350-app-page .fm-mono-copy.is-copied { background: rgba(16, 185, 129, 0.09); border-color: rgba(16, 185, 129, 0.28); }
+html body.fm350-app-page .fm-mono-val {
+	min-width: 0;
+	font-size: 0.8rem !important;
+	font-weight: 500 !important;
+	color: var(--fm-body) !important;
+	white-space: normal !important;
+	overflow-wrap: anywhere !important;
+	word-break: break-all !important;
+	background: transparent !important;
+	padding: 0 !important;
+	border: none !important;
+}
+
+html body.fm350-app-page .fm-route-list {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	width: 100%;
+	min-width: 0;
+}
+html body.fm350-app-page .fm-route-item {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 5px 9px;
+	border-radius: 8px;
+	background: rgba(37, 99, 235, 0.045);
+	border: 1px solid rgba(37, 99, 235, 0.09);
+	border-left: 3px solid rgba(37, 99, 235, 0.45);
+	min-width: 0;
+}
+html body.fm350-app-page .fm-route-mark {
+	flex: 0 0 5px;
+	width: 5px;
+	height: 5px;
+	margin-top: 6px;
+	border-radius: 50%;
+	background: #2563eb;
+}
+html body.fm350-app-page .fm-route-code {
+	flex: 1 1 auto;
+	min-width: 0;
+	font-size: 0.75rem !important;
+	font-weight: 500 !important;
+	line-height: 1.5 !important;
+	color: var(--fm-body) !important;
+	white-space: normal !important;
+	overflow-wrap: anywhere !important;
+	word-break: break-word !important;
+	background: transparent !important;
+	border: none !important;
+	padding: 0 !important;
+}
+
+@media (max-width: 767px) {
+	html body.fm350-app-page .fm350-dashboard .fm350-card-value { gap: 6px !important; }
+	html body.fm350-app-page .fm-ip-chip { padding: 4px 7px 4px 8px; gap: 5px; border-radius: 8px; }
+	html body.fm350-app-page .fm-ip-text { font-size: 11.5px !important; line-height: 1.42 !important; }
+	html body.fm350-app-page .fm-chip-ico, html body.fm350-app-page .fm-chip-ico svg { width: 12px; height: 12px; flex-basis: 12px; }
+	html body.fm350-app-page .fm-ip-dot { flex-basis: 6px; width: 6px; height: 6px; }
+	html body.fm350-app-page .fm-num-val { font-size: 1.18rem !important; }
+	html body.fm350-app-page .fm-num-unit { font-size: 0.72rem !important; }
+	html body.fm350-app-page .fm-val-text { font-size: 0.94rem !important; }
+	html body.fm350-app-page .fm-val-muted { font-size: 0.82rem !important; }
+	html body.fm350-app-page .fm-kv-mini { padding: 2px 5px; gap: 3px; }
+	html body.fm350-app-page .fm-kv-k { font-size: 0.63rem; }
+	html body.fm350-app-page .fm-kv-v { font-size: 0.65rem !important; }
+	html body.fm350-app-page .fm-mini-tag { font-size: 0.67rem !important; padding: 2px 6px; }
+	html body.fm350-app-page .fm-state-badge { font-size: 0.69rem !important; padding: 2px 8px !important; }
+	html body.fm350-app-page .fm350-table-val .fm-num-val { font-size: 0.78rem !important; }
+	html body.fm350-app-page .fm350-table-val .fm-num-unit { font-size: 0.68rem !important; }
+	html body.fm350-app-page .fm350-table-val .fm-mono-val,
+	html body.fm350-app-page .fm350-table-val .fm-mono-plain { font-size: 0.72rem !important; }
+	html body.fm350-app-page .fm-td-note { font-size: 0.7rem !important; }
+	html body.fm350-app-page .fm-route-code { font-size: 0.68rem !important; }
+	html body.fm350-app-page .fm-sub-code { font-size: 0.65rem !important; }
+}
+
+/* 状态页卡片标题保留原始大小写（避免 IPv4/IPv6 被全局 uppercase 变成 IPV4/IPV6） */
+html body.fm350-app-page .fm350-dashboard .fm350-glass-card .fm350-card-title { text-transform: none !important; }
+
+/* 多行 IP 芯片：圆点与复制图标锚定首行 */
+html body.fm350-app-page .fm-ip-chip { align-items: flex-start !important; }
+html body.fm350-app-page .fm-ip-dot { margin-top: 5px; }
+html body.fm350-app-page .fm-ip-chip .fm-chip-ico { margin-top: 2px; }
+@media (max-width: 767px) {
+	html body.fm350-app-page .fm-ip-dot { margin-top: 5px; }
+	html body.fm350-app-page .fm-ip-chip .fm-chip-ico { margin-top: 3px; }
 }

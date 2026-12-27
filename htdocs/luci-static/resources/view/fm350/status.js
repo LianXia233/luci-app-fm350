@@ -181,6 +181,252 @@ function signalBars(level) {
 	return span;
 }
 
+/* ---------------- 数据展示组件：IP/DNS 芯片、数值单位分级、副标胶囊 ---------------- */
+
+function cleanArr(list) {
+	return (list || []).filter(function(x) { return x != null && x !== '' && x !== false; });
+}
+
+function cellContent(value) {
+	if (value == null || value === '') return '-';
+	return value;
+}
+
+function miniSvg(kind) {
+	if (kind === 'check') {
+		return '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>';
+	}
+	return '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5v-2a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5h1.5"/></svg>';
+}
+
+function iconSpan(kind, cls) {
+	var s = E('span', { 'class': cls || 'fm-chip-ico', 'aria-hidden': 'true' });
+	s.innerHTML = miniSvg(kind);
+	return s;
+}
+
+function legacyCopyText(text) {
+	try {
+		var ta = document.createElement('textarea');
+		ta.value = text;
+		ta.setAttribute('readonly', '');
+		ta.style.position = 'fixed';
+		ta.style.left = '-9999px';
+		ta.style.top = '0';
+		ta.style.opacity = '0';
+		document.body.appendChild(ta);
+		ta.focus();
+		ta.select();
+		var ok = document.execCommand('copy');
+		document.body.removeChild(ta);
+		return Promise.resolve(!!ok);
+	} catch (e) {
+		return Promise.resolve(false);
+	}
+}
+
+function writeClipboard(text) {
+	if (navigator.clipboard && navigator.clipboard.writeText) {
+		return navigator.clipboard.writeText(text).then(function() { return true; }).catch(function() {
+			return legacyCopyText(text);
+		});
+	}
+	return legacyCopyText(text);
+}
+
+/* 点击芯片/编码文本复制：兼容 HTTPS navigator.clipboard 与普通 HTTP 降级，
+ * 复制成功就地在原地变绿并显示对勾动画图标，不弹打扰通知。 */
+function bindCopy(el, text, onState) {
+	if (!text) return;
+	function doCopy(ev) {
+		if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+		writeClipboard(text).then(function(ok) {
+			if (ok) {
+				el.classList.add('is-copied');
+				onState(true);
+				if (el._fmCopyTimer) clearTimeout(el._fmCopyTimer);
+				el._fmCopyTimer = setTimeout(function() {
+					el.classList.remove('is-copied');
+					onState(false);
+				}, 1400);
+			}
+		});
+	}
+	el.addEventListener('click', doCopy);
+	el.addEventListener('keydown', function(ev) {
+		if (ev.key === 'Enter' || ev.key === ' ') doCopy(ev);
+	});
+}
+
+function isIpv4Text(s) {
+	return /^\d{1,3}(\.\d{1,3}){3}$/.test(s);
+}
+
+function ipChip(text) {
+	if (text == null || text === '') return null;
+	var str = ('' + text).trim();
+	if (!str) return null;
+	var fam = str.indexOf(':') >= 0 ? 'v6' : (isIpv4Text(str) ? 'v4' : 'gen');
+	var ico = iconSpan('copy', 'fm-chip-ico');
+	var chip = E('span', {
+		'class': 'fm-ip-chip fm-ip-' + fam,
+		'role': 'button',
+		'tabindex': '0',
+		'title': _('点击复制：') + str
+	}, [
+		E('span', { 'class': 'fm-ip-dot', 'aria-hidden': 'true' }),
+		E('code', { 'class': 'fm-ip-text' }, str),
+		ico
+	]);
+	bindCopy(chip, str, function(copied) {
+		chip.setAttribute('title', copied ? _('已复制到剪贴板') : (_('点击复制：') + str));
+		ico.innerHTML = miniSvg(copied ? 'check' : 'copy');
+	});
+	return chip;
+}
+
+function ipChipList(items, emptyText) {
+	var seen = {};
+	var list = [];
+	(items || []).forEach(function(x) {
+		var s = ('' + (x == null ? '' : x)).trim();
+		if (s && !seen[s]) { seen[s] = true; list.push(s); }
+	});
+	if (!list.length) {
+		return E('span', { 'class': 'fm-val-muted' }, emptyText || '-');
+	}
+	return E('div', { 'class': 'fm-chip-wrap' }, list.map(ipChip));
+}
+
+function monoCopyText(text) {
+	if (text == null || text === '') return null;
+	var s = '' + text;
+	var ico = iconSpan('copy', 'fm-chip-ico');
+	var wrap = E('span', { 'class': 'fm-mono-copy', 'title': _('点击复制：') + s, 'role': 'button', 'tabindex': '0' }, [
+		E('code', { 'class': 'fm-mono-val' }, s),
+		ico
+	]);
+	bindCopy(wrap, s, function(copied) {
+		wrap.classList.toggle('is-copied', !!copied);
+		ico.innerHTML = miniSvg(copied ? 'check' : 'copy');
+	});
+	return wrap;
+}
+
+function monoText(text) {
+	if (text == null || text === '') return null;
+	return E('code', { 'class': 'fm-mono-plain' }, '' + text);
+}
+
+function numVal(val, unit, dflt) {
+	if (val == null || val === '' || val === '-') {
+		return E('span', { 'class': 'fm-val-muted' }, dflt || _('未知'));
+	}
+	return E('span', { 'class': 'fm-num-group' }, [
+		E('span', { 'class': 'fm-num-val' }, '' + val),
+		unit ? E('span', { 'class': 'fm-num-unit' }, unit) : ''
+	]);
+}
+
+function subCodeEl(text) {
+	if (text == null || text === '') return null;
+	var parts = ('' + text).split('.');
+	var kids = [];
+	parts.forEach(function(pt, i) {
+		if (i > 0) kids.push('.', E('wbr'));
+		kids.push(pt);
+	});
+	return E('code', { 'class': 'fm-sub-code' }, kids);
+}
+
+function plainVal(text) {
+	return E('span', { 'class': 'fm-val-text' }, text);
+}
+
+function kvMini(k, val) {
+	if (val == null || val === '') return '';
+	return E('span', { 'class': 'fm-kv-mini' }, [
+		E('span', { 'class': 'fm-kv-k' }, k),
+		E('span', { 'class': 'fm-kv-v' }, '' + val)
+	]);
+}
+
+function subChips(list) {
+	var items = cleanArr(list);
+	if (!items.length) return '';
+	return E('div', { 'class': 'fm-sub-chips' }, items);
+}
+
+function stateBadge(text, kind) {
+	if (!text) return null;
+	return E('span', { 'class': 'fm-state-badge fm-state-' + (kind || 'muted') }, [
+		E('span', { 'class': 'fm-state-dot', 'aria-hidden': 'true' }),
+		E('span', { 'class': 'fm-state-text' }, text)
+	]);
+}
+
+function regBadge(text) {
+	var s = ('' + (text || ''));
+	var k = 'muted';
+	if (/已注册|注册成功|registered|roaming.*ok/i.test(s)) k = 'good';
+	else if (/漫游|roam/i.test(s) && !/未/.test(s)) k = 'info';
+	else if (/搜索|正在|search/i.test(s)) k = 'mid';
+	else if (/未注册|拒绝|denied/i.test(s)) k = 'bad';
+	return stateBadge(s || _('未知'), k);
+}
+
+function cellFlex(nodes) {
+	return E('div', { 'class': 'fm-cell-flex' }, cleanArr(nodes));
+}
+
+function bandChips(text) {
+	if (!text) return null;
+	var parts = ('' + text).split(/[,/;|]+/).map(function(x) { return x.trim(); }).filter(Boolean);
+	if (!parts.length) return null;
+	if (parts.length === 1) return E('span', { 'class': 'fm-mini-tag' }, parts[0]);
+	return E('div', { 'class': 'fm-chip-wrap fm-chip-wrap-sm' }, parts.map(function(p) {
+		return E('span', { 'class': 'fm-mini-tag' }, p);
+	}));
+}
+
+function tokenChips(list, cls) {
+	if (!list || !list.length) return null;
+	var clean = list.filter(function(x) {
+		var str = ('' + (x == null ? '' : x)).trim();
+		return str && !/^\+[A-Za-z0-9_]+:$/.test(str);
+	});
+	if (!clean.length) return null;
+	return E('div', { 'class': 'fm-chip-wrap fm-chip-wrap-sm' }, clean.map(function(x) {
+		return E('span', { 'class': cls || 'fm-mini-tag' }, '' + x);
+	}));
+}
+
+function routeList(routes) {
+	if (!routes || !routes.length) return null;
+	var list = routes.filter(function(r) { return r != null && ('' + r).trim() !== ''; });
+	if (!list.length) return null;
+	return E('div', { 'class': 'fm-route-list' }, list.map(function(r) {
+		return E('div', { 'class': 'fm-route-item' }, [
+			E('span', { 'class': 'fm-route-mark', 'aria-hidden': 'true' }),
+			E('code', { 'class': 'fm-route-code' }, '' + r)
+		]);
+	}));
+}
+
+function dnsSummary(dnsList) {
+	var v4 = 0, v6 = 0;
+	(dnsList || []).forEach(function(x) {
+		if (isIpv4Text(x)) v4++;
+		else if (x && x.indexOf(':') >= 0) v6++;
+	});
+	if (!v4 && !v6) return _('来自模组 PDP 状态');
+	return _('模组 PDP · ') + v4 + ' IPv4 / ' + v6 + ' IPv6';
+}
+
+function dnsKindGradeKind(g) {
+	return g === 'good' ? 'good' : (g === 'ok' ? 'ok' : (g === 'mid' ? 'mid' : 'bad'));
+}
+
 function tag(text, kind) {
 	if (!text) return null;
 	return E('span', { 'class': 'fm350-pill-tag ' + (kind ? 'fm350-tag-' + kind : '') }, text);
@@ -208,7 +454,7 @@ function card(title, valueNode, subText, iconType) {
 function row(key, value) {
 	return E('tr', {}, [
 		E('td', { 'class': 'fm350-table-key' }, key),
-		E('td', { 'class': 'fm350-table-val' }, v(value))
+		E('td', { 'class': 'fm350-table-val' }, cellContent(value))
 	]);
 }
 
@@ -863,59 +1109,56 @@ return view.extend({
 		nodes.push(E('div', { 'class': 'fm350-section-title' }, [ SVG_ICONS.radar(), _('网络概览') ]));
 		nodes.push(E('div', { 'class': 'fm350-grid fm350-grid-wide' }, [
 			card(_('综合信号 (SIGNAL)'),
-				[ signalBars(sig.overall_level || 0),
-				  v(sig.overall != null ? fmt1(sig.overall) + ' / 100' : null, _('未知')),
-				  sig.overall_grade ? tag(sig.overall_grade, overallKind(sig.overall)) : '' ],
+				cleanArr([ signalBars(sig.overall_level || 0),
+				  numVal(sig.overall != null ? fmt1(sig.overall) : null, '/ 100'),
+				  sig.overall_grade ? tag(sig.overall_grade, overallKind(sig.overall)) : '' ]),
 				(sig.overall_used && sig.overall_used.length)
 					? _('由 ') + sig.overall_used.join(' + ') + _(' 加权计算')
 					: _('缺少可用指标，未计算'),
 				'radar'),
 
-			card(_('运营商'), operatorText(sig), v(sig.reg_state, _('未知')), 'tower'),
+			card(_('运营商'), plainVal(operatorText(sig)), regBadge(v(sig.reg_state, _('未知'))), 'tower'),
 
 			card(_('网络类型'),
-				v(sig.rat, _('未知')),
-				joinParts([
-					sig.band ? _('频段 ') + sig.band : '',
-					sig.bandwidth ? _('带宽档位 ') + sig.bandwidth : ''
-				]),
+				plainVal(v(sig.rat, _('未知'))),
+				subChips([
+					sig.band ? E('span', { 'class': 'fm-mini-tag fm-mini-accent' }, sig.band) : '',
+					sig.bandwidth ? kvMini(_('带宽'), sig.bandwidth) : ''
+				]) || E('span', { 'class': 'fm-sub-hint' }, ''),
 				'tower'),
 
 			card(_('信号强度 (RSRP)'),
-				[ signalBars(level),
-				  v(sig.rsrp != null ? sig.rsrp + ' dBm' : null, _('未知')) ],
-				joinParts([
-					sig.rssi_dbm != null ? 'RSSI ' + sig.rssi_dbm + ' dBm' : '',
-					'CSQ ' + v(sig.csq)
+				cleanArr([ signalBars(level), numVal(sig.rsrp, 'dBm') ]),
+				subChips([
+					sig.rssi_dbm != null ? kvMini('RSSI', sig.rssi_dbm + ' dBm') : '',
+					kvMini('CSQ', v(sig.csq))
 				]), 'signal'),
 
 			card(_('信号质量 (RSRQ)'),
-				[ v(sig.rsrq != null ? fmt1(sig.rsrq) + ' dB' : null, _('未知')),
-				  sig.rsrq_grade ? tag(sig.rsrq_grade, rsrqKind(sig.rsrq)) : '' ],
+				cleanArr([ numVal(sig.rsrq != null ? fmt1(sig.rsrq) : null, 'dB'),
+				  sig.rsrq_grade ? tag(sig.rsrq_grade, rsrqKind(sig.rsrq)) : '' ]),
 				_('优 ≥ -10 dB，良 ≥ -15 dB，中 ≥ -19.5 dB'), 'band'),
 
 			card(_('信噪比 (SINR)'),
-				v(sig.sinr != null ? fmt1(sig.sinr) + ' dB' : null, _('未知')),
-				joinParts([
-					gText ? _('等级 ') + gText : '',
-					_('优 ≥ 20 dB，良 ≥ 13 dB')
-				]), 'zap'),
+				cleanArr([ numVal(sig.sinr != null ? fmt1(sig.sinr) : null, 'dB'),
+				  gText ? tag(gText, dnsKindGradeKind(g)) : '' ]),
+				_('优 ≥ 20 dB，良 ≥ 13 dB'), 'zap'),
 
 			card(_('服务小区'),
-				sig.pci ? 'PCI ' + sig.pci : _('未知'),
-				joinParts([
-					sig.arfcn ? 'ARFCN ' + sig.arfcn : '',
-					sig.lac ? 'TAC ' + sig.lac : '',
-					sig.cid ? 'CID ' + sig.cid : ''
-				]), 'target'),
+				plainVal(sig.pci != null ? 'PCI ' + sig.pci : _('未知')),
+				subChips([
+					sig.arfcn ? kvMini('ARFCN', sig.arfcn) : '',
+					sig.lac ? kvMini('TAC', sig.lac) : '',
+					sig.cid ? kvMini('CID', sig.cid) : ''
+				]) || E('span', { 'class': 'fm-sub-hint' }, '-'),
+				'target'),
 
 			card(_('模组温度'),
-				temp ? v(temp.modem != null ? fmt1(temp.modem) + ' ℃'
-					: (temp.peak != null ? fmt1(temp.peak) + ' ℃' : null), _('未知')) : _('未知'),
-				temp ? joinParts([
-					temp.soc_max != null ? _('SoC 峰值 ') + fmt1(temp.soc_max) + ' ℃' : '',
-					temp.peak != null ? _('全片最高 ') + fmt1(temp.peak) + ' ℃' : '',
-					sensors.length ? sensors.length + _(' 路有效传感器') : ''
+				temp ? numVal(temp.modem != null ? fmt1(temp.modem)
+					: (temp.peak != null ? fmt1(temp.peak) : null), '℃') : numVal(null, '℃'),
+				temp ? subChips([
+					temp.soc_max != null ? kvMini('SoC', fmt1(temp.soc_max) + ' ℃') : '',
+					sensors.length ? E('span', { 'class': 'fm-mini-tag' }, sensors.length + _(' 路传感器')) : ''
 				]) : '',
 				'thermometer')
 		]));
@@ -924,21 +1167,43 @@ return view.extend({
 		nodes.push(E('div', { 'class': 'fm350-section-title' }, [ SVG_ICONS.chip(), _('连接与接口') ]));
 		nodes.push(E('div', { 'class': 'fm350-grid fm350-grid-conn' }, [
 			card(_('模组型号'),
-				v(info.model, _('未知')),
-				joinParts([ info.manufacturer, info.firmware ]),
+				plainVal(v(info.model, _('未知'))),
+				E('div', { 'class': 'fm-sub-stack' }, cleanArr([
+					info.manufacturer ? E('span', { 'class': 'fm-sub-meta' }, info.manufacturer) : '',
+					info.firmware ? subCodeEl(info.firmware) : ''
+				])),
 				'chip'),
 
 			card(_('AT 通道'),
-				[ dot(st && st.at_ready), v(st && st.at_ready ? _('就绪') : _('不可用')) ],
-				v(st ? st.at_port : '', ''), 'usb'),
+				cleanArr([ dot(st && st.at_ready), plainVal(st && st.at_ready ? _('就绪') : _('不可用')) ]),
+				(st && st.at_port) ? subCodeEl(st.at_port) : _('串口未连接'),
+				'usb'),
 
 			card(_('PDP 上下文'),
-				[ dot(pdpActive), pdpStatus ],
-				_('APN ') + v(pdp.apn) + ' · ' + v(pdp.pdp_type, ''), 'network'),
+				cleanArr([ dot(pdpActive), plainVal(pdpStatus) ]),
+				subChips([
+					pdp.apn ? E('span', { 'class': 'fm-mini-tag fm-mini-mono' }, pdp.apn) : '',
+					pdp.pdp_type ? E('span', { 'class': 'fm-mini-tag' }, pdp.pdp_type) : ''
+				]) || E('span', { 'class': 'fm-sub-hint' }, _('未配置 APN')),
+				'network'),
 
-			card(_('IPv4 地址'), v(pdpActive ? pdp.ipv4 : null, pdpActive ? _('未分配') : _('未连接')),
-				pdpHasIpv6 ? _('IPv6：') + ipv6Addr : _('IPv6 未分配'), 'ethernet'),
-			card(_('DNS 服务器'), (pdpActive && pdp.dns && pdp.dns.length) ? pdp.dns.join(', ') : '-', _('来自模组 PDP 状态'), 'network')
+			card(_('IPv4 地址'),
+				ipChipList((pdpHasIpv4 && pdp.ipv4) ? [pdp.ipv4] : [], pdpActive ? _('未分配') : _('未连接')),
+				subChips([
+					pdp.gw4 ? kvMini(_('网关'), pdp.gw4) : '',
+					pdp.netmask4 ? kvMini(_('掩码'), pdp.netmask4) : ''
+				]) || E('span', { 'class': 'fm-sub-hint' }, _('点击地址即可复制')),
+				'ethernet'),
+
+			card(_('IPv6 地址'),
+				ipChipList(pdpHasIpv6 ? [ipv6Addr] : [], pdpActive ? _('未分配') : _('未连接')),
+				pdpHasIpv6 ? E('span', { 'class': 'fm-sub-hint' }, _('接口地址 · 点击复制完整 IPv6'))
+					: E('span', { 'class': 'fm-sub-hint' }, _('未获取到接口 IPv6')),
+				'ethernet'),
+
+			card(_('DNS 服务器'),
+				ipChipList((pdpActive && pdp.dns) ? pdp.dns : [], '-'),
+				dnsSummary((pdpActive && pdp.dns) ? pdp.dns : []), 'network')
 		]));
 
 		/* ---------------- 三、信号细节 ---------------- */
@@ -947,29 +1212,34 @@ return view.extend({
 			E('table', {}, [
 				E('tbody', {}, [
 					row(_('运营商'), operatorText(sig)),
-					row(_('网络类型'), sig.rat),
-					row(_('注册状态'), sig.reg_state),
-					row(_('频段'), sig.band),
+					row(_('网络类型'), sig.rat ? plainVal(sig.rat) : null),
+					row(_('注册状态'), sig.reg_state ? regBadge(sig.reg_state) : null),
+					row(_('频段'), bandChips(sig.band)),
 					row(_('频段来源'), sig.band_source),
-					row(_('带宽档位'), sig.bandwidth),
-					row('RSRP', sig.rsrp != null ? sig.rsrp + ' dBm' : null),
-					row('RSRQ', sig.rsrq != null ? fmt1(sig.rsrq) + ' dB' : null),
-					row(_('RSRQ 质量等级'), sig.rsrq_grade),
-					row('SINR', sig.sinr != null ? fmt1(sig.sinr) + ' dB' : null),
-					row(_('信号等级'), gText ? gText + '（' + (g === 'good' ? 'SINR ≥ 20 dB' : g === 'ok' ? 'SINR ≥ 13 dB' : g === 'mid' ? 'SINR ≥ 0 dB' : 'SINR < 0 dB') + '）' : null),
-					row(_('综合信号'), sig.overall != null
-						? fmt1(sig.overall) + ' / 100（' + v(sig.overall_grade, '') + _('，权重 SINR 0.40 / RSRP 0.35 / RSRQ 0.25') + '）'
-						: null),
-					row(_('综合信号构成'), (sig.overall_used && sig.overall_used.length) ? sig.overall_used.join(' + ') : null),
-					row('RSSI', sig.rssi_dbm != null ? sig.rssi_dbm + ' dBm' : null),
-					row('CSQ', sig.csq != null ? sig.csq + (parseInt(sig.csq) >= 99 ? _('（模组不支持）') : '') : null),
-					row('BER', sig.ber != null ? sig.ber + (parseInt(sig.ber) >= 99 ? _('（不可用）') : '') : null),
-					row('PCI', sig.pci),
-					row('ARFCN', sig.arfcn),
-					row(_('LAC / TAC'), sig.lac),
-					row(_('小区 ID'), sig.cid),
-					row(_('载波聚合'), (sig.ca && sig.ca.length) ? sig.ca.join(' / ') : null),
-					row(_('信号来源'), sig.source)
+					row(_('带宽档位'), sig.bandwidth ? monoText(sig.bandwidth) : null),
+					row('RSRP', sig.rsrp != null ? numVal(sig.rsrp, 'dBm') : null),
+					row('RSRQ', sig.rsrq != null ? numVal(fmt1(sig.rsrq), 'dB') : null),
+					row(_('RSRQ 质量等级'), sig.rsrq_grade ? tag(sig.rsrq_grade, rsrqKind(sig.rsrq)) : null),
+					row('SINR', sig.sinr != null ? numVal(fmt1(sig.sinr), 'dB') : null),
+					row(_('信号等级'), gText ? cellFlex([
+						stateBadge(gText, dnsKindGradeKind(g)),
+						E('span', { 'class': 'fm-td-note' }, g === 'good' ? 'SINR ≥ 20 dB' : g === 'ok' ? 'SINR ≥ 13 dB' : g === 'mid' ? 'SINR ≥ 0 dB' : 'SINR < 0 dB')
+					]) : null),
+					row(_('综合信号'), sig.overall != null ? cellFlex([
+						numVal(fmt1(sig.overall), '/ 100'),
+						sig.overall_grade ? tag(sig.overall_grade, overallKind(sig.overall)) : '',
+						E('span', { 'class': 'fm-td-note' }, _('权重 SINR 0.40 / RSRP 0.35 / RSRQ 0.25'))
+					]) : null),
+					row(_('综合信号构成'), (sig.overall_used && sig.overall_used.length) ? tokenChips(sig.overall_used) : null),
+					row('RSSI', sig.rssi_dbm != null ? numVal(sig.rssi_dbm, 'dBm') : null),
+					row('CSQ', sig.csq != null ? monoText(sig.csq + (parseInt(sig.csq) >= 99 ? _('（模组不支持）') : '')) : null),
+					row('BER', sig.ber != null ? monoText(sig.ber + (parseInt(sig.ber) >= 99 ? _('（不可用）') : '')) : null),
+					row('PCI', sig.pci != null ? monoText(sig.pci) : null),
+					row('ARFCN', sig.arfcn != null ? monoText(sig.arfcn) : null),
+					row(_('LAC / TAC'), sig.lac != null ? monoText(sig.lac) : null),
+					row(_('小区 ID'), sig.cid != null ? monoText(sig.cid) : null),
+					row(_('载波聚合'), (tokenChips(sig.ca, 'fm-mini-tag fm-mini-mono') || E('span', { 'class': 'fm-val-muted' }, _('未启用')))),
+					row(_('信号来源'), sig.source ? E('span', { 'class': 'fm-mini-tag' }, sig.source) : null)
 				])
 			])
 		]));
@@ -1085,13 +1355,13 @@ return view.extend({
 		nodes.push(E('div', { 'class': 'fm350-table-card' }, [
 			E('table', {}, [
 				E('tbody', {}, [
-					row('IMEI', info.imei),
-					row(_('序列号'), info.serial),
-					row('IMSI', info.imsi),
-					row('ICCID', info.iccid),
-					row(_('USB 模式'), info.usb_mode),
+					row('IMEI', monoCopyText(info.imei)),
+					row(_('序列号'), monoText(info.serial)),
+					row('IMSI', monoCopyText(info.imsi)),
+					row('ICCID', monoCopyText(info.iccid)),
+					row(_('USB 模式'), info.usb_mode ? monoText(info.usb_mode) : null),
 					row(_('SIM 卡槽'), simSlotText(info.sim_slot)),
-					row(_('短信中心'), info.sms_center)
+					row(_('短信中心'), info.sms_center ? monoText(info.sms_center) : null)
 				])
 			])
 		]));
@@ -1099,28 +1369,26 @@ return view.extend({
 		/* ---------------- 六、网络接口 ---------------- */
 		if (net) {
 			nodes.push(E('div', { 'class': 'fm350-section-title' }, [ SVG_ICONS.ethernet(), _('网络接口') ]));
+			var linkReady = (pdpActive && net.up &&
+				((pdpHasIpv4 && net.default4) ||
+					(pdpHasIpv6 && net.ipv6 && net.ipv6.length && net.default6)));
 			nodes.push(E('div', { 'class': 'fm350-table-card' }, [
 				E('table', {}, [
 					E('tbody', {}, [
-						row(_('IPv4 接口'), net.iface),
-						row(_('IPv6 接口'), net.iface_v6),
-						row(_('物理网卡'), net.dev),
-						row(_('PDP IPv4 地址'), pdpHasIpv4 ? pdp.ipv4 : null),
-						row(_('接口 IPv6 地址'), pdpHasIpv6 ? ipv6Addr : null),
-						row(_('模组 AT 侧 IPv6'), (pdpActive && pdp.ipv6) ? pdp.ipv6 : (pdpHasIpv6 ? _('AT 未单独回报（由接口 DHCPv6/RA 获取）') : null)),
-						/* 观测主机侧默认路由是否就位（v4/v6 分开看），并结合模组 PDP
-						   状态与内核接口/路由快照给出链路就绪结论。 */
-						row(_('默认路由 IPv4'), pdpHasIpv4 && net.default4 != null ? (net.default4 ? _('已就位') : _('未就位')) : null),
+						row(_('IPv4 接口'), net.iface ? E('span', { 'class': 'fm-mini-tag fm-mini-mono' }, net.iface) : null),
+						row(_('IPv6 接口'), net.iface_v6 ? E('span', { 'class': 'fm-mini-tag fm-mini-mono' }, net.iface_v6) : null),
+						row(_('物理网卡'), net.dev ? monoText(net.dev) : null),
+						row(_('PDP IPv4 地址'), pdpHasIpv4 ? ipChip(pdp.ipv4) : null),
+						row(_('接口 IPv6 地址'), pdpHasIpv6 ? ipChip(ipv6Addr) : null),
+						row(_('模组 AT 侧 IPv6'), (pdpActive && pdp.ipv6) ? ipChip(pdp.ipv6) : (pdpHasIpv6 ? E('span', { 'class': 'fm-td-note' }, _('AT 未单独回报（由接口 DHCPv6/RA 获取）')) : null)),
+						row(_('默认路由 IPv4'), pdpHasIpv4 && net.default4 != null ? stateBadge(net.default4 ? _('已就位') : _('未就位'), net.default4 ? 'good' : 'mid') : null),
 						(pdpHasIpv6 && net.ipv6 && net.ipv6.length)
-							? row(_('默认路由 IPv6'), net.default6 != null ? (net.default6 ? _('已就位') : _('未就位')) : null)
+							? row(_('默认路由 IPv6'), net.default6 != null ? stateBadge(net.default6 ? _('已就位') : _('未就位'), net.default6 ? 'good' : 'mid') : null)
 							: null,
-						row(_('PDP DNS'), (pdpActive && pdp.dns && pdp.dns.length) ? pdp.dns.join(', ') : null),
-						row(_('接口路由'), ((pdpHasIpv4 || pdpHasIpv6) && net.routes && net.routes.length) ? net.routes.join('  |  ') : null),
-						row(_('接口状态'), net.up ? _('已启用') : _('未启用')),
-						row(_('链路就绪'), (pdpActive && net.up &&
-							((pdpHasIpv4 && net.default4) ||
-								(pdpHasIpv6 && net.ipv6 && net.ipv6.length && net.default6)))
-							? _('是') : _('否'))
+						row(_('PDP DNS'), (pdpActive && pdp.dns && pdp.dns.length) ? ipChipList(pdp.dns) : null),
+						row(_('接口路由'), ((pdpHasIpv4 || pdpHasIpv6) && net.routes && net.routes.length) ? routeList(net.routes) : null),
+						row(_('接口状态'), stateBadge(net.up ? _('已启用') : _('未启用'), net.up ? 'good' : 'bad')),
+						row(_('链路就绪'), stateBadge(linkReady ? _('是') : _('否'), linkReady ? 'good' : 'bad'))
 					])
 				])
 			]));
