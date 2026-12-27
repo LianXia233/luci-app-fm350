@@ -2807,3 +2807,91 @@ html.at-dark body.fm350-app-page .fm350-hint-toggle { background: rgba(96, 165, 
 @media (min-width: 1200px) {
 	html body.fm350-app-page .fm-ip-hero-v6 { font-size: 0.92rem !important; }
 }
+
+/* ================= r58：并排卡片严格等高与快捷库列布局规整 ================= */
+/* A) 状态「信号细节」双表：左右 11 行对等，卡片 stretch 等高、PC 每行固定 44px 横向逐行对齐 */
+html body.fm350-app-page .fm350-pair-grid { align-items: stretch !important; }
+html body.fm350-app-page .fm350-pair-grid > .fm350-table-card {
+	display: flex !important;
+	flex-direction: column !important;
+	height: 100% !important;
+}
+html body.fm350-app-page .fm350-pair-grid > .fm350-table-card table { flex: 1 1 auto !important; height: 100% !important; }
+html body.fm350-app-page .fm350-pair-grid .fm350-table-card td { vertical-align: middle !important; }
+@media (min-width: 1024px) {
+	html body.fm350-app-page .fm350-pair-grid .fm350-table-card tr { height: 44px !important; }
+}
+html body.fm350-app-page .fm350-pair-grid .fm350-table-card .fm350-pill-tag,
+html body.fm350-app-page .fm350-pair-grid .fm350-table-card .fm-state-badge {
+	display: inline-flex !important;
+	align-items: center !important;
+	height: 24px !important;
+	min-height: 24px !important;
+	box-sizing: border-box !important;
+	font-size: 0.74rem !important;
+	font-weight: 600 !important;
+	padding: 0 9px !important;
+	margin: 0 !important;
+	line-height: 1 !important;
+	vertical-align: middle !important;
+}
+
+/* B) AT 底部「SSH 转发 / 命令操作台」双卡：stretch 等高、内容弹性填满、按钮沉底 */
+html body.fm350-app-page .fm350-at-lower-grid { align-items: stretch !important; }
+html body.fm350-app-page .fm350-at-lower-grid > .fm350-presets-card {
+	display: flex !important;
+	flex-direction: column !important;
+	height: 100% !important;
+	box-sizing: border-box !important;
+}
+html body.fm350-app-page .fm-sf-card .fm-sf-body { flex: 1 1 auto !important; justify-content: flex-start !important; gap: 6px !important; }
+html body.fm350-app-page .fm-sf-card .fm-sf-row { padding: 8px 0 !important; flex: 1 1 auto; align-items: center !important; }
+html body.fm350-app-page .fm-sf-card .fm-sf-actions { margin-top: auto !important; padding-top: 14px !important; }
+html body.fm350-app-page .fm-md-card .fm-md-out { flex: 1 1 auto !important; }
+html body.fm350-app-page .fm-md-card .fm-md-footnote { margin-top: auto !important; padding-top: 10px !important; }
+
+/* C) 常用 AT 快捷库：去掉各列自带的小灰框（消除 7/6/4/6/7 条导致的错落卡底），
+      宽屏为单一大卡内的等距文字分列 + 细分隔线，所有指令按钮严格同高对齐 */
+@media (min-width: 1280px) {
+	html body.fm350-app-page .fm350-at-page .fm350-group-grid {
+		gap: 0 !important;
+		align-items: stretch !important;
+	}
+	html body.fm350-app-page .fm350-at-page .fm350-group-col {
+		background: transparent !important;
+		border: 0 !important;
+		border-radius: 0 !important;
+		box-shadow: none !important;
+		padding: 2px 14px !important;
+		gap: 10px !important;
+	}
+	html body.fm350-app-page .fm350-at-page .fm350-group-col:first-child { padding-left: 2px !important; }
+	html body.fm350-app-page .fm350-at-page .fm350-group-col:last-child { padding-right: 2px !important; }
+	html body.fm350-app-page .fm350-at-page .fm350-group-col + .fm350-group-col {
+		border-left: 1px solid rgba(148, 163, 184, 0.18) !important;
+	}
+}
+html body.fm350-app-page .fm350-at-page button.fm350-chip-btn.fm-at-chip {
+	height: 62px !important;
+	min-height: 62px !important;
+	max-height: 62px !important;
+	box-sizing: border-box !important;
+	padding: 8px 11px !important;
+	justify-content: space-between !important;
+	gap: 5px !important;
+}
+html body.fm350-app-page .fm-at-chip-label { align-items: center !important; flex-wrap: nowrap !important; height: 20px !important; min-height: 20px !important; }
+html body.fm350-app-page .fm-at-chip-label > svg { margin-top: 0 !important; }
+html body.fm350-app-page .fm-at-chip-text {
+	white-space: nowrap !important;
+	overflow: hidden !important;
+	text-overflow: ellipsis !important;
+	overflow-wrap: normal !important;
+	line-height: 20px !important;
+}
+html body.fm350-app-page .fm350-at-page button.fm350-chip-btn.fm-at-chip .fm-at-chip-code {
+	white-space: nowrap !important;
+	overflow: hidden !important;
+	text-overflow: ellipsis !important;
+	line-height: 1.45 !important;
+}

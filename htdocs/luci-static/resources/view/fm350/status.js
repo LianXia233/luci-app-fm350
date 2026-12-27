@@ -1297,7 +1297,8 @@ return view.extend({
 			row(_('综合信号构成'), (sig.overall_used && sig.overall_used.length) ? tokenChips(sig.overall_used) : null),
 			row('RSSI', sig.rssi_dbm != null ? numVal(sig.rssi_dbm, 'dBm') : null),
 			row('CSQ', sig.csq != null ? monoText(sig.csq + (parseInt(sig.csq) >= 99 ? _('（模组不支持）') : '')) : null),
-			row('BER', sig.ber != null ? monoText(sig.ber + (parseInt(sig.ber) >= 99 ? _('（不可用）') : '')) : null)
+			row('BER', sig.ber != null ? monoText(sig.ber + (parseInt(sig.ber) >= 99 ? _('（不可用）') : '')) : null),
+			row(_('信号来源'), sig.source ? E('span', { 'class': 'fm-mini-tag' }, sig.source) : null)
 		];
 		var sigCellRows = [
 			row(_('运营商'), operatorText(sig) ? plainVal(operatorText(sig)) : null),
@@ -1311,7 +1312,6 @@ return view.extend({
 			row(_('LAC / TAC'), sig.lac != null ? monoText(sig.lac) : null),
 			row(_('小区 ID'), sig.cid != null ? monoText(sig.cid) : null),
 			row(_('载波聚合'), (tokenChips(sig.ca, 'fm-mini-tag fm-mini-mono') || E('span', { 'class': 'fm-val-muted' }, _('未启用')))),
-			row(_('信号来源'), sig.source ? E('span', { 'class': 'fm-mini-tag' }, sig.source) : null)
 		];
 		nodes.push(E('div', { 'class': 'fm350-pair-grid' }, [
 			E('div', { 'class': 'fm350-table-card' }, [

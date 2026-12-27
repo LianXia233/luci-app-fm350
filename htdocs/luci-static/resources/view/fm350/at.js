@@ -878,6 +878,7 @@ return view.extend({
 					'class': 'fm350-chip-btn fm-at-chip',
 					'title': _('填入并执行：') + item.cmd,
 					'aria-label': item.label + ' (' + item.cmd + ')',
+					'title': item.label + ' · ' + item.cmd,
 					'click': function(ev) {
 						ev.preventDefault();
 						run(item.cmd);
