@@ -1112,7 +1112,7 @@ return view.extend({
 				cleanArr([ signalBars(sig.overall_level || 0),
 				  numVal(sig.overall != null ? fmt1(sig.overall) : null, '/ 100'),
 				  sig.overall_grade ? tag(sig.overall_grade, overallKind(sig.overall)) : '' ]),
-				''
+				'',
 				'radar'),
 
 			card(_('运营商'), plainVal(operatorText(sig)), regBadge(v(sig.reg_state, _('未知'))), 'tower'),
