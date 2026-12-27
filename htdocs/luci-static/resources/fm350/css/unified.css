@@ -2282,7 +2282,6 @@ html body.fm350-app-page .fm-sub-code {
 	white-space: normal !important;
 	overflow-wrap: anywhere !important;
 }
-html body.fm350-app-page .fm-sub-hint { font-size: 0.72rem; color: var(--fm-muted); line-height: 1.45; }
 
 html body.fm350-app-page .fm-kv-mini {
 	display: inline-flex !important;

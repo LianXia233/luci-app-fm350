@@ -8,8 +8,8 @@
 
 /* 短信中心专用样式层：在 mt5700.css / global.css / vantage-compat.css 之后注入，
  * 用来收口主题（尤其 vantage 橄榄绿主按钮）对短信页的覆盖，并统一空态/输入区/移动端观感。 */
-var SMS_CSS_VERSION = '1.2.0-r47';
-var MOBILE_CSS_VERSION = '1.2.0-r47';
+var SMS_CSS_VERSION = '1.2.0-r48';
+var MOBILE_CSS_VERSION = '1.2.0-r48';
 function injectSmsCssLink(id, href) {
 	var link = document.getElementById(id);
 	if (!link) {
