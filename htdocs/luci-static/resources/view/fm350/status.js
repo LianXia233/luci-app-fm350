@@ -1112,9 +1112,7 @@ return view.extend({
 				cleanArr([ signalBars(sig.overall_level || 0),
 				  numVal(sig.overall != null ? fmt1(sig.overall) : null, '/ 100'),
 				  sig.overall_grade ? tag(sig.overall_grade, overallKind(sig.overall)) : '' ]),
-				(sig.overall_used && sig.overall_used.length)
-					? _('由 ') + sig.overall_used.join(' + ') + _(' 加权计算')
-					: _('缺少可用指标，未计算'),
+				''
 				'radar'),
 
 			card(_('运营商'), plainVal(operatorText(sig)), regBadge(v(sig.reg_state, _('未知'))), 'tower'),
@@ -1124,7 +1122,7 @@ return view.extend({
 				subChips([
 					sig.band ? E('span', { 'class': 'fm-mini-tag fm-mini-accent' }, sig.band) : '',
 					sig.bandwidth ? kvMini(_('带宽'), sig.bandwidth) : ''
-				]) || E('span', { 'class': 'fm-sub-hint' }, ''),
+				]),
 				'tower'),
 
 			card(_('信号强度 (RSRP)'),
@@ -1137,12 +1135,12 @@ return view.extend({
 			card(_('信号质量 (RSRQ)'),
 				cleanArr([ numVal(sig.rsrq != null ? fmt1(sig.rsrq) : null, 'dB'),
 				  sig.rsrq_grade ? tag(sig.rsrq_grade, rsrqKind(sig.rsrq)) : '' ]),
-				_('优 ≥ -10 dB，良 ≥ -15 dB，中 ≥ -19.5 dB'), 'band'),
+				'', 'band'),
 
 			card(_('信噪比 (SINR)'),
 				cleanArr([ numVal(sig.sinr != null ? fmt1(sig.sinr) : null, 'dB'),
 				  gText ? tag(gText, dnsKindGradeKind(g)) : '' ]),
-				_('优 ≥ 20 dB，良 ≥ 13 dB'), 'zap'),
+				'', 'zap'),
 
 			card(_('服务小区'),
 				plainVal(sig.pci != null ? 'PCI ' + sig.pci : _('未知')),
@@ -1150,7 +1148,7 @@ return view.extend({
 					sig.arfcn ? kvMini('ARFCN', sig.arfcn) : '',
 					sig.lac ? kvMini('TAC', sig.lac) : '',
 					sig.cid ? kvMini('CID', sig.cid) : ''
-				]) || E('span', { 'class': 'fm-sub-hint' }, '-'),
+				]),
 				'target'),
 
 			card(_('模组温度'),
@@ -1184,7 +1182,7 @@ return view.extend({
 				subChips([
 					pdp.apn ? E('span', { 'class': 'fm-mini-tag fm-mini-mono' }, pdp.apn) : '',
 					pdp.pdp_type ? E('span', { 'class': 'fm-mini-tag' }, pdp.pdp_type) : ''
-				]) || E('span', { 'class': 'fm-sub-hint' }, _('未配置 APN')),
+				]),
 				'network'),
 
 			card(_('IPv4 地址'),
@@ -1192,13 +1190,12 @@ return view.extend({
 				subChips([
 					pdp.gw4 ? kvMini(_('网关'), pdp.gw4) : '',
 					pdp.netmask4 ? kvMini(_('掩码'), pdp.netmask4) : ''
-				]) || E('span', { 'class': 'fm-sub-hint' }, _('点击地址即可复制')),
+				]),
 				'ethernet'),
 
 			card(_('IPv6 地址'),
 				ipChipList(pdpHasIpv6 ? [ipv6Addr] : [], pdpActive ? _('未分配') : _('未连接')),
-				pdpHasIpv6 ? E('span', { 'class': 'fm-sub-hint' }, _('接口地址 · 点击复制完整 IPv6'))
-					: E('span', { 'class': 'fm-sub-hint' }, _('未获取到接口 IPv6')),
+				'',
 				'ethernet'),
 
 			card(_('DNS 服务器'),
@@ -1221,14 +1218,10 @@ return view.extend({
 					row('RSRQ', sig.rsrq != null ? numVal(fmt1(sig.rsrq), 'dB') : null),
 					row(_('RSRQ 质量等级'), sig.rsrq_grade ? tag(sig.rsrq_grade, rsrqKind(sig.rsrq)) : null),
 					row('SINR', sig.sinr != null ? numVal(fmt1(sig.sinr), 'dB') : null),
-					row(_('信号等级'), gText ? cellFlex([
-						stateBadge(gText, dnsKindGradeKind(g)),
-						E('span', { 'class': 'fm-td-note' }, g === 'good' ? 'SINR ≥ 20 dB' : g === 'ok' ? 'SINR ≥ 13 dB' : g === 'mid' ? 'SINR ≥ 0 dB' : 'SINR < 0 dB')
-					]) : null),
+					row(_('信号等级'), gText ? stateBadge(gText, dnsKindGradeKind(g)) : null),
 					row(_('综合信号'), sig.overall != null ? cellFlex([
 						numVal(fmt1(sig.overall), '/ 100'),
-						sig.overall_grade ? tag(sig.overall_grade, overallKind(sig.overall)) : '',
-						E('span', { 'class': 'fm-td-note' }, _('权重 SINR 0.40 / RSRP 0.35 / RSRQ 0.25'))
+						sig.overall_grade ? tag(sig.overall_grade, overallKind(sig.overall)) : ''
 					]) : null),
 					row(_('综合信号构成'), (sig.overall_used && sig.overall_used.length) ? tokenChips(sig.overall_used) : null),
 					row('RSSI', sig.rssi_dbm != null ? numVal(sig.rssi_dbm, 'dBm') : null),
@@ -1380,7 +1373,7 @@ return view.extend({
 						row(_('物理网卡'), net.dev ? monoText(net.dev) : null),
 						row(_('PDP IPv4 地址'), pdpHasIpv4 ? ipChip(pdp.ipv4) : null),
 						row(_('接口 IPv6 地址'), pdpHasIpv6 ? ipChip(ipv6Addr) : null),
-						row(_('模组 AT 侧 IPv6'), (pdpActive && pdp.ipv6) ? ipChip(pdp.ipv6) : (pdpHasIpv6 ? E('span', { 'class': 'fm-td-note' }, _('AT 未单独回报（由接口 DHCPv6/RA 获取）')) : null)),
+						row(_('模组 AT 侧 IPv6'), (pdpActive && pdp.ipv6) ? ipChip(pdp.ipv6) : (pdpHasIpv6 ? E('span', { 'class': 'fm-td-note' }, _('AT 未单独回报')) : null)),
 						row(_('默认路由 IPv4'), pdpHasIpv4 && net.default4 != null ? stateBadge(net.default4 ? _('已就位') : _('未就位'), net.default4 ? 'good' : 'mid') : null),
 						(pdpHasIpv6 && net.ipv6 && net.ipv6.length)
 							? row(_('默认路由 IPv6'), net.default6 != null ? stateBadge(net.default6 ? _('已就位') : _('未就位'), net.default6 ? 'good' : 'mid') : null)
@@ -1407,6 +1400,7 @@ return view.extend({
 			_('综合信号由 RSRP / RSRQ / SINR 归一化到 0..100 后按'),
 			_('SINR 0.40 / RSRP 0.35 / RSRQ 0.25 加权平均（仅对已取到的指标计算，'),
 			_('并按可用权重重新归一化），得分构成见「信号细节」表，不参与任何链路判定。'),
+			_('阈值参考：RSRQ 优 ≥ -10 dB、良 ≥ -15 dB、中 ≥ -19.5 dB；SINR 优 ≥ 20 dB、良 ≥ 13 dB、中 ≥ 0 dB。'),
 			E('br'),
 			_('IMEI 与序列号在此页为只读展示。写入需在「服务设置」页显式开启开关并二次确认，'),
 			_('后端会在写入前自动备份原值到 /etc/fm350/imei.backup。')
