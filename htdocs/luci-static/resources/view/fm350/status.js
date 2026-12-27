@@ -328,7 +328,7 @@ function usbModeNode(raw) {
 		detail = _('在标准模式基础上额外开放 AP(LOG) 日志与 AP(META) 元数据通道（模式 41）');
 	}
 	return E('span', { 'class': 'fm-cell-flex', 'title': detail }, [
-		E('span', { 'class': 'fm-usb-label' }, label),
+		E('span', { 'class': 'fm-val-lead' }, label),
 		E('span', { 'class': 'fm-mini-tag fm-mini-mono' }, code)
 	]);
 }
@@ -339,14 +339,19 @@ function simSlotNode(raw) {
 	var txt = simSlotText(raw);
 	if (!txt) return null;
 	var parts = txt.split(' · ').map(function(x) { return x.trim(); }).filter(Boolean);
-	return E('div', { 'class': 'fm-cell-flex' }, parts.map(function(pt, idx) {
+	if (!parts.length) return null;
+	/* 首段卡槽名称作为引导文字放在列首，保证与上下行文字起点严格左对齐；
+	 * SUB 编号、制式作为次级标签排列其后。 */
+	var children = [E('span', { 'class': 'fm-val-lead' }, parts[0])];
+	parts.slice(1).forEach(function(pt, i) {
 		var cls = 'fm-mini-tag';
-		if (idx === 1) cls += ' fm-mini-mono';
-		if (idx === parts.length - 1 && idx > 0) {
+		if (i === 0 && parts.length > 2) cls += ' fm-mini-mono';
+		if (i === parts.length - 2 && parts.length > 2) {
 			cls += /无服务/.test(pt) ? '' : ' fm-mini-accent';
 		}
-		return E('span', { 'class': cls }, pt);
-	}));
+		children.push(E('span', { 'class': cls }, pt));
+	});
+	return E('div', { 'class': 'fm-cell-flex' }, children);
 }
 
 function monoText(text) {

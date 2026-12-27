@@ -2491,12 +2491,32 @@ html body.fm350-app-page .fm-ip-chip .fm-chip-ico { margin-top: 2px; }
 }
 
 /* 识别信息：USB 模式名称与单元格内标签行对齐 */
-html body.fm350-app-page .fm350-table-val .fm-usb-label {
+html body.fm350-app-page .fm350-table-val .fm-val-lead {
 	font-size: 0.82rem !important;
 	font-weight: 600 !important;
 	color: var(--fm-body) !important;
 	line-height: 1.4;
 }
 @media (max-width: 767px) {
-	html body.fm350-app-page .fm350-table-val .fm-usb-label { font-size: 0.74rem !important; }
+	html body.fm350-app-page .fm350-table-val .fm-val-lead { font-size: 0.74rem !important; }
+}
+
+/* r52：值列视觉左边缘严格对齐——去掉等宽复制组件的 8px 横向内边距，
+ * 悬停/已复制反馈改用 box-shadow 光圈（不改变几何位置，文字不位移）。 */
+html body.fm350-app-page .fm350-table-val .fm-mono-copy {
+	padding: 0 !important;
+	border-color: transparent !important;
+}
+html body.fm350-app-page .fm350-table-val .fm-mono-copy:hover {
+	background: transparent !important;
+	box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08) !important;
+}
+html body.fm350-app-page .fm350-table-val .fm-mono-copy.is-copied {
+	background: transparent !important;
+	box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.12) !important;
+}
+html body.fm350-app-page .fm350-table-val,
+html body.fm350-app-page .fm350-table-val .fm-cell-flex {
+	justify-content: flex-start !important;
+	text-align: left !important;
 }

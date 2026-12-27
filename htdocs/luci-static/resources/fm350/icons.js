@@ -14,7 +14,7 @@
  *   4) 数据真实值（信号格高度、温度液柱等）不做误导性形变，只给装饰性波纹/流光加动效。
  */
 
-var UNIFIED_CSS_VERSION = '1.2.0-r51';
+var UNIFIED_CSS_VERSION = '1.2.0-r52';
 var uidSeq = 0;
 
 function ensureCss() {
