@@ -188,7 +188,9 @@ function cleanArr(list) {
 }
 
 function cellContent(value) {
-	if (value == null || value === '') return '-';
+	if (value == null || value === '') {
+		return E('span', { 'class': 'fm-val-muted' }, '-');
+	}
 	return value;
 }
 
@@ -311,6 +313,40 @@ function monoCopyText(text) {
 		ico.innerHTML = miniSvg(copied ? 'check' : 'copy');
 	});
 	return wrap;
+}
+
+function usbModeNode(raw) {
+	var code = ('' + (raw == null ? '' : raw)).trim();
+	if (!code) return null;
+	var label = _('模式 ') + code;
+	var detail = _('USB 接口模式代码 ') + code;
+	if (code === '40') {
+		label = _('标准模式');
+		detail = _('RNDIS + AT + GNSS 定位 + 调试/ADB 接口组合（模式 40）');
+	} else if (code === '41') {
+		label = _('诊断模式（含底层日志）');
+		detail = _('在标准模式基础上额外开放 AP(LOG) 日志与 AP(META) 元数据通道（模式 41）');
+	}
+	return E('span', { 'class': 'fm-cell-flex', 'title': detail }, [
+		E('span', { 'class': 'fm-usb-label' }, label),
+		E('span', { 'class': 'fm-mini-tag fm-mini-mono' }, code)
+	]);
+}
+
+/* 复用经 test_network.js 单测验证的 simSlotText 翻译结果，拆成统一尺寸的标签组，
+ * 避免直接以加粗大号纯文本塞进明细表造成行内字号失衡。 */
+function simSlotNode(raw) {
+	var txt = simSlotText(raw);
+	if (!txt) return null;
+	var parts = txt.split(' · ').map(function(x) { return x.trim(); }).filter(Boolean);
+	return E('div', { 'class': 'fm-cell-flex' }, parts.map(function(pt, idx) {
+		var cls = 'fm-mini-tag';
+		if (idx === 1) cls += ' fm-mini-mono';
+		if (idx === parts.length - 1 && idx > 0) {
+			cls += /无服务/.test(pt) ? '' : ' fm-mini-accent';
+		}
+		return E('span', { 'class': cls }, pt);
+	}));
 }
 
 function monoText(text) {
@@ -1349,12 +1385,12 @@ return view.extend({
 			E('table', {}, [
 				E('tbody', {}, [
 					row('IMEI', monoCopyText(info.imei)),
-					row(_('序列号'), monoText(info.serial)),
+					row(_('序列号'), info.serial ? monoCopyText(info.serial) : null),
 					row('IMSI', monoCopyText(info.imsi)),
 					row('ICCID', monoCopyText(info.iccid)),
-					row(_('USB 模式'), info.usb_mode ? monoText(info.usb_mode) : null),
-					row(_('SIM 卡槽'), simSlotText(info.sim_slot)),
-					row(_('短信中心'), info.sms_center ? monoText(info.sms_center) : null)
+					row(_('USB 模式'), usbModeNode(info.usb_mode)),
+					row(_('SIM 卡槽'), simSlotNode(info.sim_slot)),
+					row(_('短信中心'), info.sms_center ? monoCopyText(info.sms_center) : null)
 				])
 			])
 		]));
@@ -1370,7 +1406,7 @@ return view.extend({
 					E('tbody', {}, [
 						row(_('IPv4 接口'), net.iface ? E('span', { 'class': 'fm-mini-tag fm-mini-mono' }, net.iface) : null),
 						row(_('IPv6 接口'), net.iface_v6 ? E('span', { 'class': 'fm-mini-tag fm-mini-mono' }, net.iface_v6) : null),
-						row(_('物理网卡'), net.dev ? monoText(net.dev) : null),
+						row(_('物理网卡'), net.dev ? E('span', { 'class': 'fm-mini-tag fm-mini-mono' }, net.dev) : null),
 						row(_('PDP IPv4 地址'), pdpHasIpv4 ? ipChip(pdp.ipv4) : null),
 						row(_('接口 IPv6 地址'), pdpHasIpv6 ? ipChip(ipv6Addr) : null),
 						row(_('模组 AT 侧 IPv6'), (pdpActive && pdp.ipv6) ? ipChip(pdp.ipv6) : (pdpHasIpv6 ? E('span', { 'class': 'fm-td-note' }, _('AT 未单独回报')) : null)),

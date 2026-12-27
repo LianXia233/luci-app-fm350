@@ -56,10 +56,10 @@ pub fn info(at: &AtHandle, cfg: &Config) -> ModemInfo {
         map.insert((*key).to_string(), value);
     }
 
-    // 部分固件对 AT+CGSN 无响应，退回 +EGMREXT 读到的串号
-    if map["serial"].is_empty() {
-        map.insert("serial".into(), map["imei"].clone());
-    }
+    // FM350 上 CGSN/GSN 返回的就是 IMEI（与 EGMREXT 相同），USB iSerial 也为空。
+    // 序列号必须是真正区别于 IMEI 的串号；拿不到时留空由界面显示 “-”，
+    // 绝不能把 IMEI 复制一份冒充序列号。
+    let serial = resolve_serial(&map["serial"], &map["imei"]);
 
     ModemInfo {
         manufacturer: map.remove("manufacturer").unwrap_or_default(),
@@ -68,7 +68,7 @@ pub fn info(at: &AtHandle, cfg: &Config) -> ModemInfo {
         imei: map.remove("imei").unwrap_or_default(),
         imsi: map.remove("imsi").unwrap_or_default(),
         iccid: map.remove("iccid").unwrap_or_default(),
-        serial: map.remove("serial").unwrap_or_default(),
+        serial,
         usb_mode: map.remove("usb_mode").unwrap_or_default(),
         sim_slot: map.remove("sim_slot").unwrap_or_default(),
         sms_center: map.remove("sms_center").unwrap_or_default(),
@@ -96,10 +96,37 @@ fn firmware_revision(at: &AtHandle, cfg: &Config) -> String {
 /// 旧 `clean_value` 对整段 `"...", 145` 用 `trim_matches('"')`，只会剥最外侧引号，
 /// 留下 `86133...", 145` 的半截引号和类型参数，展示在状态页「短信中心」里。
 fn sms_center_value(raw: &str) -> String {
-    if let Some(num) = crate::at::field(raw, "+CSCA", 0) {
+    let num =
+        crate::at::field(raw, "+CSCA", 0).unwrap_or_else(|| clean_value(raw, at_cmd::CSCA_READ));
+    if num.is_empty() {
         return num;
     }
-    clean_value(raw, at_cmd::CSCA_READ)
+    // 3GPP TS 27.007 TON/NPI=145（0x91）为国际号码：部分运营商下发的 CSCA 只给
+    // 数字串（如 "861333..."）不带 '+'，补 '+' 后为规范 E.164 国际格式；
+    // 129（0x81 国内号码）或本身已带 '+' 时保持原样。
+    let ton = crate::at::field(raw, "+CSCA", 1).unwrap_or_default();
+    if ton.trim() == "145"
+        && !num.starts_with('+')
+        && num
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false)
+    {
+        format!("+{}", num)
+    } else {
+        num
+    }
+}
+
+/// 序列号清洗：为空或等于 IMEI 时返回空串（CGSN 在 FM350 上就是 IMEI）。
+fn resolve_serial(raw_serial: &str, imei: &str) -> String {
+    let s = raw_serial.trim();
+    if s.is_empty() || (!imei.trim().is_empty() && s == imei.trim()) {
+        String::new()
+    } else {
+        s.to_string()
+    }
 }
 
 /// `+GTDUALSIM: 0,"SUB1","NR"` 整理为干净的逗号分隔串 `0, SUB1, NR`，
@@ -176,7 +203,11 @@ mod tests {
     #[test]
     fn sms_center_and_sim_slot_strip_quotes_via_csv_fields() {
         assert_eq!(
-            sms_center_value("\r\n+CSCA: \"12345678901\", 145\r\nOK\r\n"),
+            sms_center_value("\r\n+CSCA: \"8613334262200\", 145\r\nOK\r\n"),
+            "+8613334262200"
+        );
+        assert_eq!(
+            sms_center_value("+CSCA: \"12345678901\",129\nOK"),
             "12345678901"
         );
         assert_eq!(
@@ -191,6 +222,15 @@ mod tests {
             sim_slot_value("+GTDUALSIM: \"1\",\"SUB0\",\"NO SERVICE\"\nOK"),
             "1, SUB0, NO SERVICE"
         );
+    }
+
+    #[test]
+    fn serial_never_falls_back_to_or_duplicates_imei() {
+        let imei = "867306000000001";
+        assert_eq!(resolve_serial(imei, imei), "");
+        assert_eq!(resolve_serial("", imei), "");
+        assert_eq!(resolve_serial("  ", imei), "");
+        assert_eq!(resolve_serial("FM350SN00012345", imei), "FM350SN00012345");
     }
 
     #[cfg(unix)]
