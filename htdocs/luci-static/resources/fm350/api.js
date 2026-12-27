@@ -42,9 +42,9 @@ var OBJ_SMS = 'luci.fm350.sms';
 
 /* 静态样式缓存版本戳：uhttpd 对静态资源长期缓存，改样式必须同步递增。 */
 var FM350_CSS_VERSION = '1.0.0';
-var DIALOG_CSS_VERSION = '1.2.0-r45';
+var DIALOG_CSS_VERSION = '1.2.0-r46';
 var CONTROLS_CSS_VERSION = '1.0.1';
-var MOBILE_CSS_VERSION = '1.2.0-r45';
+var MOBILE_CSS_VERSION = '1.2.0-r46';
 
 function cssLinkReady(link) {
 	if (!link) return Promise.resolve();
@@ -123,7 +123,7 @@ function injectMobileCss() {
 	return ready;
 }
 
-var UNIFIED_CSS_VERSION = '1.2.0-r45';
+var UNIFIED_CSS_VERSION = '1.2.0-r46';
 
 function injectAllCss() {
 	var unified = ensureCssLink('fm350-unified-css', L.resource('fm350/css/unified.css') + '?v=' + UNIFIED_CSS_VERSION);

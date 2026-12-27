@@ -12,8 +12,8 @@
 //! * [`is_valid_ipv4`] **拒绝** `0.0.0.0`：FM350 在未分配地址时会回
 //!   `0.0.0.0`，若判为有效，上层会把死地址写进接口。
 //! * [`normalize_ipv6`] **拒绝占位地址**：全零（`::`）与纯 `::1`。
-//!   FM350 在 IPv6 未分配时回 `0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1`，
-//!   必须判为无效，否则会配出一条永远不通的 v6 默认路由。
+//!   模组未分配时回 `0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1`（解码为 `::1`），必须判无效；
+//!   点分十进制到 `Ipv6Addr` 的纯解码由 [`CgcontrdpIpv6Decoder`] 完成。
 //! * 冒号写法**原样返回**（只做结构校验与 zone id / 方括号剥离），
 //!   不做重新压缩 —— 保持与既有 UCI 写入值逐字节一致。
 
@@ -176,81 +176,65 @@ fn well_formed_colon_v6(core: &str) -> bool {
     }
 }
 
-/// FM350 特有的 IPv6 表示：**点分十进制**（16 个字节逐段写成十进制）。
+/// 3GPP TS 27.007 `AT+CGCONTRDP` / `AT+CGPADDR` 的点分十进制 IPv6 解码器。
 ///
-/// 实机原始响应：
+/// ## 编码规则（网络字节序 Big-Endian）
 ///
-/// ```text
-/// AT+CGPADDR=1    -> +CGPADDR: 1,"10.7.45.240","0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1"
-/// AT+CGCONTRDP=1  -> +CGCONTRDP: 1,,"cmiot5g","","","32.1.13.184.32.0.0.0.0.0.0.0.0.0.0.8",...
-/// ```
+/// 标准 16 字节 IPv6 二进制地址被逐字节写成十进制并用点号连接：
+/// 例如 `32.1.13.184.32.0.0.0.0.0.0.0.0.0.0.8` 对应字节
+/// `20 01 0d b8 20 00 00 00 00 00 00 00 00 00 00 08`，大端两两组成 16 位段后为
+/// `2001:0db8:2000:0000:...:0008`，由标准库 `Ipv6Addr` 按 RFC 5952 压缩输出
+/// `2001:db8:2000::8`（绝不能按小端反拼成 `0120`）。
 ///
-/// 解码示例：`32.1.13.184.32.0.0.0.0.0.0.0.0.0.0.8` → `2001:db8:2000::8`
-/// （`36.9` 得 `0x2409`，`128.87` 得 `0x8057`，`32.0` 得 `0x2000`，其余为零）。
-///
-/// 占位地址返回 `None`：全零，或仅最低字节为 1（即 `::1`）。
-fn decode_dotted_ipv6(s: &str) -> Option<String> {
-    let parts: Vec<&str> = s.split('.').collect();
-    if parts.len() != 16 {
-        return None;
-    }
-    let mut bytes = [0u8; 16];
-    for (i, p) in parts.iter().enumerate() {
-        if p.is_empty() || p.len() > 3 || !p.chars().all(|c| c.is_ascii_digit()) {
-            return None;
+/// 本解码器只做**纯编码转换**（含全零 `::`、`::1` 在内的任意 16 字节序列都会解码）；
+/// 「把 `::` / `::1` 当作模组未分配占位剔除」属于上层业务策略，由
+/// [`normalize_ipv6`] / [`decode_dotted_ipv6`] 负责。
+pub struct CgcontrdpIpv6Decoder;
+
+impl CgcontrdpIpv6Decoder {
+    /// 解码 16 段点分十进制 IPv6，返回标准库 `Ipv6Addr`。
+    ///
+    /// 校验项：
+    /// 1. 段数必须恰好为 16；
+    /// 2. 每段为 1~3 位纯十进制数字（拒绝空段、负号、`+` 号、非 ASCII 数字）；
+    /// 3. 数值范围必须在 0..=255 内（由 `u8` 解析与位数共同约束）。
+    pub fn decode(input: &str) -> Result<std::net::Ipv6Addr, String> {
+        let s = input.trim().trim_matches('"');
+        let bytes: Vec<u8> = s
+            .split('.')
+            .map(|seg| {
+                let p = seg.trim();
+                if p.is_empty() || p.len() > 3 || !p.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(format!("无效十进制字节: {:?}", p));
+                }
+                p.parse::<u8>()
+                    .map_err(|_| format!("字节超出 0-255 范围: {}", p))
+            })
+            .collect::<Result<_, _>>()?;
+
+        if bytes.len() != 16 {
+            return Err(format!(
+                "点分十进制 IPv6 必须包含 16 个字节，实际为 {}",
+                bytes.len()
+            ));
         }
-        let n: u16 = p.parse().ok()?;
-        if n > 255 {
-            return None;
-        }
-        bytes[i] = n as u8;
+        let octets: [u8; 16] = bytes
+            .try_into()
+            .map_err(|v: Vec<u8>| format!("字节数组长度转换失败: {}", v.len()))?;
+        Ok(std::net::Ipv6Addr::from(octets))
     }
-    if bytes.iter().all(|b| *b == 0) {
-        return None;
-    }
-    if bytes[..15].iter().all(|b| *b == 0) && bytes[15] == 1 {
-        return None;
-    }
-    let groups: Vec<u16> = (0..8)
-        .map(|i| ((bytes[i * 2] as u16) << 8) | bytes[i * 2 + 1] as u16)
-        .collect();
-    Some(format_ipv6_groups(&groups))
 }
 
-/// 把 8 个 16 位组格式化为标准 IPv6 文本（RFC 5952：压缩最长的连续零段）。
-fn format_ipv6_groups(g: &[u16]) -> String {
-    let (mut best_start, mut best_len, mut cur_start, mut cur_len) =
-        (0usize, 0usize, 0usize, 0usize);
-    for (i, v) in g.iter().enumerate() {
-        if *v == 0 {
-            if cur_len == 0 {
-                cur_start = i;
-            }
-            cur_len += 1;
-            if cur_len > best_len {
-                best_len = cur_len;
-                best_start = cur_start;
-            }
-        } else {
-            cur_len = 0;
-        }
+/// FM350 特有的 IPv6 表示：**点分十进制**（16 个字节逐段写成十进制）。
+///
+/// 解码统一委托 [`CgcontrdpIpv6Decoder`]（标准库 `Ipv6Addr` 大端还原与压缩输出）；
+/// 上层占位过滤拒绝全零 `::` 与回环 `::1`。
+fn decode_dotted_ipv6(s: &str) -> Option<String> {
+    let ip = CgcontrdpIpv6Decoder::decode(s).ok()?;
+    if ip.is_unspecified() || ip.is_loopback() {
+        return None;
     }
-    let hex = |s: &[u16]| {
-        s.iter()
-            .map(|v| format!("{:x}", v))
-            .collect::<Vec<_>>()
-            .join(":")
-    };
-    if best_len < 2 {
-        return hex(g);
-    }
-    let (head, tail) = (hex(&g[..best_start]), hex(&g[best_start + best_len..]));
-    match (head.is_empty(), tail.is_empty()) {
-        (true, true) => "::".to_string(),
-        (true, false) => format!("::{}", tail),
-        (false, true) => format!("{}::", head),
-        (false, false) => format!("{}::{}", head, tail),
-    }
+    Some(ip.to_string())
 }
 
 /// 把 AT 上报的 IPv6 归一化为可写进 UCI / 可展示的标准写法；非法或占位返回 `None`。
@@ -451,5 +435,65 @@ mod tests {
         assert!(!is_valid_netmask4("0.0.0.0"));
         assert!(!is_valid_netmask4("255.255.255"));
         assert!(!is_valid_netmask4("256.0.0.0"));
+    }
+
+    #[test]
+    fn cgcontrdp_decoder_roundtrips_and_formats_rfc5952() {
+        // 36 -> 0x24, 14 -> 0x0e, 0 -> 0x00, 31 -> 0x1f, ... 大端 [24,0e] -> 0x240e
+        let raw = "36.14.0.31.0.1.0.0.0.0.0.0.0.0.0.1";
+        let ip = CgcontrdpIpv6Decoder::decode(raw).expect("decode dotted ipv6");
+        assert_eq!(ip.to_string(), "240e:1f:1::1");
+        assert_eq!(ip.segments(), [0x240e, 0x001f, 0x0001, 0, 0, 0, 0, 1]);
+        // 完整十六字节全零、IID-only（前 64 位全 0）、标准文档段地址
+        assert_eq!(
+            CgcontrdpIpv6Decoder::decode("32.1.13.184.32.0.0.0.0.0.0.0.0.0.0.8")
+                .unwrap()
+                .to_string(),
+            "2001:db8:2000::8"
+        );
+        assert_eq!(
+            CgcontrdpIpv6Decoder::decode("0.0.0.0.0.0.0.0.1.2.3.4.5.6.7.8")
+                .unwrap()
+                .to_string(),
+            "::102:304:506:708"
+        );
+        assert_eq!(
+            CgcontrdpIpv6Decoder::decode("1.0.2.0.3.0.4.0.5.0.6.0.7.0.8.0")
+                .unwrap()
+                .to_string(),
+            "100:200:300:400:500:600:700:800"
+        );
+    }
+
+    #[test]
+    fn cgcontrdp_decoder_strict_validation_errors() {
+        // 字节数不足 / 过多
+        assert!(CgcontrdpIpv6Decoder::decode("1.2.3.4").is_err());
+        assert!(CgcontrdpIpv6Decoder::decode("1.2.3.4.5.6.7.8.9.10.11.12.13.14.15").is_err());
+        assert!(CgcontrdpIpv6Decoder::decode("1.2.3.4.5.6.7.8.9.10.11.12.13.14.15.16.17").is_err());
+        // 字节越界 256、负数、+ 号、空段、非数字
+        assert!(CgcontrdpIpv6Decoder::decode("32.1.13.184.32.0.0.0.0.0.0.0.0.0.0.256").is_err());
+        assert!(CgcontrdpIpv6Decoder::decode("-1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1").is_err());
+        assert!(CgcontrdpIpv6Decoder::decode("+1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1").is_err());
+        assert!(CgcontrdpIpv6Decoder::decode("1..0.0.0.0.0.0.0.0.0.0.0.0.0.0.1").is_err());
+        assert!(CgcontrdpIpv6Decoder::decode("a.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1").is_err());
+        assert!(CgcontrdpIpv6Decoder::decode("2001:db8::1").is_err());
+        assert!(CgcontrdpIpv6Decoder::decode("").is_err());
+    }
+
+    #[test]
+    fn cgcontrdp_decoder_pure_vs_placeholder_policy_layered() {
+        // 解码器纯转换：::1 与 :: 都能返回合法 Ipv6Addr；上层 normalize_ipv6 负责占位过滤
+        let loopback_dotted = "0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1";
+        assert!(CgcontrdpIpv6Decoder::decode(loopback_dotted)
+            .unwrap()
+            .is_loopback());
+        assert_eq!(normalize_ipv6(loopback_dotted), None);
+        assert!(
+            CgcontrdpIpv6Decoder::decode("0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0")
+                .unwrap()
+                .is_unspecified()
+        );
+        assert_eq!(normalize_ipv6("0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0"), None);
     }
 }

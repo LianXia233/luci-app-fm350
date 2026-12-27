@@ -48,6 +48,15 @@ const IMS_REBUILD_SETTLE_SECS: u64 = 3;
 /// 形如 `0.0.0.0.0.0.0.0.24.244...` → `::18f4:...`（高 64 位全 0），或 `::1` 占位、
 /// `fe80::` 链路本地地址。这些都不是可路由的全球/ULA 单播地址，写进 `pdp.ipv6`
 /// 会让前端把半截 IID 当完整 IPv6 显示、甚至静态配到 IPv6 子接口上。
+fn merge_pdp_dns(mut base: Vec<String>, extra: &[String]) -> Vec<String> {
+    for d in extra {
+        if !d.is_empty() && !base.iter().any(|x| x == d) {
+            base.push(d.clone());
+        }
+    }
+    base
+}
+
 fn usable_pdp_ipv6(s: &str) -> Option<String> {
     let norm = normalize_ipv6(s)?;
     let v: std::net::Ipv6Addr = norm.parse().ok()?;
@@ -581,12 +590,14 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
     }
     st.active = active;
 
-    // DNS：优先 AT+GTDNS，其次 CGCONTRDP 自带
+    // DNS：GTDNS 与 CGCONTRDP 合并去重（v4 在前，v6 不丢）。
+    //
+    // 旧实现只在 GTDNS 全空时才采用 contr_dns——一旦 GTDNS 回了 IPv4 DNS，
+    // CGCONTRDP 第 5/6 槽解码出的 IPv6 DNS 就被整批丢弃。这里将两者合并：
+    // 保留 GTDNS 顺序在前，追加 contr_dns 中尚未出现的地址（含 v6）。
+    // 注意 CGCONTRDP 只取索引 5/6（主/次 DNS），索引 7/8 是 IMS P-CSCF，不能混入。
     if st.active {
         if let Ok(r) = run_as(at, prio, cfg, &at_cmd::gtdns(cfg.cid)) {
-            // 保留 IPv6 DNS：GTDNS 同时给 v4/v6 服务器，旧版把 v6 全部丢掉，
-            // v6-only / 双栈场景下 resolver 拿不到任何 v6 DNS。
-            // 点分占位（0.0....1）会被 normalize_ipv6 判为占位自动滤除。
             st.dns = crate::at::first(&r, "+GTDNS")
                 .into_iter()
                 .skip(1)
@@ -599,9 +610,7 @@ pub fn pdp(at: &AtHandle, prio: AtPriority, cfg: &Config) -> PdpState {
                 })
                 .collect();
         }
-        if st.dns.is_empty() {
-            st.dns = contr_dns;
-        }
+        st.dns = merge_pdp_dns(st.dns, &contr_dns);
     }
 
     // 数据链路 APN 守卫：IMS 类型承载不算数据链路。
@@ -1160,5 +1169,25 @@ mod active_and_dup_tests {
         assert!(fallback_active("10.20.0.2", "", "", false));
         // 仅有 carrier=1 但 CGPADDR 与 CGCONTRDP 都无 IPv4 -> 不判 IPv4 激活
         assert!(!fallback_active("", "", "", true));
+    }
+}
+
+#[cfg(test)]
+mod dns_merge_tests {
+    use super::merge_pdp_dns;
+
+    #[test]
+    fn gtdns_ipv4_does_not_drop_contrdp_ipv6_dns() {
+        let base = vec!["192.0.2.53".to_string(), "198.51.100.53".to_string()];
+        let contr = vec![
+            "192.0.2.53".to_string(),
+            "2001:db8::1".to_string(),
+            "2001:db8::53".to_string(),
+            "2001:db8::1".to_string(),
+        ];
+        assert_eq!(
+            merge_pdp_dns(base, &contr),
+            vec!["192.0.2.53", "198.51.100.53", "2001:db8::1", "2001:db8::53"]
+        );
     }
 }
