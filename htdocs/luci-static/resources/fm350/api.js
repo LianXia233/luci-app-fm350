@@ -123,7 +123,7 @@ function injectMobileCss() {
 	return ready;
 }
 
-var UNIFIED_CSS_VERSION = '1.2.0-r60';
+var UNIFIED_CSS_VERSION = '1.2.0-r61';
 
 function injectAllCss() {
 	var unified = ensureCssLink('fm350-unified-css', L.resource('fm350/css/unified.css') + '?v=' + UNIFIED_CSS_VERSION);
@@ -226,6 +226,7 @@ function scanHints(root) {
 function startHints() {
 	if (typeof document === 'undefined' || !document.body) return;
 	scanHints(document);
+	try { startToasts(); } catch (e) {}
 	if (_hintObserver || !window.MutationObserver) return;
 	_hintObserver = new MutationObserver(function() {
 		if (_hintScanQueued) return;
@@ -236,6 +237,130 @@ function startHints() {
 		});
 	});
 	_hintObserver.observe(document.body, { childList: true, subtree: true });
+}
+
+
+/* ---------------- 右上角悬浮 Toast（不进入文档流、绝不挤压页面布局） ---------------- */
+var _fmToastStack = null;
+var _fmToastObserver = null;
+var _fmToastScheduled = false;
+
+function fmToastTopOffset() {
+	var bottom = 56;
+	var headers = document.querySelectorAll('header, .vt-topbar, .header, #header');
+	for (var i = 0; i < headers.length; i++) {
+		var h = headers[i];
+		if (!h || h.closest('#fm350-toast-stack')) continue;
+		var cs = window.getComputedStyle(h);
+		if (cs.position === 'fixed' || cs.position === 'sticky') {
+			var r = h.getBoundingClientRect();
+			if (r.height > 24 && r.height < 140 && r.top <= 5 && r.bottom > bottom) bottom = r.bottom;
+		}
+	}
+	return Math.round(bottom + 10);
+}
+
+function fmToastDismiss(msg) {
+	if (!msg || msg._fmDismissing || !msg.isConnected) return;
+	msg._fmDismissing = true;
+	msg.classList.remove('fade-in');
+	msg.classList.add('fade-out');
+	setTimeout(function() {
+		if (msg.parentNode) msg.parentNode.removeChild(msg);
+	}, 320);
+}
+
+function fmToastIconSvg(level, spinning) {
+	if (spinning) return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" class="fm-toast-spin"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>';
+	if (level === 'success') return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>';
+	if (level === 'warning') return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5 2.8 20h18.4z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/></svg>';
+	if (level === 'danger' || level === 'error') return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg>';
+	return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.2"/><circle cx="12" cy="7.6" r=".7" fill="currentColor"/></svg>';
+}
+
+function fmEnsureToastStack() {
+	if (_fmToastStack && _fmToastStack.isConnected) return _fmToastStack;
+	_fmToastStack = document.createElement('div');
+	_fmToastStack.id = 'fm350-toast-stack';
+	_fmToastStack.className = 'fm350-toast-stack';
+	_fmToastStack.setAttribute('aria-live', 'polite');
+	_fmToastStack.style.top = fmToastTopOffset() + 'px';
+	document.body.appendChild(_fmToastStack);
+	return _fmToastStack;
+}
+
+function fmEnhanceToast(msg) {
+	if (!msg || msg._fmToastEnhanced) return;
+	if (msg.classList.contains('modal') || msg.closest('#modal_overlay')) return;
+	msg._fmToastEnhanced = true;
+	var level = 'info';
+	var lv = ['success', 'warning', 'danger', 'error', 'notice'];
+	for (var i = 0; i < lv.length; i++) {
+		if (msg.classList.contains(lv[i])) { level = lv[i]; break; }
+	}
+	var txt = msg.textContent || '';
+	var spinning = /正在|进行中|请稍候/.test(txt);
+	msg.classList.add('fm350-toast-item', 'fm-toast-lv-' + level);
+	if (level === 'notice') msg.classList.add('fm-toast-notice');
+
+	var stack = fmEnsureToastStack();
+	stack.appendChild(msg);
+	stack.style.top = fmToastTopOffset() + 'px';
+	while (stack.children.length > 4) {
+		fmToastDismiss(stack.firstElementChild);
+		break;
+	}
+
+	var ico = document.createElement('span');
+	ico.className = 'fm-toast-icon';
+	ico.setAttribute('aria-hidden', 'true');
+	ico.innerHTML = fmToastIconSvg(level, spinning);
+	msg.insertBefore(ico, msg.firstChild);
+
+	/* 普通信息与成功提示自动消退，错误/警告保留手动关闭；悬停暂停倒计时 */
+	if (level === 'info' || level === 'success' || level === 'notice') {
+		var delay = spinning ? 9000 : 6500;
+		var timer = null;
+		var arm = function(ms) {
+			if (timer) clearTimeout(timer);
+			timer = setTimeout(function() { fmToastDismiss(msg); }, ms);
+		};
+		arm(delay);
+		msg.addEventListener('mouseenter', function() { if (timer) { clearTimeout(timer); timer = null; } });
+		msg.addEventListener('mouseleave', function() { if (!msg._fmDismissing) arm(3000); });
+	}
+}
+
+function scanMainToasts() {
+	if (!document.body) return;
+	var alerts = document.querySelectorAll('#maincontent > .alert-message');
+	for (var i = 0; i < alerts.length; i++) {
+		if (!alerts[i]._fmToastEnhanced) fmEnhanceToast(alerts[i]);
+	}
+}
+
+function startToasts() {
+	if (typeof document === 'undefined' || !document.body) return;
+	scanMainToasts();
+	if (_fmToastObserver || !window.MutationObserver) return;
+	_fmToastObserver = new MutationObserver(function(muts) {
+		for (var i = 0; i < muts.length; i++) {
+			if (muts[i].target && muts[i].target.id === 'maincontent') {
+				scanMainToasts();
+				return;
+			}
+		}
+		if (_fmToastScheduled) return;
+		_fmToastScheduled = true;
+		window.requestAnimationFrame(function() {
+			_fmToastScheduled = false;
+			scanMainToasts();
+		});
+	});
+	_fmToastObserver.observe(document.body, { childList: true, subtree: true });
+	window.addEventListener('resize', function() {
+		if (_fmToastStack && _fmToastStack.isConnected) _fmToastStack.style.top = fmToastTopOffset() + 'px';
+	});
 }
 
 function decl(object, method, params) {

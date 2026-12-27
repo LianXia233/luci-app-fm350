@@ -2995,3 +2995,171 @@ html body.fm350-app-page .fm-route-code {
 @media (max-width: 767px) {
 	html body.fm350-app-page .fm-route-code { white-space: normal !important; }
 }
+
+/* ================= r61：右上角悬浮 Toast 通知（脱离文档流，零挤压页面） ================= */
+/* 兜底：任何尚未被 JS 迁移的 #maincontent 直属通知也绝不占文档流，避免插入瞬间把页面顶下去 */
+html body.fm350-app-page #maincontent > .alert-message:not(.modal) {
+	position: fixed !important;
+	top: 66px !important;
+	right: 20px !important;
+	left: auto !important;
+	bottom: auto !important;
+	width: auto !important;
+	max-width: min(380px, calc(100vw - 32px)) !important;
+	margin: 0 !important;
+	z-index: 99990 !important;
+}
+html body .fm350-toast-stack,
+#fm350-toast-stack {
+	position: fixed !important;
+	right: 20px !important;
+	left: auto !important;
+	bottom: auto !important;
+	width: min(380px, calc(100vw - 32px)) !important;
+	max-width: none !important;
+	display: flex !important;
+	flex-direction: column !important;
+	align-items: stretch !important;
+	gap: 10px !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	z-index: 100000 !important;
+	pointer-events: none !important;
+	background: transparent !important;
+	border: 0 !important;
+	box-shadow: none !important;
+}
+#fm350-toast-stack > .alert-message,
+html body.fm350-app-page #fm350-toast-stack > .alert-message {
+	position: relative !important;
+	display: flex !important;
+	flex-direction: row !important;
+	flex-wrap: nowrap !important;
+	align-items: center !important;
+	justify-content: flex-start !important;
+	gap: 10px !important;
+	width: 100% !important;
+	max-width: none !important;
+	min-height: 0 !important;
+	margin: 0 !important;
+	padding: 11px 12px !important;
+	pointer-events: auto !important;
+	background: rgba(255, 255, 255, 0.94) !important;
+	backdrop-filter: blur(16px) saturate(140%) !important;
+	-webkit-backdrop-filter: blur(16px) saturate(140%) !important;
+	border: 1px solid rgba(148, 163, 184, 0.22) !important;
+	border-left: 3px solid #2563eb !important;
+	border-radius: 12px !important;
+	box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05) !important;
+	color: #1e293b !important;
+	font-size: 0.82rem !important;
+	line-height: 1.5 !important;
+	text-align: left !important;
+	box-sizing: border-box !important;
+}
+#fm350-toast-stack > .alert-message::after { content: none !important; display: none !important; }
+#fm350-toast-stack > .alert-message.fm-toast-lv-success { border-left-color: #10b981 !important; background: rgba(246, 255, 250, 0.95) !important; }
+#fm350-toast-stack > .alert-message.fm-toast-lv-warning { border-left-color: #f59e0b !important; background: rgba(255, 252, 243, 0.96) !important; }
+#fm350-toast-stack > .alert-message.fm-toast-lv-danger,
+#fm350-toast-stack > .alert-message.fm-toast-lv-error { border-left-color: #ef4444 !important; background: rgba(255, 248, 248, 0.96) !important; }
+
+#fm350-toast-stack > .alert-message > .fm-toast-icon {
+	flex: 0 0 20px !important;
+	width: 20px !important;
+	height: 20px !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	color: #2563eb !important;
+	background: transparent !important;
+	border: 0 !important;
+}
+#fm350-toast-stack > .alert-message.fm-toast-lv-success > .fm-toast-icon { color: #059669 !important; }
+#fm350-toast-stack > .alert-message.fm-toast-lv-warning > .fm-toast-icon { color: #d97706 !important; }
+#fm350-toast-stack > .alert-message.fm-toast-lv-danger > .fm-toast-icon,
+#fm350-toast-stack > .alert-message.fm-toast-lv-error > .fm-toast-icon { color: #dc2626 !important; }
+#fm350-toast-stack .fm-toast-icon svg { width: 18px !important; height: 18px !important; display: block !important; }
+#fm350-toast-stack .fm-toast-spin { animation: fmToastSpin 0.95s linear infinite; transform-origin: center; }
+@keyframes fmToastSpin { to { transform: rotate(360deg); } }
+
+/* 覆盖 LuCI 内联 style="flex:10" 与 style="flex:1 1 auto; display:flex"：内容自适应、关闭按钮紧贴右侧 */
+#fm350-toast-stack > .alert-message > div:first-of-type {
+	flex: 1 1 auto !important;
+	min-width: 0 !important;
+	width: auto !important;
+	margin: 0 !important;
+	padding: 0 !important;
+}
+#fm350-toast-stack > .alert-message > div:first-of-type p {
+	margin: 0 !important;
+	padding: 0 !important;
+	font-size: 0.81rem !important;
+	font-weight: 500 !important;
+	line-height: 1.5 !important;
+	color: #1e293b !important;
+	overflow-wrap: anywhere !important;
+	word-break: break-word !important;
+}
+#fm350-toast-stack > .alert-message > div:first-of-type h4 { margin: 0 0 3px !important; font-size: 0.84rem !important; }
+#fm350-toast-stack > .alert-message > div:last-of-type {
+	flex: 0 0 auto !important;
+	width: auto !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	display: flex !important;
+	flex-direction: row !important;
+	align-items: center !important;
+}
+#fm350-toast-stack > .alert-message button.btn {
+	margin: 0 !important;
+	width: auto !important;
+	min-width: 0 !important;
+	min-height: 0 !important;
+	height: 24px !important;
+	padding: 0 8px !important;
+	font-size: 0.72rem !important;
+	font-weight: 500 !important;
+	line-height: 1 !important;
+	border-radius: 7px !important;
+	background: rgba(15, 23, 42, 0.05) !important;
+	border: 1px solid rgba(148, 163, 184, 0.2) !important;
+	color: #475569 !important;
+	box-shadow: none !important;
+	cursor: pointer !important;
+	white-space: nowrap !important;
+}
+#fm350-toast-stack > .alert-message button.btn:hover { background: rgba(15, 23, 42, 0.1) !important; color: #1e293b !important; }
+
+/* 滑入/淡出动画：保留 LuCI transitionend 自动清理节点 */
+#fm350-toast-stack > .alert-message.fade-in { animation: fmToastIn 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both !important; }
+#fm350-toast-stack > .alert-message.fade-out {
+	opacity: 0 !important;
+	transform: translateX(14px) !important;
+	transition: opacity 0.24s ease, transform 0.24s ease !important;
+}
+@keyframes fmToastIn {
+	from { opacity: 0; transform: translateX(22px); }
+	to { opacity: 1; transform: translateX(0); }
+}
+
+@media (max-width: 767px) {
+	#fm350-toast-stack { right: 12px !important; width: calc(100vw - 24px) !important; }
+	html body.fm350-app-page #maincontent > .alert-message:not(.modal) { right: 12px !important; top: 58px !important; max-width: calc(100vw - 24px) !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+	#fm350-toast-stack .fm-toast-spin { animation: none !important; }
+	#fm350-toast-stack > .alert-message.fade-in { animation: none !important; }
+}
+html.at-dark #fm350-toast-stack > .alert-message,
+html[data-darkmode="true"] #fm350-toast-stack > .alert-message {
+	background: rgba(24, 32, 50, 0.94) !important;
+	color: #e2e8f0 !important;
+	border-color: rgba(148, 163, 184, 0.24) !important;
+}
+html.at-dark #fm350-toast-stack > .alert-message.fm-toast-lv-success { background: rgba(17, 42, 33, 0.95) !important; }
+html.at-dark #fm350-toast-stack > .alert-message.fm-toast-lv-warning { background: rgba(48, 36, 15, 0.95) !important; }
+html.at-dark #fm350-toast-stack > .alert-message.fm-toast-lv-danger { background: rgba(50, 22, 25, 0.95) !important; }
+html.at-dark #fm350-toast-stack > .alert-message p { color: #e2e8f0 !important; }
+html.at-dark #fm350-toast-stack > .alert-message button.btn { background: rgba(255,255,255,0.08) !important; color: #cbd5e1 !important; }
