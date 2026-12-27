@@ -2912,3 +2912,86 @@ html body.fm350-app-page .fm350-at-page button.fm350-chip-btn.fm-at-chip .fm-at-
 	line-height: 17px !important;
 	padding: 3px 7px !important;
 }
+
+/* ================= r60：明细表行高、字号字重与胶囊规格统一 ================= */
+html body.fm350-app-page .fm350-table-card .fm-val-muted {
+	font-size: 0.82rem !important;
+	font-weight: 500 !important;
+}
+html body.fm350-app-page .fm350-table-card .fm-val-lead {
+	font-size: 0.82rem !important;
+	font-weight: 500 !important;
+}
+/* 路由项由 1084px 通栏横幅改为按内容收缩的紧凑代码胶囊，横向排列自然折行 */
+html body.fm350-app-page .fm-route-list {
+	flex-direction: row !important;
+	flex-wrap: wrap !important;
+	align-items: center !important;
+	gap: 6px !important;
+	width: 100% !important;
+}
+html body.fm350-app-page .fm-route-item {
+	display: inline-flex !important;
+	align-items: center !important;
+	gap: 7px !important;
+	width: auto !important;
+	max-width: 100% !important;
+	height: 26px !important;
+	min-height: 26px !important;
+	box-sizing: border-box !important;
+	padding: 0 10px !important;
+	border-radius: 8px !important;
+	border: 1px solid rgba(37, 99, 235, 0.13) !important;
+	border-left: 3px solid rgba(37, 99, 235, 0.45) !important;
+	background: rgba(37, 99, 235, 0.045) !important;
+}
+html body.fm350-app-page .fm-route-mark { flex: 0 0 5px !important; margin-top: 0 !important; }
+html body.fm350-app-page .fm-route-code {
+	flex: 0 1 auto !important;
+	font-size: 0.78rem !important;
+	line-height: 1.2 !important;
+	white-space: nowrap !important;
+	overflow: hidden !important;
+	text-overflow: ellipsis !important;
+}
+
+@media (min-width: 768px) {
+	/* 明细表桌面统一 44px 行高（与「信号细节」一致），多行内容仅作最小高度自动撑开 */
+	html body.fm350-app-page .fm350-table-card tr { height: 44px !important; }
+	html body.fm350-app-page .fm350-table-card td {
+		vertical-align: middle !important;
+		padding-top: 6px !important;
+		padding-bottom: 6px !important;
+	}
+	/* 表内标签与状态徽章统一 24px 高、12px 字、8px 圆角 */
+	html body.fm350-app-page .fm350-table-card .fm-mini-tag,
+	html body.fm350-app-page .fm350-table-card .fm350-pill-tag,
+	html body.fm350-app-page .fm350-table-card .fm-state-badge {
+		display: inline-flex !important;
+		align-items: center !important;
+		height: 24px !important;
+		min-height: 24px !important;
+		box-sizing: border-box !important;
+		font-size: 0.75rem !important;
+		font-weight: 600 !important;
+		padding: 0 9px !important;
+		margin: 0 !important;
+		border-radius: 8px !important;
+		line-height: 1 !important;
+		vertical-align: middle !important;
+	}
+	/* 表内 IP 芯片统一 26px 高、12.8px 等宽字 */
+	html body.fm350-app-page .fm350-table-card .fm-ip-chip {
+		height: 26px !important;
+		min-height: 26px !important;
+		box-sizing: border-box !important;
+		padding: 0 10px !important;
+		font-size: 0.8rem !important;
+		border-radius: 8px !important;
+		vertical-align: middle !important;
+	}
+	html body.fm350-app-page .fm350-table-card .fm-ip-text { font-size: 0.8rem !important; }
+}
+@media (max-width: 767px) {
+	html body.fm350-app-page .fm-route-code { white-space: normal !important; }
+}

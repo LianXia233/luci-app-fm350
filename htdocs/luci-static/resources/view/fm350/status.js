@@ -1459,7 +1459,7 @@ return view.extend({
 						row(_('物理网卡'), net.dev ? E('span', { 'class': 'fm-mini-tag fm-mini-mono' }, net.dev) : null),
 						row(_('PDP IPv4 地址'), pdpHasIpv4 ? ipChip(pdp.ipv4) : null),
 						row(_('接口 IPv6 地址'), pdpHasIpv6 ? ipChip(ipv6Addr) : null),
-						row(_('模组 AT 侧 IPv6'), (pdpActive && pdp.ipv6) ? ipChip(pdp.ipv6) : (pdpHasIpv6 ? E('span', { 'class': 'fm-td-note' }, _('AT 未单独回报')) : null)),
+						row(_('模组 AT 侧 IPv6'), (pdpActive && pdp.ipv6) ? ipChip(pdp.ipv6) : (pdpHasIpv6 ? E('span', { 'class': 'fm-val-muted' }, _('AT 未单独回报')) : null)),
 						row(_('默认路由 IPv4'), pdpHasIpv4 && net.default4 != null ? stateBadge(net.default4 ? _('已就位') : _('未就位'), net.default4 ? 'good' : 'mid') : null),
 						(pdpHasIpv6 && net.ipv6 && net.ipv6.length)
 							? row(_('默认路由 IPv6'), net.default6 != null ? stateBadge(net.default6 ? _('已就位') : _('未就位'), net.default6 ? 'good' : 'mid') : null)
