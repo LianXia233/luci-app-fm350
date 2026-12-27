@@ -2524,3 +2524,177 @@ html body.fm350-app-page .fm350-table-val .fm-cell-flex {
 	justify-content: flex-start !important;
 	text-align: left !important;
 }
+
+/* ================= r55：/status PC 整体排版与显示精修 ================= */
+/* 只读状态页兜底隐藏 Save 页脚（JS 已置空 handleSave*，此处防主题缓存残留） */
+html body.fm350-app-page:has(.fm350-dashboard) .cbi-page-actions { display: none !important; }
+
+/* 1) 卡片三层骨架等高节奏：标题 → 36px 主值带（垂直居中） → 24px 副标带 */
+html body.fm350-app-page .fm350-dashboard .fm350-glass-card { justify-content: flex-start !important; }
+html body.fm350-app-page .fm350-dashboard .fm350-card-body {
+	flex: 1 1 auto !important;
+	display: flex !important;
+	flex-direction: column !important;
+	justify-content: flex-start !important;
+	gap: 10px !important;
+	width: 100%;
+}
+html body.fm350-app-page .fm350-dashboard .fm350-card-value {
+	display: flex !important;
+	align-items: center !important;
+	flex-wrap: wrap !important;
+	gap: 8px !important;
+	min-height: 36px !important;
+	line-height: 1.25 !important;
+}
+html body.fm350-app-page .fm350-dashboard .fm350-card-value .fm350-signal-meter {
+	width: 40px !important;
+	height: 28px !important;
+	flex: 0 0 40px !important;
+	margin: 0 !important;
+	align-self: center !important;
+}
+html body.fm350-app-page .fm350-dashboard .fm350-card-value .fm350-signal-meter svg {
+	width: 40px !important;
+	height: 28px !important;
+	display: block !important;
+}
+html body.fm350-app-page .fm350-dashboard .fm350-card-sub {
+	min-height: 24px !important;
+	display: flex !important;
+	align-items: center !important;
+	flex-wrap: wrap !important;
+	gap: 5px 6px !important;
+	margin-top: auto !important;
+}
+html body.fm350-app-page .fm350-dashboard .fm350-card-sub .fm-mini-tag,
+html body.fm350-app-page .fm350-dashboard .fm350-card-sub .fm-kv-mini,
+html body.fm350-app-page .fm350-dashboard .fm350-card-sub .fm-sub-code,
+html body.fm350-app-page .fm350-dashboard .fm350-card-sub .fm-state-badge,
+html body.fm350-app-page .fm350-dashboard .fm350-card-sub .fm350-pill-tag {
+	min-height: 22px !important;
+	height: auto !important;
+	padding-top: 2px !important;
+	padding-bottom: 2px !important;
+	font-size: 0.71rem !important;
+	line-height: 1.3 !important;
+	margin: 0 !important;
+	box-sizing: border-box !important;
+}
+html body.fm350-app-page .fm350-dashboard .fm350-card-sub .fm-state-badge,
+html body.fm350-app-page .fm350-dashboard .fm350-card-sub .fm350-pill-tag,
+html body.fm350-app-page .fm350-dashboard .fm350-card-sub .fm-sub-code {
+	display: inline-flex !important;
+	align-items: center !important;
+}
+html body.fm350-app-page .fm-sub-inline { width: 100%; gap: 4px 8px !important; }
+html body.fm350-app-page .fm-sub-meta-inline { font-size: 0.73rem !important; font-weight: 500 !important; color: var(--fm-muted) !important; }
+
+/* 2) IPv4 / IPv6 卡片主值级 IP 显示 */
+html body.fm350-app-page .fm-ip-hero {
+	display: inline-flex !important;
+	align-items: center !important;
+	flex-wrap: wrap !important;
+	column-gap: 3px !important;
+	row-gap: 2px !important;
+	max-width: 100% !important;
+	min-width: 0;
+	cursor: pointer;
+	font-size: 1.1rem !important;
+	font-weight: 700 !important;
+	line-height: 1.35 !important;
+	letter-spacing: -0.02em;
+}
+html body.fm350-app-page .fm-ip-hero .fm-ip-hero-code {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+	font-size: inherit !important;
+	font-weight: inherit !important;
+	line-height: inherit !important;
+	color: inherit !important;
+	background: transparent !important;
+	border: 0 !important;
+	padding: 0 !important;
+	overflow-wrap: anywhere;
+}
+html body.fm350-app-page .fm-ip-hero-v4 { color: #1d4ed8 !important; }
+html body.fm350-app-page .fm-ip-hero-v6 { color: #6d28d9 !important; }
+html body.fm350-app-page .fm-ip-hero .fm-ip-dot { width: 8px !important; height: 8px !important; margin-right: 5px; flex: 0 0 8px; }
+html body.fm350-app-page .fm-ip-hero-v4 .fm-ip-dot { background: #2563eb !important; background-color: #2563eb !important; }
+html body.fm350-app-page .fm-ip-hero-v6 .fm-ip-dot { background: #7c3aed !important; background-color: #7c3aed !important; }
+html body.fm350-app-page .fm-ip-hero .fm-chip-ico { opacity: 0.5 !important; margin-left: 4px; }
+html body.fm350-app-page .fm-ip-hero:hover .fm-chip-ico { opacity: 1 !important; }
+html body.fm350-app-page .fm-ip-hero.is-copied .fm-chip-ico { color: #10b981 !important; opacity: 1 !important; }
+html.at-dark body.fm350-app-page .fm-ip-hero-v4 { color: #60a5fa !important; }
+html.at-dark body.fm350-app-page .fm-ip-hero-v6 { color: #c084fc !important; }
+
+html body.fm350-app-page .fm-dns-chips { display: flex !important; flex-wrap: wrap !important; gap: 6px !important; width: 100%; }
+html body.fm350-app-page .fm-dns-chips .fm-ip-chip { font-size: 0.8rem !important; padding: 4px 9px !important; }
+
+/* 3) 温度传感器矩阵：整列网格 + 单行卡头 + 卡片等高 */
+@media (min-width: 1200px) {
+	html body.fm350-app-page .fm350-sensors-grid { grid-template-columns: repeat(6, minmax(0, 1fr)) !important; gap: 10px !important; }
+}
+@media (min-width: 820px) and (max-width: 1199px) {
+	html body.fm350-app-page .fm350-sensors-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 9px !important; }
+}
+html body.fm350-app-page .fm350-sensor-card {
+	min-height: 86px !important;
+	justify-content: space-between !important;
+	box-sizing: border-box !important;
+}
+html body.fm350-app-page .fm350-sensor-head { flex-wrap: nowrap !important; align-items: center !important; gap: 6px !important; margin-bottom: 5px !important; }
+html body.fm350-app-page .fm350-sensor-info { flex: 1 1 auto !important; min-width: 0 !important; flex-wrap: nowrap !important; gap: 5px !important; }
+html body.fm350-app-page .fm350-sensor-name {
+	display: block !important;
+	min-width: 0 !important;
+	white-space: nowrap !important;
+	overflow: hidden !important;
+	text-overflow: ellipsis !important;
+	overflow-wrap: normal !important;
+}
+html body.fm350-app-page .fm350-peak-badge {
+	flex: 0 0 auto !important;
+	font-size: 0.62rem !important;
+	font-weight: 600 !important;
+	line-height: 1.25 !important;
+	padding: 2px 5px !important;
+	border-radius: 5px !important;
+	background: rgba(245, 158, 11, 0.14) !important;
+	color: #b45309 !important;
+	border: 1px solid rgba(245, 158, 11, 0.25) !important;
+	box-shadow: none !important;
+	white-space: nowrap !important;
+}
+html body.fm350-app-page .fm350-sensor-temp-box { min-width: 0; }
+html body.fm350-app-page .fm350-sensor-code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+@media (max-width: 819px) {
+	html body.fm350-app-page .fm350-sensor-card:last-child:nth-child(odd) { grid-column: 1 / -1 !important; }
+}
+
+/* 4) 信号细节双栏键值表与全表字号统一 */
+html body.fm350-app-page .fm350-pair-grid {
+	display: grid !important;
+	grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+	gap: 12px 14px !important;
+	align-items: start !important;
+	margin-bottom: 14px !important;
+}
+html body.fm350-app-page .fm350-pair-grid .fm350-table-card { margin: 0 !important; min-width: 0; }
+html body.fm350-app-page .fm350-dashboard .fm350-pair-grid .fm350-table-key {
+	width: 32% !important;
+	max-width: 32% !important;
+}
+html body.fm350-app-page .fm350-dashboard .fm350-table-val {
+	font-size: 0.82rem !important;
+	font-weight: 500 !important;
+	color: var(--fm-body) !important;
+}
+@media (max-width: 1023px) {
+	html body.fm350-app-page .fm350-pair-grid { grid-template-columns: minmax(0, 1fr) !important; }
+}
+@media (max-width: 767px) {
+	html body.fm350-app-page .fm350-dashboard .fm350-card-value { min-height: 32px !important; }
+	html body.fm350-app-page .fm-ip-hero { font-size: 0.92rem !important; }
+	html body.fm350-app-page .fm350-sensor-card { min-height: 80px !important; }
+	html body.fm350-app-page .fm350-dashboard .fm350-pair-grid .fm350-table-key { width: 38% !important; max-width: 38% !important; }
+}

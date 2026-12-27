@@ -407,13 +407,16 @@ function stateBadge(text, kind) {
 }
 
 function regBadge(text) {
-	var s = ('' + (text || ''));
+	var raw = ('' + (text || '')).trim();
+	var s = raw.replace(/\s*\(\d+\)\s*$/, '') || raw;
 	var k = 'muted';
 	if (/已注册|注册成功|registered|roaming.*ok/i.test(s)) k = 'good';
 	else if (/漫游|roam/i.test(s) && !/未/.test(s)) k = 'info';
 	else if (/搜索|正在|search/i.test(s)) k = 'mid';
 	else if (/未注册|拒绝|denied/i.test(s)) k = 'bad';
-	return stateBadge(s || _('未知'), k);
+	var badge = stateBadge(s || _('未知'), k);
+	if (badge && s !== raw) badge.setAttribute('title', raw);
+	return badge;
 }
 
 function cellFlex(nodes) {
@@ -473,6 +476,35 @@ function tag(text, kind) {
 	return E('span', { 'class': 'fm350-pill-tag ' + (kind ? 'fm350-tag-' + kind : '') }, text);
 }
 
+/* 卡片主值级 IP 文本：比小胶囊更醒目、与同级卡片大字号对齐，整段点击复制，
+ * IPv6 仅在冒号后插 <wbr> 供窄屏断行，剪贴板仍复制无断行符的原地址。 */
+function ipHeroVal(text, ver, fallback) {
+	var str = ('' + (text == null ? '' : text)).trim();
+	if (!str) return E('span', { 'class': 'fm-val-muted' }, fallback || '-');
+	var parts = ver === 'v6' ? str.split(':') : [str];
+	var codeKids = [];
+	parts.forEach(function(pt, i) {
+		if (i > 0) codeKids.push(':', E('wbr'));
+		codeKids.push(pt);
+	});
+	var ico = iconSpan('copy', 'fm-chip-ico');
+	var el = E('span', {
+		'class': 'fm-ip-hero fm-ip-hero-' + (ver === 'v6' ? 'v6' : 'v4'),
+		'role': 'button',
+		'tabindex': '0',
+		'title': _('点击复制：') + str
+	}, [
+		E('span', { 'class': 'fm-ip-dot', 'aria-hidden': 'true' }),
+		E('code', { 'class': 'fm-ip-hero-code' }, codeKids),
+		ico
+	]);
+	bindCopy(el, str, function(copied) {
+		el.setAttribute('title', copied ? _('已复制到剪贴板') : (_('点击复制：') + str));
+		ico.innerHTML = miniSvg(copied ? 'check' : 'copy');
+	});
+	return el;
+}
+
 function card(title, valueNode, subText, iconType) {
 	var hdrIcon = null;
 	if (iconType) {
@@ -487,7 +519,7 @@ function card(title, valueNode, subText, iconType) {
 		E('div', { 'class': 'fm350-card-header' }, headerNodes),
 		E('div', { 'class': 'fm350-card-body' }, [
 			E('div', { 'class': 'fm350-card-value' }, valueNode),
-			subText ? E('div', { 'class': 'fm350-card-sub' }, subText) : ''
+			E('div', { 'class': 'fm350-card-sub' }, subText || '')
 		])
 	]);
 }
@@ -1016,6 +1048,12 @@ function injectFrostedGlassTheme() {
 }
 
 return view.extend({
+	/* 只读状态页：置空基类默认 handleSave/handleSaveApply/handleReset，
+	 * LuCI 框架便不会往 #view 底部追加 Save / Save & Apply 页脚。 */
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null,
+
 	load: function() {
 		/* 关键：不在 load 里阻塞等待后端采集。
 		   背景：后端原先每条 AT 命令前会 drain 空等 200 ms，一次 status 串 26 条命令
@@ -1207,8 +1245,8 @@ return view.extend({
 		nodes.push(E('div', { 'class': 'fm350-grid fm350-grid-conn' }, [
 			card(_('模组型号'),
 				plainVal(v(info.model, _('未知'))),
-				E('div', { 'class': 'fm-sub-stack' }, cleanArr([
-					info.manufacturer ? E('span', { 'class': 'fm-sub-meta' }, info.manufacturer) : '',
+				E('div', { 'class': 'fm-cell-flex fm-sub-inline' }, cleanArr([
+					info.manufacturer ? E('span', { 'class': 'fm-sub-meta-inline' }, info.manufacturer) : '',
 					info.firmware ? subCodeEl(info.firmware) : ''
 				])),
 				'chip'),
@@ -1227,7 +1265,7 @@ return view.extend({
 				'network'),
 
 			card(_('IPv4 地址'),
-				ipChipList((pdpHasIpv4 && pdp.ipv4) ? [pdp.ipv4] : [], pdpActive ? _('未分配') : _('未连接')),
+				ipHeroVal((pdpHasIpv4 && pdp.ipv4) ? pdp.ipv4 : '', 'v4', pdpActive ? _('未分配') : _('未连接')),
 				subChips([
 					pdp.gw4 ? kvMini(_('网关'), pdp.gw4) : '',
 					pdp.netmask4 ? kvMini(_('掩码'), pdp.netmask4) : ''
@@ -1235,46 +1273,52 @@ return view.extend({
 				'ethernet'),
 
 			card(_('IPv6 地址'),
-				ipChipList(pdpHasIpv6 ? [ipv6Addr] : [], pdpActive ? _('未分配') : _('未连接')),
+				ipHeroVal(pdpHasIpv6 ? ipv6Addr : '', 'v6', pdpActive ? _('未分配') : _('未连接')),
 				'',
 				'ethernet'),
 
 			card(_('DNS 服务器'),
-				ipChipList((pdpActive && pdp.dns) ? pdp.dns : [], '-'),
+				E('div', { 'class': 'fm-dns-chips' }, ipChipList((pdpActive && pdp.dns) ? pdp.dns : [], '-')),
 				dnsSummary((pdpActive && pdp.dns) ? pdp.dns : []), 'network')
 		]));
 
-		/* ---------------- 三、信号细节 ---------------- */
+		/* ---------------- 三、信号细节（PC 双栏并排，移动端上下单列） ---------------- */
 		nodes.push(E('div', { 'class': 'fm350-section-title' }, [ FmIcons.icon('band', { size: 17 }), _('信号细节') ]));
-		nodes.push(E('div', { 'class': 'fm350-table-card' }, [
-			E('table', {}, [
-				E('tbody', {}, [
-					row(_('运营商'), operatorText(sig)),
-					row(_('网络类型'), sig.rat ? plainVal(sig.rat) : null),
-					row(_('注册状态'), sig.reg_state ? regBadge(sig.reg_state) : null),
-					row(_('频段'), bandChips(sig.band)),
-					row(_('频段来源'), sig.band_source),
-					row(_('带宽档位'), sig.bandwidth ? monoText(sig.bandwidth) : null),
-					row('RSRP', sig.rsrp != null ? numVal(sig.rsrp, 'dBm') : null),
-					row('RSRQ', sig.rsrq != null ? numVal(fmt1(sig.rsrq), 'dB') : null),
-					row(_('RSRQ 质量等级'), sig.rsrq_grade ? tag(sig.rsrq_grade, rsrqKind(sig.rsrq)) : null),
-					row('SINR', sig.sinr != null ? numVal(fmt1(sig.sinr), 'dB') : null),
-					row(_('信号等级'), gText ? stateBadge(gText, dnsKindGradeKind(g)) : null),
-					row(_('综合信号'), sig.overall != null ? cellFlex([
-						numVal(fmt1(sig.overall), '/ 100'),
-						sig.overall_grade ? tag(sig.overall_grade, overallKind(sig.overall)) : ''
-					]) : null),
-					row(_('综合信号构成'), (sig.overall_used && sig.overall_used.length) ? tokenChips(sig.overall_used) : null),
-					row('RSSI', sig.rssi_dbm != null ? numVal(sig.rssi_dbm, 'dBm') : null),
-					row('CSQ', sig.csq != null ? monoText(sig.csq + (parseInt(sig.csq) >= 99 ? _('（模组不支持）') : '')) : null),
-					row('BER', sig.ber != null ? monoText(sig.ber + (parseInt(sig.ber) >= 99 ? _('（不可用）') : '')) : null),
-					row('PCI', sig.pci != null ? monoText(sig.pci) : null),
-					row('ARFCN', sig.arfcn != null ? monoText(sig.arfcn) : null),
-					row(_('LAC / TAC'), sig.lac != null ? monoText(sig.lac) : null),
-					row(_('小区 ID'), sig.cid != null ? monoText(sig.cid) : null),
-					row(_('载波聚合'), (tokenChips(sig.ca, 'fm-mini-tag fm-mini-mono') || E('span', { 'class': 'fm-val-muted' }, _('未启用')))),
-					row(_('信号来源'), sig.source ? E('span', { 'class': 'fm-mini-tag' }, sig.source) : null)
-				])
+		var sigQualityRows = [
+			row('RSRP', sig.rsrp != null ? numVal(sig.rsrp, 'dBm') : null),
+			row('RSRQ', sig.rsrq != null ? numVal(fmt1(sig.rsrq), 'dB') : null),
+			row(_('RSRQ 质量等级'), sig.rsrq_grade ? tag(sig.rsrq_grade, rsrqKind(sig.rsrq)) : null),
+			row('SINR', sig.sinr != null ? numVal(fmt1(sig.sinr), 'dB') : null),
+			row(_('信号等级'), gText ? stateBadge(gText, dnsKindGradeKind(g)) : null),
+			row(_('综合信号'), sig.overall != null ? cellFlex([
+				numVal(fmt1(sig.overall), '/ 100'),
+				sig.overall_grade ? tag(sig.overall_grade, overallKind(sig.overall)) : ''
+			]) : null),
+			row(_('综合信号构成'), (sig.overall_used && sig.overall_used.length) ? tokenChips(sig.overall_used) : null),
+			row('RSSI', sig.rssi_dbm != null ? numVal(sig.rssi_dbm, 'dBm') : null),
+			row('CSQ', sig.csq != null ? monoText(sig.csq + (parseInt(sig.csq) >= 99 ? _('（模组不支持）') : '')) : null),
+			row('BER', sig.ber != null ? monoText(sig.ber + (parseInt(sig.ber) >= 99 ? _('（不可用）') : '')) : null)
+		];
+		var sigCellRows = [
+			row(_('运营商'), operatorText(sig) ? plainVal(operatorText(sig)) : null),
+			row(_('网络类型'), sig.rat ? plainVal(sig.rat) : null),
+			row(_('注册状态'), sig.reg_state ? regBadge(sig.reg_state) : null),
+			row(_('频段'), bandChips(sig.band)),
+			row(_('频段来源'), sig.band_source || null),
+			row(_('带宽档位'), sig.bandwidth ? monoText(sig.bandwidth) : null),
+			row('PCI', sig.pci != null ? monoText(sig.pci) : null),
+			row('ARFCN', sig.arfcn != null ? monoText(sig.arfcn) : null),
+			row(_('LAC / TAC'), sig.lac != null ? monoText(sig.lac) : null),
+			row(_('小区 ID'), sig.cid != null ? monoText(sig.cid) : null),
+			row(_('载波聚合'), (tokenChips(sig.ca, 'fm-mini-tag fm-mini-mono') || E('span', { 'class': 'fm-val-muted' }, _('未启用')))),
+			row(_('信号来源'), sig.source ? E('span', { 'class': 'fm-mini-tag' }, sig.source) : null)
+		];
+		nodes.push(E('div', { 'class': 'fm350-pair-grid' }, [
+			E('div', { 'class': 'fm350-table-card' }, [
+				E('table', {}, [E('tbody', {}, sigQualityRows)])
+			]),
+			E('div', { 'class': 'fm350-table-card' }, [
+				E('table', {}, [E('tbody', {}, sigCellRows)])
 			])
 		]));
 
@@ -1353,7 +1397,8 @@ return view.extend({
 				// 进度百分比标定：按 30℃～85℃ 区间换算
 				var pct = 0;
 				if (!isNaN(fVal)) {
-					pct = Math.min(100, Math.max(0, Math.round(((fVal - 30) / (85 - 30)) * 100)));
+					// 0~100℃ 直观标尺：原 30~85℃ 区间把 36~39℃ 全压成 10%~15% 小条、16℃ 归零，看不出差异。
+					pct = Math.min(100, Math.max(3, Math.round(fVal)));
 				}
 
 				return E('div', { 'class': 'fm350-sensor-card' + (hot ? ' fm350-is-peak' : '') }, [
@@ -1361,9 +1406,9 @@ return view.extend({
 						E('div', { 'class': 'fm350-sensor-info' }, [
 							FmIcons.icon(hot ? 'thermometer' : 'chip', { size: 13 }),
 							E('span', { 'class': 'fm350-sensor-id' }, '#' + id),
-							E('span', { 'class': 'fm350-sensor-name' }, meta.name)
+							E('span', { 'class': 'fm350-sensor-name', 'title': meta.name }, meta.name)
 						]),
-						hot ? E('span', { 'class': 'fm350-peak-badge' }, _('峰值 PEAK')) : ''
+						hot ? E('span', { 'class': 'fm350-peak-badge' }, _('峰值')) : ''
 					]),
 					E('div', { 'class': 'fm350-sensor-temp-box' }, [
 						E('span', { 'class': 'fm350-sensor-val' }, [
