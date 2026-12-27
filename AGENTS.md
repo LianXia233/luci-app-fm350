@@ -33,7 +33,7 @@ node scripts/test_network.js                          # 当前 85 项通过
 - 改动前端 JS 后，用 Node `vm.compileFunction` 编译检查 `htdocs/**/*.js`（LuCI 视图允许顶层 `return`，不能用 `node --check` 判脚本语法）。
 - 改动 `root/usr/share/rpcd/ucode/fm350.uc` 后执行 `ucode -s root/usr/share/rpcd/ucode/fm350.uc`（设备 ucode 不一定支持 `-c`）。
 - `rust/Cargo.toml` 已对 `serialport` 关闭默认 feature（不使用 libudev 端口枚举，端口由 `at::port` 扫描 sysfs）；CI 仍保留 `pkg-config libudev-dev` 安装步骤作为兼容保险，本地缺它通常不影响测试。
-- Rust 发布档交叉编译走 `rust-lld` 静态链接 `aarch64-unknown-linux-musl`；`scripts/build-release.sh` 只在 CI/Linux 上运行，需要两个 ImmortalWrt SDK：`snapshots/targets/mediatek/filogic`（apk）与 `24.10.3/targets/mediatek/filogic`（ipk）。
+- Rust 发布档交叉编译走 `rust-lld` 静态链接 `aarch64-unknown-linux-musl`；`Makefile` 内嵌源码编译同样默认用 `rustup which` 的真实 `cargo`/`rustc` 与 `rust-lld`（不可退回依赖 `PATH` 里的 `cargo`/`rustc`，否则 OpenWrt 全源码构建会命中 `staging_dir/host/bin` 的 host rustc 报 `E0463`）；`scripts/build-release.sh` 只在 CI/Linux 上运行，需要两个 ImmortalWrt SDK：`snapshots/targets/mediatek/filogic`（apk）与 `24.10.3/targets/mediatek/filogic`（ipk）。
 - `rust/target/`、`dist-release/` 不入库。
 
 ### CI 与 Release 实际流程

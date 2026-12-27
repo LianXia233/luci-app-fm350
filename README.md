@@ -884,14 +884,15 @@ cd immortalwrt-sdk-*/
 # 2. 放入插件源码
 cp -r /path/to/luci-app-fm350 package/
 
-# 3. 安装 Rust 目标架构
+# 3. 准备 rustup（目标标准库缺失时 Makefile 会自动 rustup target add）
 rustup target add aarch64-unknown-linux-musl
 
 # 4. 生成构建配置并编译
 make defconfig
-export PATH="$HOME/.cargo/bin:$PATH"
 make package/luci-app-fm350/compile V=s
 ```
+
+Makefile 默认通过 `rustup which cargo` / `rustup which rustc` 定位 rustup 工具链的真实二进制绝对路径，并用其 sysroot 自带的 `rust-lld` 做 musl 静态链接。这样在 OpenWrt **全源码构建**（`make world`）中也不会误用 `staging_dir/host/bin` 下只带宿主目标标准库的 `cargo`/`rustc`（否则会报 `error[E0463]: can't find crate for std/core`）。如需指定其它工具链或链接器，可显式传入 `CARGO=`、`RUSTC=`、`RUSTUP_BIN=` 或 `RUST_LINKER=` 覆盖。
 
 产物路径：`bin/packages/aarch64_cortex-a53/base/luci-app-fm350-<版本>.apk`
 

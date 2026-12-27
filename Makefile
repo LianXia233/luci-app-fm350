@@ -11,15 +11,15 @@
 #   全新插件：独立使用 /etc/config/fm350 配置，后端二进制为 /usr/sbin/fm350d。
 #
 # 构建前置：
-#   - cargo 与目标 target，例如 rustup target add aarch64-unknown-linux-musl
-#   - 可用 CARGO=/path/to/cargo 覆盖
+#   - rustup 与目标 target（缺标准库时会自动尝试 rustup target add）
+#   - 可用 CARGO=/path/to/cargo、RUSTC=/path/to/rustc、RUST_LINKER=/path/to/lld 覆盖
 #
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-fm350
 PKG_VERSION:=1.2.0
-PKG_RELEASE:=52
+PKG_RELEASE:=53
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=LianXia233
 PKG_BUILD_PARALLEL:=1
@@ -29,7 +29,34 @@ PKG_BUILD_PARALLEL:=1
 RUST_DIR:=rust
 RUST_BIN:=fm350d
 RUST_PROFILE:=release
-CARGO?=cargo
+
+# rustup 定位：OpenWrt 全源码构建会把 staging_dir/host/bin 放到 PATH 最前，
+# 那里的 host cargo/rustc 只带宿主目标标准库，直接编 musl target 会报
+# error[E0463]: can't find crate for std/core。这里显式找到 rustup，
+# 再用 `rustup which` 取出工具链真实二进制绝对路径绕开它。
+RUSTUP_BIN?=$(shell \
+	cands="$$(command -v rustup 2>/dev/null) $(HOME)/.cargo/bin/rustup /usr/local/cargo/bin/rustup /usr/local/rustup/bin/rustup /usr/bin/rustup"; \
+	if [ -n "$$CARGO_HOME" ]; then cands="$$CARGO_HOME/bin/rustup $$cands"; fi; \
+	for c in $$cands; do [ -x "$$c" ] && { echo "$$c"; break; }; done)
+
+RUSTUP_CARGO:=$(shell [ -n "$(RUSTUP_BIN)" ] && "$(RUSTUP_BIN)" which cargo 2>/dev/null || true)
+RUSTUP_RUSTC:=$(shell [ -n "$(RUSTUP_BIN)" ] && "$(RUSTUP_BIN)" which rustc 2>/dev/null || true)
+
+# 未显式指定时默认用 rustup 的真实 cargo/rustc；外部传 CARGO=/RUSTC= 仍可覆盖
+CARGO?=$(if $(RUSTUP_CARGO),$(RUSTUP_CARGO),cargo)
+RUSTC?=$(if $(RUSTUP_RUSTC),$(RUSTUP_RUSTC),rustc)
+
+# 链接器：优先外部指定的 RUST_LINKER；否则用该 rustc sysroot 自带的 rust-lld
+# 做 musl 全静态链接（与 scripts/build-release.sh 一致，不依赖外部 gcc sysroot，
+# 同时覆盖 rust/.cargo/config.toml 里写死的 linker）。找不到 rust-lld 时回退交叉 gcc。
+RUST_LINKER?=$(shell \
+	if [ -n "$(RUSTUP_RUSTC)" ]; then \
+		sysroot="$$($(RUSTUP_RUSTC) --print sysroot 2>/dev/null)"; \
+		host="$$($(RUSTUP_RUSTC) -vV 2>/dev/null | awk '/^host:/ {print $$2}')"; \
+		lld="$$sysroot/lib/rustlib/$$host/bin/rust-lld"; \
+		[ -x "$$lld" ] && echo "$$lld"; \
+	fi)
+RUST_LD=$(if $(RUST_LINKER),$(RUST_LINKER),$(TARGET_CROSS)gcc)
 
 # 按目标架构选择 Rust target triple（musl 静态链接，避免目标机 libc 不匹配）
 ifeq ($(ARCH),aarch64)
@@ -91,15 +118,16 @@ define Build/Compile
 		mkdir -p "$(dir $(RUST_OUT))"; \
 		cp -f "$(FM350_PREBUILT_BIN)" "$(RUST_OUT)"; \
 	else \
+		set -e; \
 		echo "==> 编译 Rust 后端（target: $(RUST_TARGET)）"; \
-		cd $(CURDIR)/$(RUST_DIR) && \
-			$(RUST_LINKER_VAR)="$(TARGET_CROSS)gcc" \
-			$(CARGO) build --locked --$(RUST_PROFILE) --target $(RUST_TARGET); \
-		if [ -n "$(TARGET_STRIP)" ] && [ -x "$(TARGET_STRIP)" ]; then \
-			$(TARGET_STRIP) $(RUST_OUT) || true; \
-		else \
-			echo "==> 跳过 strip（TARGET_STRIP 不可用）"; \
+		echo "==> cargo: $(CARGO) / rustc: $(RUSTC)"; \
+		if [ -n "$(RUSTUP_BIN)" ] && ! "$(RUSTUP_BIN)" target list --installed | grep -qx "$(RUST_TARGET)"; then \
+			"$(RUSTUP_BIN)" target add "$(RUST_TARGET)"; \
 		fi; \
+		cd $(CURDIR)/$(RUST_DIR); \
+		RUSTC="$(RUSTC)" \
+		$(RUST_LINKER_VAR)="$(RUST_LD)" \
+		"$(CARGO)" build --locked --$(RUST_PROFILE) --target $(RUST_TARGET); \
 	fi
 	@test -f $(RUST_OUT) || (echo "Rust 产物缺失: $(RUST_OUT)" && exit 1)
 	@echo "==> 后端二进制: $(RUST_OUT)"

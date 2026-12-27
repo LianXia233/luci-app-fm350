@@ -1,3 +1,9 @@
+## 1.2.0-r53 (2026-12-27)
+
+- 修复 OpenWrt 全源码构建（固件 CI 内 `make world`）时 Rust 后端编译报 `error[E0463]: can't find crate for std/core` 的问题：OpenWrt 会把 `staging_dir/host/bin` 放在 `PATH` 最前，原 Makefile 的 `CARGO?=cargo` 实际命中 OpenWrt 自编译的 host `cargo`/`rustc`（只含宿主目标标准库，不含 `aarch64-unknown-linux-musl`），导致外部 CI 步骤里 `rustup target add` 安装的标准库完全用不上。现默认通过 `rustup which cargo` / `rustup which rustc` 定位工具链真实二进制绝对路径（仍支持外部 `CARGO=`/`RUSTC=` 覆盖），缺失目标标准库时自动执行 `rustup target add`。
+- 源码内 Rust 链接默认改用该工具链 sysroot 自带的 `rust-lld`（找不到时回退 `$(TARGET_CROSS)gcc`），与 `scripts/build-release.sh` 的静态链接路径一致，不再依赖 PATH 中的交叉 gcc 或 `rust/.cargo/config.toml` 里的链接器名；新增 `RUST_LINKER=` 覆盖入口。
+- `Build/Compile` 增加 `set -e`：cargo 编译失败立即中止并返回非零，不再继续执行 strip 分支直到最后才报产物缺失；移除多余的 `TARGET_STRIP` 手工 strip 分支（`Cargo.toml` 已配置 `strip = true`，链接参数含 `-s`）。
+
 ## 1.2.0-r52 (2026-12-27)
 
 - 修复「识别信息」值列视觉左边缘未对齐：原等宽复制组件带 8px 横向内边距，导致 IMEI/IMSI/ICCID/短信中心的数字比 USB 模式文字和序列号 `-` 向右缩进了约 9px；去掉表格内 `.fm-mono-copy` 的横向内边距与透明边框占位，悬停/复制反馈改用不改变布局的 `box-shadow` 光圈。
