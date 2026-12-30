@@ -1,15 +1,26 @@
 //! 网络偏好控制：锁频段 / 锁小区 / 制式优先级 / SIM / CFUN / USB 模式。
 //!
-//! ## 下电—下发—上电序列
+//! ## 在线原子下发 + 回读校验（实机验证模型）
 //!
-//! 锁频（`+GTACT`）与锁小区（`+EMMCHLCK`）都要求模组处于离线态，因此统一
-//! 走 `CFUN=0` → 下发 → `CFUN=1`。中间那条的失败必须冒泡给调用方
-//! （`?`），首尾两条是 best-effort —— 个别固件对重复 `CFUN=0` 回 ERROR。
+//! 手册 §11.1.14 明确 `+GTACT`：`Pin Restricted = No`、`Effect Immediately = Yes`、
+//! `Time of Duration = <1s` —— 设计上就是**在线直发**，下发后模组立即按新制式/频段
+//! 注册。旧实现自行包裹 `CFUN=0 → 下发 → CFUN=1`，带来三个实测/代码缺陷：
+//! 1. 白白断网 15~40 秒，且 `CFUN=0` 期间会被拨号自恢复逻辑（发现非在线自动补发
+//!    `CFUN=1`）或其它轮询插队；三条命令又是三个独立队列 Job，无法独占串口。
+//! 2. `AtPort::command()` 超时也返回 `Ok(空串)`，旧代码只查 `has_error` 不查 `OK`，
+//!    模组根本没执行也会向前端报「下发成功」。
+//! 3. 频段锁不读回核对，锁了没生效与「省略频段参数不清除旧锁」都被掩盖。
+//!
+//! 现 `lock_band` / `lock_cell` 在**同一个高优先级 AT Job 闭包**内完成：
+//! `在线下发 → 必须见到结果码 OK → AT 口直读 ? 回显 → 核对目标参数`，
+//! 中间不允许任何其它 AT 任务插入。`EMMCHLCK` 在线直发与回读格式已由实机实测确认
+//! （`AT+EMMCHLCK=1,7,0,1800,294` → `OK` → `+EMMCHLCK:1,7,0,1800,294,0`）。
 
 use super::{run, run_as, run_list};
 use crate::at::queue::AtPriority;
 use crate::at::{at_cmd, AtHandle, AtResult};
 use crate::config::Config;
+use std::time::Duration;
 
 /// 锁制式与频段（`AT+GTACT`）。
 ///
@@ -38,11 +49,113 @@ pub fn lock_band(at: &AtHandle, cfg: &Config, args: &[String]) -> AtResult<Vec<(
     if args.is_empty() {
         return Err("缺少 AT+GTACT 参数，例如 14 / 2 / 20 / 20,6,3,5078".to_string());
     }
-    // 下发前先在本地校验：本函数走的是 CFUN=0 → 下发 → CFUN=1 的下电上电
-    // 序列，一次失败就意味着白付一次数十秒的断网。手册把合法参数写得很死
-    // （rat 枚举、PreferredAct 仅 2/3/6、三模组合表），没理由等到模组报错。
     validate_gtact(args)?;
-    offline_apply(at, cfg, &at_cmd::set_gtact(&args.join(",")))
+    let cmd = at_cmd::set_gtact(&args.join(","));
+    let want_rat: u32 = args[0].trim().parse().unwrap_or(20);
+    let bands: Vec<u32> = args
+        .iter()
+        .skip(3)
+        .filter_map(|s| {
+            let t = s.trim();
+            if t.is_empty() {
+                None
+            } else {
+                t.parse::<u32>().ok()
+            }
+        })
+        .filter(|b| *b != 0)
+        .collect();
+
+    // 单个 Job 内独占 AT 口完成 下发 → 回读核对，杜绝巡检/拨号任务插队。
+    at.run(AtPriority::High, cfg, move |p, _| {
+        let set_resp = p
+            .command(&cmd)
+            .map_err(|e| format!("指令 {} 下发失败：{}", cmd, e))?;
+        let set_resp = ensure_ok(&cmd, set_resp)?;
+
+        let mut last_read = String::new();
+        let mut last_err: Option<String> = None;
+        for attempt in 0..6 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            match p.command(at_cmd::GTACT_READ) {
+                Ok(r) if !crate::at::has_error(&r) => {
+                    last_read = r.clone();
+                    if gtact_readback_matches(&r, want_rat, &bands) {
+                        return Ok(vec![
+                            (cmd.clone(), set_resp),
+                            (at_cmd::GTACT_READ.to_string(), r),
+                        ]);
+                    }
+                    last_err = None;
+                }
+                Ok(r) => last_read = r,
+                Err(e) => last_err = Some(e),
+            }
+        }
+
+        let detail = if let Some(e) = last_err.filter(|_| last_read.trim().is_empty()) {
+            format!("回读 {} 异常：{}", at_cmd::GTACT_READ, e)
+        } else if last_read.trim().is_empty() {
+            "回读为空（模组可能正忙于重选制式）".to_string()
+        } else {
+            format!(
+                "回读 {} 为 {}",
+                at_cmd::GTACT_READ,
+                last_read.replace(['\r', '\n'], " ")
+            )
+        };
+        Err(format!(
+            "{} 已返回 OK，但回读核对未确认生效（期望 rat={}{}）：{}",
+            cmd,
+            want_rat,
+            if bands.is_empty() {
+                String::new()
+            } else {
+                format!("、包含 {} 个指定频段", bands.len())
+            },
+            detail
+        ))
+    })
+}
+
+/// 解析 `+GTACT:` 回显并核对 `<rat>`（Note 6：10 回读为 20）及指定频段是否全部在列。
+fn gtact_readback_matches(resp: &str, want_rat: u32, want_bands: &[u32]) -> bool {
+    let body = resp
+        .lines()
+        .map(str::trim)
+        .find_map(|l| l.strip_prefix("+GTACT:").map(str::trim))
+        .unwrap_or("");
+    if body.is_empty() {
+        return false;
+    }
+    let parts: Vec<&str> = body.split(',').map(str::trim).collect();
+    let Some(mode_str) = parts.first() else {
+        return false;
+    };
+    let Ok(mode) = mode_str.parse::<u32>() else {
+        return false;
+    };
+    let expected_mode = if want_rat == 10 { 20 } else { want_rat };
+    if mode != expected_mode {
+        return false;
+    }
+    if want_bands.is_empty() {
+        return true;
+    }
+    let got_bands: Vec<u32> = parts
+        .iter()
+        .skip(3)
+        .filter_map(|s| {
+            if s.is_empty() {
+                None
+            } else {
+                s.parse::<u32>().ok()
+            }
+        })
+        .collect();
+    want_bands.iter().all(|b| got_bands.contains(b))
 }
 
 /// 手册 §11.1.14 定义的 `<rat>` 合法枚举。
@@ -159,34 +272,98 @@ fn validate_gtact(args: &[String]) -> AtResult<()> {
     }
 
     // 第 4 位起：<band_n>，允许空位（未指定则自动选频）
+    // 同时校验已明确识别的频段编码与 <rat> 的制式组合是否匹配：
+    // 例如 <rat>=2（仅 LTE）却下发 NR 编码 5078（n78），模组必然拒绝，
+    // 本地拦住可避免白付一次 CFUN 下电上电与 15~40 s 断网。0（自动选频）
+    // 与无法识别的扩展编码不强行归类，交由模组裁定。
     for (k, item) in args.iter().enumerate().skip(3) {
         let t = item.trim();
         if t.is_empty() {
             continue;
         }
-        if t.parse::<u32>().is_err() {
-            return Err(format!(
+        let n: u32 = t.parse().map_err(|_| {
+            format!(
                 "第 {} 个频段参数 {:?} 不是非负整数（手册编码：LTE=100+n、NR=\"50\"+n、UMTS=1..10、0=自动）",
                 k + 1,
                 t
+            )
+        })?;
+        let kind: &str = if n == 0 {
+            "auto"
+        } else if (1..=10).contains(&n) {
+            "umts"
+        } else if (101..=171).contains(&n) {
+            "lte"
+        } else if crate::modem::band::nr_band_from_code(t).is_some() {
+            "nr"
+        } else {
+            "other"
+        };
+        let allowed: &[&str] = match rat {
+            1 => &["umts"],
+            2 => &["lte"],
+            4 => &["umts", "lte"],
+            14 => &["nr"],
+            16 => &["umts", "nr"],
+            17 => &["lte", "nr"],
+            _ => &["umts", "lte", "nr"], // 10 / 20：不限
+        };
+        if matches!(kind, "umts" | "lte" | "nr") && !allowed.contains(&kind) {
+            let kind_cn = match kind {
+                "umts" => "3G UMTS（1..10）",
+                "lte" => "4G LTE（101..171）",
+                _ => "5G NR（\"50\"+n）",
+            };
+            return Err(format!(
+                "第 {} 个频段编码 {} 属于 {}，不在 <rat>={} 允许的制式组合内；\
+                 请调整频段或改用对应的 <rat>",
+                k + 1,
+                n,
+                kind_cn,
+                rat
             ));
         }
     }
     Ok(())
 }
 
-/// 锁小区 / PCI（`AT+EMMCHLCK=1,<...>,<arfcn>,<pci>,<...>`，取消为 `=0`）。
+/// 实机 `AT+EMMCHLCK=?` 只读实测的完整参数模型。
 ///
-/// AT+EMMCHLCK 参数原样拼进 AT 口：必须挡掉非数字（含 CRLF 注入）。
+/// V2.10 手册未收录 `EMMCHLCK`，参数契约以实机 test 命令回显为准：
 ///
-/// 陷阱：`trim()` 与 `parse::<u32>()` 都会吞掉**尾随**的 CR/LF，于是
-/// `"627264\r"` 这类「CR 紧贴参数边界」的注入载荷能绕过校验；必须先于
-/// trim 在原始参数上拒绝一切 CR/LF（AT 口以 CR 换行，参数内出现即意味着
-/// 提前截断当前命令行、把后续文本当成新命令注入）。
-pub fn lock_cell(at: &AtHandle, cfg: &Config, args: &[String]) -> AtResult<Vec<(String, String)>> {
+/// ```text
+/// AT+EMMCHLCK=?  →  +EMMCHLCK: (0-1),(0,2,7),(0,1),(0-46589),(0-511)
+/// AT+EMMCHLCK?   →  +EMMCHLCK: 0            （未锁定时仅回第 1 位）
+/// ```
+///
+/// 即锁定为 **5 个位置参数** `1,<p2>,<p3>,<arfcn>,<pci>`：
+/// - 第 1 位：1 = 锁定，0 = 解除（解除只写 `AT+EMMCHLCK=0`）；
+/// - 第 2 位（p2）：枚举 0 / 2 / 7，对应 3GPP `<Act>` 制式编码（手册 §11.1.11 后 Defined
+///   Values `<Act>`：`0` GSM、`2` UTRAN/UMTS、`7` E-UTRAN/LTE）。注意 `11`（NR connected
+///   to 5GCN）不在枚举内，本命令不支持直接锁 NR 小区；实机 LTE 锁 `p2=7` 已验证生效。
+/// - 第 3 位（p3）：枚举 0 / 1（默认 0，实机 `p3=0` 锁定/解锁已验证生效）。
+/// - 第 4 位：频点（EARFCN/UARFCN），实测上限 **46589**（与 LTE EARFCN 量级一致，
+///   覆盖不了 NR-ARFCN 如 627264）；
+/// - 第 5 位：PCI，实测上限 **511**（与 LTE PCI 0~503 / UMTS PSC 0~511 量级一致）；
+/// - 读回：`AT+EMMCHLCK?` 锁定时返回 6 个字段 `1,p2,p3,频点,PCI,状态位`（实机实测末尾多 `,0`）。
+///
+/// 旧前端硬编码 `1,11,0,<arfcn>,<pci>,3`（6 个参数，11 不在第 2 位枚举内、
+/// 末尾多一个 3），与实机 `=?` 直接冲突，会被模组拒绝。
+const EMMCHLCK_P2_VALUES: [u32; 3] = [0, 2, 7];
+const EMMCHLCK_P3_VALUES: [u32; 2] = [0, 1];
+const EMMCHLCK_ARFCN_MAX: u32 = 46589;
+const EMMCHLCK_PCI_MAX: u32 = 511;
+
+/// 校验 `AT+EMMCHLCK` 位置参数（在下发之前本地拦截非法输入）。
+pub fn validate_emmchlock(args: &[String]) -> AtResult<()> {
     if args.is_empty() {
-        return Err("缺少 AT+EMMCHLCK 参数，例如 1,11,0,627264,280,3 或 0（取消）".to_string());
+        return Err(format!(
+            "缺少 AT+EMMCHLCK 参数：锁定格式为 1,<0|2|7>,<0|1>,<频点0-{}>,<PCI 0-{}>，解除为 0",
+            EMMCHLCK_ARFCN_MAX, EMMCHLCK_PCI_MAX
+        ));
     }
+    // 陷阱：trim() 与 parse::<u32>() 都会吞掉尾随 CR/LF，必须先于它们在原始
+    // 参数上拒绝一切 CR/LF（AT 口以 CR 换行，参数内出现即截断注入新命令）。
     for (k, item) in args.iter().enumerate() {
         if item.bytes().any(|b| b == b'\r' || b == b'\n') {
             return Err(format!(
@@ -202,40 +379,194 @@ pub fn lock_cell(at: &AtHandle, cfg: &Config, args: &[String]) -> AtResult<Vec<(
             args[0].trim()
         ));
     }
-    for (k, item) in args.iter().enumerate().skip(1) {
-        let t = item.trim();
-        if t.is_empty() {
-            continue;
-        }
-        if t.parse::<u32>().is_err() {
+    if args[0].trim() == "0" {
+        if args.len() != 1 {
             return Err(format!(
-                "第 {} 个参数 {:?} 不是非负整数（AT+EMMCHLCK 参数会原样拼进 AT 口）",
-                k + 1,
-                t
+                "解除小区锁定只需单个参数 0（AT+EMMCHLCK=0），当前传了 {} 个参数",
+                args.len()
             ));
         }
+        return Ok(());
     }
-    offline_apply(at, cfg, &at_cmd::set_emmchclk(&args.join(",")))
+
+    // args[0] == "1"：按实机 =? 的 5 组范围，必须恰好 5 个参数且无空位
+    if args.len() != 5 {
+        let extra = if args.len() == 6 {
+            "；检测到旧版 6 参数模板 1,11,0,<arfcn>,<pci>,3，与实机 AT+EMMCHLCK=? 的 5 参数定义不符"
+        } else {
+            ""
+        };
+        return Err(format!(
+            "锁定小区需 5 个位置参数（实机 AT+EMMCHLCK=?：(0-1),(0,2,7),(0,1),(0-46589),(0-511)），\
+             LTE 形如 1,7,0,1800,294，当前为 {} 个{}",
+            args.len(),
+            extra
+        ));
+    }
+    let num = |i: usize| -> AtResult<u32> {
+        let t = args[i].trim();
+        if t.is_empty() {
+            return Err(format!(
+                "第 {} 个参数不能为空位（EMMCHLCK 无空位占位定义）",
+                i + 1
+            ));
+        }
+        t.parse::<u32>().map_err(|_| {
+            format!(
+                "第 {} 个参数 {:?} 不是非负整数（AT+EMMCHLCK 参数会原样拼进 AT 口）",
+                i + 1,
+                t
+            )
+        })
+    };
+    let p2 = num(1)?;
+    if !EMMCHLCK_P2_VALUES.contains(&p2) {
+        return Err(format!(
+            "第 2 个参数 {} 不在实机 AT+EMMCHLCK=? 枚举 {:?} 内",
+            p2, EMMCHLCK_P2_VALUES
+        ));
+    }
+    let p3 = num(2)?;
+    if !EMMCHLCK_P3_VALUES.contains(&p3) {
+        return Err(format!(
+            "第 3 个参数 {} 不在实机 AT+EMMCHLCK=? 枚举 {:?} 内",
+            p3, EMMCHLCK_P3_VALUES
+        ));
+    }
+    let arfcn = num(3)?;
+    if arfcn > EMMCHLCK_ARFCN_MAX {
+        return Err(format!(
+            "频点 {} 超出实机 AT+EMMCHLCK=? 上限 {}（该命令主要面向低编号频点，NR-ARFCN 请改用 AT+GTACT 锁频段）",
+            arfcn, EMMCHLCK_ARFCN_MAX
+        ));
+    }
+    let pci = num(4)?;
+    if pci > EMMCHLCK_PCI_MAX {
+        return Err(format!(
+            "PCI {} 超出实机 AT+EMMCHLCK=? 上限 {}（NR PCI 范围 0-1007 中有部分不被此命令接受）",
+            pci, EMMCHLCK_PCI_MAX
+        ));
+    }
+    Ok(())
 }
 
-/// 下电 → 下发 → 上电，返回三条命令的回显。
+/// 锁小区 / PCI（`AT+EMMCHLCK=1,<p2>,<p3>,<arfcn>,<pci>`，取消为 `=0`）。
 ///
-/// CFUN 字面量统一走 [`at_cmd::set_cfun`]，不在本文件重复书写 ——
-/// `at/cmd.rs` 开头声明了自己是所有命令字面量的**唯一出处**，
-/// 这里硬写 `"AT+CFUN=0"` 会让日后改命令形态时漏改一处。
-fn offline_apply(at: &AtHandle, cfg: &Config, cmd: &str) -> AtResult<Vec<(String, String)>> {
-    let off = at_cmd::set_cfun(0);
-    let on = at_cmd::set_cfun(1);
-    Ok(vec![
-        (off.clone(), run(at, cfg, &off).unwrap_or_default()),
-        (cmd.to_string(), run(at, cfg, cmd)?),
-        (on.clone(), run(at, cfg, &on).unwrap_or_default()),
-    ])
+/// 参数契约见 [`validate_emmchlock`]。实机在线直发已验证：`1,7,0,1800,294` 回 `OK`，
+/// 随后 `AT+EMMCHLCK?` 回 `+EMMCHLCK:1,7,0,1800,294,0`（5 个配置参数 + 1 个状态位），
+/// 解锁 `=0` 后回读 `+EMMCHLCK: 0`。与 `lock_band` 一样在单个 AT Job 内原子完成
+/// 下发与回读核对，不再包 CFUN=0/1（避免下电期间被拨号自恢复或其它轮询插单）。
+pub fn lock_cell(at: &AtHandle, cfg: &Config, args: &[String]) -> AtResult<Vec<(String, String)>> {
+    validate_emmchlock(args)?;
+    let want: Vec<String> = args.iter().map(|s| s.trim().to_string()).collect();
+    let cmd = at_cmd::set_emmchclk(&want.join(","));
+
+    at.run(AtPriority::High, cfg, move |p, _| {
+        let set_resp = p
+            .command(&cmd)
+            .map_err(|e| format!("指令 {} 下发失败：{}", cmd, e))?;
+        let set_resp = ensure_ok(&cmd, set_resp)?;
+
+        let mut last_read = String::new();
+        let mut last_err: Option<String> = None;
+        for attempt in 0..6 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            match p.command(at_cmd::EMMCHLCK_READ) {
+                Ok(r) if !crate::at::has_error(&r) => {
+                    last_read = r.clone();
+                    if emmchlock_readback_matches(&r, &want) {
+                        return Ok(vec![
+                            (cmd.clone(), set_resp),
+                            (at_cmd::EMMCHLCK_READ.to_string(), r),
+                        ]);
+                    }
+                    last_err = None;
+                }
+                Ok(r) => last_read = r,
+                Err(e) => last_err = Some(e),
+            }
+        }
+
+        let detail = if let Some(e) = last_err.filter(|_| last_read.trim().is_empty()) {
+            format!("回读 {} 异常：{}", at_cmd::EMMCHLCK_READ, e)
+        } else if last_read.trim().is_empty() {
+            "回读为空".to_string()
+        } else {
+            format!(
+                "当前回读 {} 为 {}",
+                at_cmd::EMMCHLCK_READ,
+                last_read.replace(['\r', '\n'], " ")
+            )
+        };
+        Err(format!(
+            "{} 已返回 OK，但回读核对未确认生效（{}）",
+            cmd, detail
+        ))
+    })
 }
 
-/// 查询当前锁定状态。
+/// 核对 `+EMMCHLCK:` 回显：解锁要求第 1 位为 `0`；锁定要求前 5 位与下发参数逐项一致
+/// （实机回显在第 6 位多带一个状态位 `0`，不参与前 5 位比对）。
+fn emmchlock_readback_matches(resp: &str, want: &[String]) -> bool {
+    let body = resp
+        .lines()
+        .map(str::trim)
+        .find_map(|l| l.strip_prefix("+EMMCHLCK:").map(str::trim))
+        .unwrap_or("");
+    if body.is_empty() {
+        return false;
+    }
+    let parts: Vec<&str> = body.split(',').map(str::trim).collect();
+    if want.first().map(String::as_str) == Some("0") {
+        return parts.first().copied() == Some("0");
+    }
+    if want.len() != 5 || parts.len() < 5 {
+        return false;
+    }
+    parts[..5].iter().zip(want.iter()).all(|(a, b)| *a == b)
+}
+
+/// 写命令并要求模组明确回 `OK` 且不含 `ERROR`。
+fn run_checked(at: &AtHandle, cfg: &Config, cmd: &str) -> AtResult<String> {
+    let c = cmd.to_string();
+    let resp = run_as(at, AtPriority::High, cfg, &c)?;
+    ensure_ok(&c, resp)
+}
+
+/// 严格成功判据：底层 `AtPort::command()` 在超时无应答时也返回 `Ok("")`（或半截文本），
+/// 仅判断 `has_error` 会把空回显当成成功。写操作必须见到独立一行结果码 `OK`。
+fn ensure_ok(cmd: &str, resp: String) -> AtResult<String> {
+    if crate::at::has_error(&resp) {
+        return Err(format!(
+            "{} 被模组拒绝：{}",
+            cmd,
+            resp.replace(['\r', '\n'], " ")
+        ));
+    }
+    if resp.lines().any(|l| l.trim() == "OK") {
+        return Ok(resp);
+    }
+    let shown = if resp.trim().is_empty() {
+        "(空回显 / 应答超时)".to_string()
+    } else {
+        resp.replace(['\r', '\n'], " ")
+    };
+    Err(format!("{} 未收到 OK 回执，未确认生效：{}", cmd, shown))
+}
+
+/// 查询当前锁定状态（同时带 `AT+GTACT=?` 支持频段全集，供频段矩阵展示未锁频段）。
 pub fn lock_status(at: &AtHandle, cfg: &Config) -> Vec<(String, String)> {
-    run_list(at, cfg, &[at_cmd::GTACT_READ, at_cmd::EMMCHLCK_READ])
+    run_list(
+        at,
+        cfg,
+        &[
+            at_cmd::GTACT_READ,
+            at_cmd::EMMCHLCK_READ,
+            at_cmd::GTACT_TEST,
+        ],
+    )
 }
 
 /// 邻区 / 服务小区信息。
@@ -283,14 +614,17 @@ pub fn set_rat_order(at: &AtHandle, cfg: &Config, order: &[String]) -> AtResult<
         .map(|s| s.trim().to_ascii_lowercase())
         .unwrap_or_default();
     if order.len() == 1 && matches!(only.as_str(), "0" | "none" | "off" | "clear" | "auto") {
-        return run(at, cfg, &at_cmd::set_eprartl(&[]));
+        return run_checked(at, cfg, &at_cmd::set_eprartl(&[]));
     }
 
     let mut codes: Vec<&'static str> = Vec::new();
     for item in order {
-        if let Some(code) = rat_code(item) {
-            if !codes.contains(&code) {
-                codes.push(code);
+        // 同时兼容 `["4","2"]` 与 `["4,2"]` / `["LTE,UMTS"]`（RPC/CLI 字符串直传）。
+        for tok in item.split(',') {
+            if let Some(code) = rat_code(tok) {
+                if !codes.contains(&code) {
+                    codes.push(code);
+                }
             }
         }
     }
@@ -300,7 +634,7 @@ pub fn set_rat_order(at: &AtHandle, cfg: &Config, order: &[String]) -> AtResult<
     if codes.len() > 4 {
         return Err("优先制式最多 4 个".to_string());
     }
-    run(at, cfg, &at_cmd::set_eprartl(&codes))
+    run_checked(at, cfg, &at_cmd::set_eprartl(&codes))
 }
 
 /// 切换 SIM 卡槽。
@@ -311,7 +645,8 @@ pub fn set_sim_slot(at: &AtHandle, cfg: &Config, slot: u32) -> AtResult<String> 
     if slot > 1 {
         return Err(format!("SIM 卡槽只能是 0 或 1，当前为 {}", slot));
     }
-    run_as(at, AtPriority::High, cfg, &at_cmd::set_sim_slot(slot))
+    let resp = run_as(at, AtPriority::High, cfg, &at_cmd::set_sim_slot(slot))?;
+    ensure_ok(&at_cmd::set_sim_slot(slot), resp)
 }
 
 /// 在线/飞行模式。允许 0（最低功能）、1（在线）、4（飞行模式）。
@@ -319,7 +654,9 @@ pub fn set_cfun(at: &AtHandle, cfg: &Config, mode: u32) -> AtResult<String> {
     if !matches!(mode, 0 | 1 | 4) {
         return Err(format!("CFUN 模式只能是 0、1 或 4，当前为 {}", mode));
     }
-    run_as(at, AtPriority::High, cfg, &at_cmd::set_cfun(mode))
+    let cmd = at_cmd::set_cfun(mode);
+    let resp = run_as(at, AtPriority::High, cfg, &cmd)?;
+    ensure_ok(&cmd, resp)
 }
 
 /// 设置 USB 模式。
@@ -341,7 +678,9 @@ pub fn set_usb_mode(at: &AtHandle, cfg: &Config, mode: u32) -> AtResult<String> 
             mode
         ));
     }
-    run_as(at, AtPriority::High, cfg, &at_cmd::set_usb_mode(mode))
+    let cmd = at_cmd::set_usb_mode(mode);
+    let resp = run_as(at, AtPriority::High, cfg, &cmd)?;
+    ensure_ok(&cmd, resp)
 }
 
 /// 重启模组。
@@ -465,22 +804,108 @@ mod tests {
         let at = AtHandle::new();
         let cfg = Config::default();
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let e = lock_cell(&at, &cfg, &s(&["1", "11", "0", "627264\r", "280", "3"])).unwrap_err();
+        let e = lock_cell(&at, &cfg, &s(&["1", "0", "0", "1800\r", "280"])).unwrap_err();
         assert!(e.contains("CRLF"), "{}", e);
-        let e = lock_cell(
-            &at,
-            &cfg,
-            &s(&["1", "11", "0", "627264\nAT+CFUN=0", "280", "3"]),
-        )
-        .unwrap_err();
+        let e = lock_cell(&at, &cfg, &s(&["1", "0", "0", "1800\nAT+CFUN=0", "280"])).unwrap_err();
         assert!(e.contains("CRLF"), "{}", e);
         let e = lock_cell(&at, &cfg, &s(&["2", "11"])).unwrap_err();
         assert!(e.contains("1（锁定）或 0"), "{}", e);
-        let e = lock_cell(&at, &cfg, &s(&["1", "11", "0", "n78"])).unwrap_err();
+        let e = lock_cell(&at, &cfg, &s(&["1", "0", "0", "n78", "280"])).unwrap_err();
         assert!(e.contains("非负整数"), "{}", e);
-        // 取消路径 `0` 应通过参数校验（其后错误来自 AT 口，而非校验）
+        // 取消路径 `0` 应通过参数校验（其后错误来自 AT 端口/下发层，而非参数校验）
         let e = lock_cell(&at, &cfg, &s(&["0"])).unwrap_err();
         assert!(!e.contains("第一个参数"), "{}", e);
+        assert!(e.contains("失败"), "{}", e);
+    }
+
+    /// 实机 `AT+EMMCHLCK=?` = (0-1),(0,2,7),(0,1),(0-46589),(0-511)：5 参数契约。
+    #[test]
+    fn emmchlock_matches_device_test_ranges() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(validate_emmchlock(&s(&["0"])).is_ok());
+        assert!(validate_emmchlock(&s(&["1", "0", "0", "1800", "280"])).is_ok());
+        assert!(validate_emmchlock(&s(&["1", "2", "1", "46589", "511"])).is_ok());
+        assert!(validate_emmchlock(&s(&["1", "7", "0", "0", "0"])).is_ok());
+
+        // 旧版 6 参数模板必须被拒绝，且错误中明确指出 5 参数模型
+        let e = validate_emmchlock(&s(&["1", "11", "0", "627264", "280", "3"])).unwrap_err();
+        assert!(e.contains("5 个位置参数"), "{}", e);
+        assert!(validate_emmchlock(&s(&["1", "11", "0", "1800", "280"])).is_err()); // p2=11 超枚举
+        assert!(validate_emmchlock(&s(&["1", "0", "2", "1800", "280"])).is_err()); // p3 只允许 0/1
+        assert!(validate_emmchlock(&s(&["1", "0", "0", "627264", "280"])).is_err()); // NR-ARFCN 超上限
+        assert!(validate_emmchlock(&s(&["1", "0", "0", "1800", "512"])).is_err()); // PCI 超上限
+        assert!(validate_emmchlock(&s(&["1", "0", "", "1800", "280"])).is_err()); // 不允许空位
+        assert!(validate_emmchlock(&s(&["0", "0"])).is_err()); // 解锁只带单个 0
+    }
+
+    /// GTACT 频段编码必须与 <rat> 制式组合一致，避免白付一次 CFUN 下电上电。
+    #[test]
+    fn gtact_band_kind_must_match_rat() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(validate_gtact(&s(&["2", "", "", "101", "103"])).is_ok());
+        assert!(validate_gtact(&s(&["2", "", "", "5078"])).is_err()); // LTE 制式下发 NR n78
+        assert!(validate_gtact(&s(&["14", "", "", "101"])).is_err()); // NR 制式下发 LTE B1
+        assert!(validate_gtact(&s(&["14", "", "", "5078"])).is_ok());
+        assert!(validate_gtact(&s(&["4", "", "", "5041"])).is_err()); // LTE/UMTS 下 NR n41
+        assert!(validate_gtact(&s(&["1", "", "", "3"])).is_ok()); // UMTS band 3
+        assert!(validate_gtact(&s(&["17", "", "", "101", "5078"])).is_ok()); // NR/LTE 双模
+        assert!(validate_gtact(&s(&["20", "6", "3", "101", "5078", "5"])).is_ok());
+        // 三模混合
+    }
+
+    /// 超时/空回显不得被判为成功（底层 AtPort::command 超时返回 Ok("")）。
+    #[test]
+    fn ensure_ok_rejects_empty_and_partial_responses() {
+        assert!(ensure_ok("AT+GTACT=2", "".to_string()).is_err());
+        assert!(ensure_ok("AT+GTACT=2", "   \r\n ".to_string()).is_err());
+        assert!(ensure_ok("AT+GTACT=2", "+CIREPI:0".to_string()).is_err());
+        assert!(ensure_ok("AT+GTACT=2", "ERROR".to_string()).is_err());
+        assert!(ensure_ok("AT+GTACT=2", "+CME ERROR: 3".to_string()).is_err());
+        assert!(ensure_ok("AT+GTACT=2", "+CIREPI:0\r\nOK\r\n".to_string()).is_ok());
+        assert!(ensure_ok("AT+GTACT=2", "OK".to_string()).is_ok());
+        assert!(ensure_ok("AT+GTACT=2", "OK2".to_string()).is_err()); // 必须整行等于 OK
+    }
+
+    /// GTACT 回读核对：rat 匹配（10→20 Note 6）且指定频段全部出现在第 4 位之后。
+    #[test]
+    fn gtact_readback_verifies_mode_and_bands() {
+        let full = "+GTACT: 20,6,3,1,2,101,103,5078\nOK";
+        assert!(gtact_readback_matches(full, 20, &[103]));
+        assert!(gtact_readback_matches(full, 20, &[101, 103, 5078]));
+        assert!(!gtact_readback_matches(full, 20, &[105])); // 期望含 B5 但未生效
+        assert!(!gtact_readback_matches(full, 2, &[])); // rat 不符
+        assert!(gtact_readback_matches("+GTACT:2,,3,101,102\nOK", 2, &[102]));
+        assert!(gtact_readback_matches("+GTACT: 20,6,3,101\nOK", 10, &[])); // Note 6
+        assert!(!gtact_readback_matches("OK", 20, &[]));
+    }
+
+    /// EMMCHLCK 实机回显（锁定 6 字段 / 解锁单字段 0）核对。
+    #[test]
+    fn emmchlock_readback_verifies_params() {
+        let want = ["1", "7", "0", "1800", "294"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>();
+        assert!(emmchlock_readback_matches(
+            "+EMMCHLCK:1,7,0,1800,294,0\nOK",
+            &want
+        ));
+        assert!(emmchlock_readback_matches(
+            "+EMMCHLCK:1,7,0,1800,294\nOK",
+            &want
+        )); // 兼容无第 6 位
+        assert!(!emmchlock_readback_matches("+EMMCHLCK: 0\nOK", &want)); // 未锁上
+        assert!(!emmchlock_readback_matches(
+            "+EMMCHLCK:1,7,0,1801,294,0",
+            &want
+        )); // 频点不对
+        assert!(!emmchlock_readback_matches(
+            "+EMMCHLCK:1,0,0,1800,294,0",
+            &want
+        )); // p2 不对
+        let off = vec!["0".to_string()];
+        assert!(emmchlock_readback_matches("+EMMCHLCK: 0\nOK", &off));
+        assert!(!emmchlock_readback_matches("+EMMCHLCK:1,0,0,0,0", &off));
     }
 
     /// 手册 §11.1.13 的 `<RAT num>` = 0 表示 No prefer，应能下发清除命令。

@@ -276,7 +276,7 @@ function gtactBandLabel(code) {
  * （1 = BAND_UMTS_I），rat=20 含 WCDMA，极易被当成锁 3G 频段。
  */
 var BAND_PRESETS = [
-	{ id: 'auto', label: '恢复默认（全频段）', hint: '三模全开、不限频段（手册 RAT 组合表合法行：20 + 两个优先位未填）', args: '20' },
+	{ id: 'auto', label: '恢复默认（全频段）', hint: '三模全开、<Band>=0 显式恢复自动选频（实机实测：省略频段参数不会清除已有频段锁）', args: '20,6,3,0' },
 	{ id: 'nr_main', label: '5G 主力频段', hint: 'n41 / n78 / n79，国内 5G 核心主频；NR 优先于 LTE', args: '20,6,3,5041,5078,5079' },
 	{ id: 'nr_all', label: '5G 全频段', hint: '锁定模组支持的全部 5G 频段；NR 优先于 LTE', args: '20,6,3,5020,5025,5028,5030,5038,5040,5041,5048,5066,5071,5077,5078,5079' },
 	{ id: 'lte_main', label: '4G 主力频段', hint: 'B1 / B3 / B5 / B8；LTE 优先于 NR。注意手册 Note 5：锁 LTE 频段不影响 NR 频段配置，如需彻底禁用 5G 请改用「仅 4G」制式', args: '20,3,6,101,103,105,108' },
@@ -507,17 +507,200 @@ function parseGtact(text) {
 	return out;
 }
 
+/* 实机 AT+GTACT=? 测试响应解析（手册 §11.1.14 的 9 个括号组顺序）：
+ *   0:rat 1:PA1 2:PA2 3:gsm 4:umts 5:lte 6:cdma 7:evdo 8:nr
+ * 实机只读回显（F22/F27 平台）：
+ *   +GTACT: (1,2,4,10,14,16,17,20),(2,3,6),(2,3,6),(),(1,2,4,5,8),(101,...),( ),(),(501,...)
+ * 用途：频段锁定矩阵的候选池必须取「模组支持全集」，而不是 AT+GTACT?
+ * 回显的「当前已锁频段」—— 否则一旦锁了子集，矩阵就只剩这几个频段，
+ * 用户无法勾选子集之外的频段来扩大范围。 */
+function parseGtactTest(text) {
+	var out = { umts: [], lte: [], nr: [], all: [] };
+	if (typeof text !== 'string') return out;
+	var m = text.match(/\+GTACT:\s*([^\r\n]*)/);
+	if (!m) return out;
+	var groups = m[1].match(/\(([^)]*)\)/g) || [];
+	if (groups.length < 9) return out;
+	function inner(idx) {
+		return groups[idx].slice(1, -1).split(',').map(function(s) { return s.trim(); }).filter(function(s) {
+			return /^\d+$/.test(s);
+		}).map(Number);
+	}
+	out.umts = inner(4);
+	out.lte = inner(5);
+	out.nr = inner(8);
+	var seen = {};
+	out.umts.concat(out.lte, out.nr).forEach(function(v) {
+		if (!seen[v]) { seen[v] = true; out.all.push(v); }
+	});
+	return out;
+}
+
+/* 由当前已锁频段生成勾选表（默认勾选 = 当前生效配置，防止用户只想加一个频段
+ * 却因默认全不勾而把锁定范围误缩成单个频段）。 */
+function gtactBandsSelection(bands) {
+	var out = {};
+	(bands || []).forEach(function(b) { out[b] = true; });
+	return out;
+}
+
+/* 由勾选的频段编码生成 AT+GTACT 参数串与说明。
+ *
+ * 旧实现固定下发 `20,6,3,<codes>`：按手册 Note 5「锁 LTE 频段不影响 NR 频段配置」，
+ * 只勾 4G 频段时 NR 依然全频段开放，用户以为限定了 4G 却仍会驻留 5G。
+ * mode = 'auto'（默认）：按勾选频段的制式构成推导 <rat>（如纯 LTE → 2、纯 NR → 14、
+ *   NR+LTE → 17），PreferredAct 位用空位占位（rat=20 三模全有时给 6,3，属 RAT 组合表合法行）。
+ * mode = 'keep'：保持当前 RAT 模式（由 curRat/curPref 传入，未传时回退 20）与偏好顺序，
+ * 仅更新勾选频段所属制式的频段列表（手册 Note 5：未涉及制式的频段配置不变）。
+ */
+function buildGtactBandArgs(codes, mode, curRat, curPref) {
+	var uniq = {}, list = [];
+	(codes || []).forEach(function(c) {
+		var n = parseInt(c, 10);
+		if (isFinite(n) && n >= 0 && !uniq[n]) { uniq[n] = true; list.push(n); }
+	});
+	if (!list.length) return { ok: false, error: '请至少勾选一个目标频段' };
+	list.sort(function(a, b) { return a - b; });
+
+	var has = { nr: false, lte: false, umts: false };
+	for (var i = 0; i < list.length; i++) {
+		var kind = gtactBandKind(list[i]);
+		if (kind === 'other') {
+			return { ok: false, error: '存在无法按手册编码识别的频段值 ' + list[i] + '，请取消后重试' };
+		}
+		if (kind !== 'auto') has[kind] = true;
+	}
+
+	var rat, pa;
+	if (mode === 'keep') {
+		var cr = parseInt(curRat, 10);
+		rat = (GTACT_MODE[cr] && cr !== 10) ? cr : 20;
+		if (curPref && curPref.length) {
+			pa = curPref.map(String).join(',');
+		} else {
+			pa = '';
+		}
+	} else if (has.nr && has.lte && has.umts) { rat = 20; pa = '6,3'; }
+	else if (has.nr && has.lte) { rat = 17; pa = ''; }
+	else if (has.nr && has.umts) { rat = 16; pa = ''; }
+	else if (has.lte && has.umts) { rat = 4; pa = ''; }
+	else if (has.nr) { rat = 14; pa = ''; }
+	else if (has.lte) { rat = 2; pa = ''; }
+	else if (has.umts) { rat = 1; pa = ''; }
+	else { rat = 20; pa = ''; }
+
+	var args = (pa ? (rat + ',' + pa + ',') : (rat + ',,,')) + list.join(',');
+	var label = (GTACT_MODE[rat] && GTACT_MODE[rat].label) || ('rat=' + rat);
+	var desc = '制式 ' + label + '（rat=' + rat + '），限定 ' + list.length + ' 个频段';
+	if (mode === 'keep') {
+		desc += '。保持当前 RAT 模式与优先顺序；手册 Note 5：只改勾选频段所属制式的频段表，未勾选制式的既有频段限制不变。如需同时清除所有旧频段限制，先用「恢复默认（全频段）」';
+	}
+	return { ok: true, args: args, rat: rat, desc: desc };
+}
+
+/* 锁小区参数契约：V2.10 手册未收录 EMMCHLCK，以实机 AT+EMMCHLCK=? 只读实测为准：
+ *   +EMMCHLCK: (0-1),(0,2,7),(0,1),(0-46589),(0-511)
+ * 完整锁定为 5 个位置参数 `1,<p2>,<p3>,<arfcn>,<pci>`，解除为 `0`。
+ * 旧前端硬编码 `1,11,0,<arfcn>,<pci>,3`（6 参数、11 不在枚举内）会被模组拒绝。 */
+var EMMCHLCK_P2_NAMES = { 0: 'GSM (2G)', 2: 'UMTS (3G)', 7: 'LTE (4G)' };
+/* EMMCHLCK 第 2 位 p2 对应 3GPP <Act> 制式（手册 §11.1.11 后 Defined Values：0 GSM、2 UTRAN、7 E-UTRAN），
+ * 实机 =? 枚举仅 (0,2,7) 且频点上限 46589、PCI 上限 511，说明面向 GSM/UMTS/LTE，不支持直接锁 NR 小区。
+ * GTCCINFO 的 <rat> 编码（手册 §11.1.15：2=WCDMA、4=LTE、9=NR-RAN）→ EMMCHLCK p2。 */
+function emmchlockP2ForGtccRat(rat) {
+	var n = Number(rat);
+	if (n === 4) return '7';
+	if (n === 2) return '2';
+	if (n === 0) return '0';
+	return null;
+}
+
+var EMMCHLCK_LIMITS = {
+	p2: [0, 2, 7],
+	p3: [0, 1],
+	arfcnMin: 0,
+	arfcnMax: 46589,
+	pciMin: 0,
+	pciMax: 511
+};
+
+function buildEmmchlockArgs(p2, p3, arfcn, pci) {
+	return ['1', String(p2), String(p3), String(arfcn), String(pci)].join(',');
+}
+
+/* 校验锁小区表单：error 为硬错误（阻断）；warning 为盲锁风险（需弹窗二次确认，不阻断）。
+ * cellsState 可选：含 serving / neighbors 时用于核对小区是否在扫描结果中。 */
+function validateEmmchlockCell(pci, arfcn, p2, p3, cellsState) {
+	var out = { error: null, warning: null };
+	if (!pci) { out.error = '请填写物理小区 PCI'; return out; }
+	if (!arfcn) { out.error = '请填写下行频点 ARFCN'; return out; }
+	if (!/^\d+$/.test(pci)) { out.error = 'PCI 必须为纯数字'; return out; }
+	if (!/^\d+$/.test(arfcn)) { out.error = '频点 ARFCN 必须为纯数字'; return out; }
+	if (EMMCHLCK_LIMITS.p2.indexOf(Number(p2)) < 0) {
+		out.error = '第 2 位参数只能是 0 / 2 / 7（实机 AT+EMMCHLCK=? 实测枚举）';
+		return out;
+	}
+	if (EMMCHLCK_LIMITS.p3.indexOf(Number(p3)) < 0) {
+		out.error = '第 3 位参数只能是 0 / 1（实机 AT+EMMCHLCK=? 实测枚举）';
+		return out;
+	}
+	var pNum = parseInt(pci, 10), aNum = parseInt(arfcn, 10);
+	if (pNum < EMMCHLCK_LIMITS.pciMin || pNum > EMMCHLCK_LIMITS.pciMax) {
+		out.error = 'PCI 超出实机实测范围（0 ~ ' + EMMCHLCK_LIMITS.pciMax +
+			'）。NR 小区 PCI 可达 1007，EMMCHLCK 实测不接受大于 511 的 PCI';
+		return out;
+	}
+	if (aNum < EMMCHLCK_LIMITS.arfcnMin || aNum > EMMCHLCK_LIMITS.arfcnMax) {
+		out.error = '频点超出实机实测范围（0 ~ ' + EMMCHLCK_LIMITS.arfcnMax +
+			'）。NR-ARFCN（如 627264）超出该上限，请改用「频段锁定」限定 NR 频段';
+		return out;
+	}
+	if (cellsState) {
+		var all = (cellsState.neighbors || []).concat(cellsState.serving ? [cellsState.serving] : []);
+		var hit = all.some(function(c) {
+			return String(c.pci) === String(pNum) && String(c.arfcn) === String(aNum);
+		});
+		if (!hit) {
+			out.warning = '盲锁警告：扫描列表中未发现频点 ' + aNum + '、PCI ' + pNum +
+				' 的小区，参数若不属于目标基站将导致无法注册或脱网';
+		}
+	}
+	return out;
+}
+
 function parseEmmchlock(text) {
-	var out = { locked: false, params: [], raw: '' };
+	var out = { locked: false, params: [], raw: '', p2: null, p3: null, arfcn: null, pci: null };
 	if (typeof text !== 'string') return out;
 	var m = text.match(/\+EMMCHLCK:\s*([^\r\n]*)/);
 	if (!m) return out;
 	var body = m[1].trim();
 	out.raw = body;
-	var parts = body.split(',');
-	if (parts.length && parts[0].trim() === '0') { out.locked = false; return out; }
-	out.locked = true;
+	var parts = body.split(',').map(function(x) { return x.trim(); });
+	if (parts.length && parts[0] === '0') { out.locked = false; return out; }
+	out.locked = parts[0] === '1';
 	out.params = parts;
+	/* 实机锁定回读为 6 字段：`1,p2,p3,频点,PCI,状态位`（第 6 位为状态位） */
+	if (parts.length >= 5) {
+		out.p2 = parts[1];
+		out.p3 = parts[2];
+		out.arfcn = parts[3];
+		out.pci = parts[4];
+	}
+	return out;
+}
+
+/* 解析 AT+EPRATL? 回显 `+EPRATL:2,128,4`（手册 §11.1.13：2=UMTS、4=LTE、128=NR）为编码数组 */
+function parseEpratl(text) {
+	var out = [];
+	if (typeof text !== 'string') return out;
+	var m = text.match(/\+EPRATL:\s*([^\r\n]*)/);
+	if (!m) return out;
+	var parts = m[1].trim().split(',');
+	var n = parseInt(parts[0], 10);
+	if (!isFinite(n) || n <= 0) return out;
+	for (var i = 1; i <= n && i < parts.length; i++) {
+		var v = parseInt(parts[i], 10);
+		if (v === 2 || v === 4 || v === 128) out.push(v);
+	}
 	return out;
 }
 
@@ -951,7 +1134,8 @@ return view.extend({
 			api.net(),
 			api.signal()
 	,
-			api.cssReady()
+			api.cssReady(),
+			api.rat()
 		]);
 	},
 
@@ -966,9 +1150,16 @@ return view.extend({
 		var net = (data[2] && data[2].ok && data[2].value) || {};
 		var sig = (data[3] && data[3].ok && data[3].value) || null;
 
+		var initGtact = parseGtact(pickResp(lockPairs, 'AT+GTACT?'));
 		var state = {
-			gtact: parseGtact(pickResp(lockPairs, 'AT+GTACT?')),
+			gtact: initGtact,
+			gtactSupported: parseGtactTest(pickResp(lockPairs, 'AT+GTACT=?')),
+			bandLockMode: 'keep',
+			bandsDirty: false,
 			emm: parseEmmchlock(pickResp(lockPairs, 'AT+EMMCHLCK?')),
+			cellExtra: { p2: '7', p3: '0' },
+			cellExtraTouched: false,
+			ratOrder: (data[5] && data[5].ok && typeof data[5].value === 'string') ? data[5].value : '',
 			cells: parseGtccinfo(pickResp(cellPairs, 'AT+GTCCINFO?')),
 			ca: pickResp(cellPairs, 'AT+GTCAINFO?'),
 			net: net,
@@ -982,7 +1173,7 @@ return view.extend({
 			sortDesc: true,
 			filterRat: '',
 			filterMinRsrp: null,
-			selectedBands: {},
+			selectedBands: gtactBandsSelection(initGtact.bands),
 			cellForm: null,
 			host: null
 		};
@@ -1426,13 +1617,18 @@ function doScan(state, host) {
 	state.scanning = true;
 	renderAll(host, state);
 
-	return Promise.all([api.cell(), api.lock(), api.signal()]).then(function(r) {
+	return Promise.all([api.cell(), api.lock(), api.signal(), api.rat()]).then(function(r) {
 		var cellPairs = (r[0] && r[0].ok && r[0].value) || [];
 		var lockPairs = (r[1] && r[1].ok && r[1].value) || [];
 		var sig = (r[2] && r[2].ok && r[2].value) || null;
+		if (r[3] && r[3].ok && typeof r[3].value === 'string') state.ratOrder = r[3].value;
 		state.cells = parseGtccinfo(pickResp(cellPairs, 'AT+GTCCINFO?'));
 		state.ca = pickResp(cellPairs, 'AT+GTCAINFO?');
 		state.gtact = parseGtact(pickResp(lockPairs, 'AT+GTACT?'));
+		var suppText = pickResp(lockPairs, 'AT+GTACT=?');
+		if (suppText) state.gtactSupported = parseGtactTest(suppText);
+		// 用户未手动改动勾选时，跟随当前生效锁定同步；手动改过后不覆盖用户选择
+		if (!state.bandsDirty) state.selectedBands = gtactBandsSelection(state.gtact.bands);
 		state.emm = parseEmmchlock(pickResp(lockPairs, 'AT+EMMCHLCK?'));
 		applySignal(state, sig);
 
@@ -1471,59 +1667,85 @@ function setAutoScan(state, host, ms) {
  * 区块三：锁频段 (Frequency Band Lock)
  * ---------------------------------------------------------------- */
 function buildBandLock(state, host) {
-	/* 这里的编码来自 `AT+GTACT?`，语义是**当前已配置的频段锁定**
-	 * （实机回显形如 `20,6,3,1,2,4,…,101,102,…`），不是「模组支持的全部频段」。
-	 * 后者要靠测试形式 `AT+GTACT=?`（手册 §11.1.14：依次给出
-	 * supported <Rat>s / <PreferredAct1>s / <PreferredAct2>s / <gsm_band>s /
-	 * <umts_band>s / <lte_band>s / <cdma_band>s / <evdo_band>s / <nr_band>s），
-	 * 已加入 AT 控制台快捷入口。parseGtact 已修正为跳过前两个
-	 * PreferredAct 位，不再把它们当成频段渲染出幽灵芯片。
-	 *
-	 * 回显中的 1..10 是 <umts_band>（CHANGELOG r17 实机回显），必须单独分组
-	 * 并走罗马数字表，见 gtactBandKind。 */
+	/* 矩阵候选优先取 `AT+GTACT=?` 的模组支持频段全集（解析在 parseGtactTest），
+	 * 并并入 `AT+GTACT?` 回显的当前已锁频段，避免「锁了子集后矩阵只剩子集、
+	 * 无法勾选子集外频段扩选」的死锁。回显中的 1..10 是 <umts_band>（见 gtactBandKind）。 */
 	var lockedCodes = state.gtact.bands || [];
-	var groups = { lte: [], nr: [], umts: [], other: [] };
+	var lockedSet = gtactBandsSelection(lockedCodes);
+	var groups = { lte: [], nr: [], umts: [] };
 	var seen = {};
 
-	lockedCodes.forEach(function(b) {
+	function pushCandidate(b) {
+		b = parseInt(b, 10);
+		if (!isFinite(b) || b === 0 || seen[b]) return; // 0 = 自动选频不放进手动矩阵
+		seen[b] = true;
 		var kind = gtactBandKind(b);
-		if (kind === 'other') { groups.other.push(b); return; }
-		var name = gtactBandLabel(b);
-		if (seen[name]) return;
-		seen[name] = true;
-		groups[kind].push(b);
+		if (kind === 'nr' || kind === 'lte' || kind === 'umts') groups[kind].push(b);
+	}
+	if (state.gtactSupported && state.gtactSupported.all && state.gtactSupported.all.length) {
+		(state.gtactSupported.all || []).forEach(pushCandidate);
+	}
+	lockedCodes.forEach(pushCandidate);
+	Object.keys(groups).forEach(function(k) {
+		groups[k].sort(function(a, b) { return a - b; });
 	});
 
 	function chipRow(list, dotColor) {
 		if (!list.length) return E('div', { 'class': 'fm350-net2-sub' }, '模组未上报此类可用频段。');
 		return E('div', { 'class': 'fm350-chips-flex' }, list.map(function(b) {
 			var on = !!state.selectedBands[b];
+			var isLocked = !!lockedSet[b];
+			var diff = null;
+			if (on && !isLocked) diff = '将新增';
+			else if (!on && isLocked) diff = '将移除';
+			var kids = [
+				E('i', { 'class': 'fm350-dot', 'style': 'background:' + (on ? '#fff' : dotColor) }),
+				gtactBandLabel(b)
+			];
+			if (diff) {
+				kids.push(E('small', {
+					'style': 'margin-left:4px;font-size:10px;opacity:.85;font-weight:600;'
+				}, '(' + diff + ')'));
+			}
 			return E('span', {
 				'class': 'fm350-net2-chip' + (on ? ' on' : ''),
+				'title': '当前生效中：' + (isLocked ? '是' : '否') + '；点击切换勾选，点「应用勾选的频段」后下发',
 				'click': function() {
+					state.bandsDirty = true;
 					if (state.selectedBands[b]) delete state.selectedBands[b];
 					else state.selectedBands[b] = true;
 					renderAll(host, state);
 				}
-			}, [
-				E('i', { 'class': 'fm350-dot', 'style': 'background:' + (on ? '#fff' : dotColor) }),
-				gtactBandLabel(b)
-			]);
+			}, kids);
 		}));
 	}
 
 	var selCount = Object.keys(state.selectedBands).length;
 
+	var modeSelect = E('select', {
+		'class': 'fm350-glass-input',
+		'style': 'max-width:460px;height:auto;padding:7px 10px;font-size:12px;',
+		'title': '保持当前制式：仅改勾选频段的频段表，不改变当前 4G/5G 制式模式；收敛制式：按勾选频段推导 rat',
+		'change': function(ev) { state.bandLockMode = ev.target.value; }
+	}, [
+		E('option', { 'value': 'keep' },
+			'保持当前 RAT 模式（推荐：只改勾选制式的频段，不动当前制式切换）'),
+		E('option', { 'value': 'auto' },
+			'按勾选频段推导并切换 RAT（只勾 4G → 仅 4G，会改变制式模式）')
+	]);
+	modeSelect.value = state.bandLockMode || 'keep';
+
 	var applyBtn = E('button', {
 		'class': 'fm350-btn-glass',
 		'click': function() {
 			var codes = Object.keys(state.selectedBands).map(Number);
-			if (!codes.length) {
-				ui.addNotification(null, E('p', '请至少勾选一个目标频段'), 'warning');
+			var built = buildGtactBandArgs(codes, state.bandLockMode, state.gtact.mode, state.gtact.pref);
+			if (!built.ok) {
+				ui.addNotification(null, E('p', built.error), 'warning');
 				return;
 			}
-			var args = '20,6,3,' + codes.join(',');
-			applyLockBand(state, host, args, '即将下发频段锁定：限定为所勾选的 ' + codes.length + ' 个工作频段');
+			applyLockBand(state, host, built.args,
+				'即将下发 AT+GTACT=' + built.args + '（' + built.desc + '）');
 		}
 	}, '应用勾选的频段');
 
@@ -1532,12 +1754,13 @@ function buildBandLock(state, host) {
 			return E('button', {
 				'type': 'button',
 				'class': 'fm350-net2-chip preset',
-				'title': p.hint,
+				'title': p.hint + '（预设参数：' + p.args + '）',
 				'click': function() {
 					if (p.id === 'auto') {
-						applyLockBand(state, host, p.args, '即将恢复为默认（模组全频自适应）');
+						applyLockBand(state, host, p.args, '即将恢复默认：下发 AT+GTACT=' + p.args + '（三模 + <Band>=0 显式恢复全频段自动选频）');
 					} else {
-						applyLockBand(state, host, p.args, '即将应用「' + p.label + '」预设配置');
+						applyLockBand(state, host, p.args,
+							'即将下发 AT+GTACT=' + p.args + ' 应用「' + p.label + '」预设：' + p.hint);
 					}
 				}
 			}, [ FmIcons.icon('zap', { size: 15 }), E('span', {}, p.label) ]);
@@ -1550,7 +1773,7 @@ function buildBandLock(state, host) {
 			E('span', { 'class': 'fm350-badge lock' }, '当前：' + gtactSummary(state.gtact))
 		]),
 		E('p', { 'class': 'fm350-net2-sub' },
-			'强行约束射频只在指定载波频段驻留。用于避开拥堵基站或锁定专属大带宽频段。'),
+			'强行约束射频只在指定载波频段驻留。矩阵展示模组支持频段全集（AT+GTACT=?），勾选状态默认与当前已锁配置一致，标签旁括号实时预览「将新增 / 将移除」。'),
 		E('div', { 'style': 'margin-bottom:14px;' }, [
 			E('div', { 'style': 'font-size:12px;font-weight:600;margin-bottom:8px;color:var(--fm-text-muted)' }, '常用一键预设:'),
 			presetRow
@@ -1567,13 +1790,23 @@ function buildBandLock(state, host) {
 			E('div', { 'class': 'fm350-band-title' }, [ E('i', { 'class': 'fm350-band-dot', 'style': 'background:#2563eb' }), '4G LTE 频段矩阵' ]),
 			chipRow(groups.lte, '#2563eb')
 		]),
-		E('div', { 'class': 'fm350-action-row' }, [
+		E('div', { 'class': 'fm350-action-row', 'style': 'flex-wrap:wrap;gap:8px;align-items:center;' }, [
+			modeSelect,
 			applyBtn,
 			E('button', {
 				'class': 'fm350-btn-ghost',
-				'click': function() { state.selectedBands = {}; renderAll(host, state); }
-			}, '重置选择'),
-			E('span', { 'class': 'fm350-ctrl-status' }, '已选中 ' + selCount + ' 个频段')
+				'title': '放弃未下发的勾选改动，重新按模组当前已锁频段勾选',
+				'click': function() {
+					state.bandsDirty = false;
+					state.selectedBands = gtactBandsSelection(state.gtact.bands);
+					renderAll(host, state);
+				}
+			}, '按当前已锁勾选'),
+			E('button', {
+				'class': 'fm350-btn-ghost',
+				'click': function() { state.bandsDirty = true; state.selectedBands = {}; renderAll(host, state); }
+			}, '清空勾选'),
+			E('span', { 'class': 'fm350-ctrl-status' }, '已勾选 ' + selCount + ' / 当前已锁 ' + lockedCodes.length + ' 个频段')
 		])
 	]);
 }
@@ -1583,80 +1816,131 @@ function buildBandLock(state, host) {
  * ---------------------------------------------------------------- */
 function buildCellLock(state, host) {
 	var s = state.cells.serving;
+	var derivedP2 = s ? emmchlockP2ForGtccRat(s.rat) : null;
 	if (!state.cellForm) {
 		state.cellForm = { pci: s ? (s.pci || '') : '', arfcn: s ? (s.arfcn || '') : '' };
+	}
+	if (!state.cellExtra) state.cellExtra = { p2: '7', p3: '0' };
+	var ex = state.cellExtra;
+	// 未手动改过 p2 时自动跟随服务小区制式（LTE → 7，UMTS → 2），避免用默认 0 去锁 LTE 而无效
+	if (!state.cellExtraTouched && derivedP2) ex.p2 = derivedP2;
+	// 若当前已有锁定目标且用户未填表单，优先回填已锁参数便于查看/微调
+	if (state.emm.locked && state.emm.pci && !state.cellForm.pci) {
+		state.cellForm.pci = state.emm.pci;
+		state.cellForm.arfcn = state.emm.arfcn || state.cellForm.arfcn;
+	}
+
+	function extraSelect(key, values, tip, labelMap) {
+		var sel = E('select', {
+			'class': 'fm350-glass-input',
+			'title': tip,
+			'change': function(ev) {
+				ex[key] = ev.target.value;
+				state.cellExtraTouched = true;
+			}
+		}, values.map(function(v) {
+			var label = labelMap && labelMap[v] ? (v + ' — ' + labelMap[v]) : String(v);
+			return E('option', { 'value': String(v) }, label);
+		}));
+		sel.value = String(ex[key]);
+		return sel;
 	}
 
 	var pciInput = E('input', {
 		'type': 'text', 'class': 'fm350-glass-input', 'inputmode': 'numeric',
-		'placeholder': 'PCI (如 128)'
+		'placeholder': 'PCI (实测 0~' + EMMCHLCK_LIMITS.pciMax + ')'
 	});
 	var arfcnInput = E('input', {
 		'type': 'text', 'class': 'fm350-glass-input', 'inputmode': 'numeric',
-		'placeholder': '频点 (如 504990)'
+		'placeholder': '频点 (实测 0~' + EMMCHLCK_LIMITS.arfcnMax + ')'
 	});
 	pciInput.value = state.cellForm.pci;
 	arfcnInput.value = state.cellForm.arfcn;
 	pciInput.addEventListener('input', function() { state.cellForm.pci = pciInput.value; });
 	arfcnInput.addEventListener('input', function() { state.cellForm.arfcn = arfcnInput.value; });
 
+	var fillServingBtn = E('button', {
+		'class': 'fm350-btn-ghost',
+		'type': 'button',
+		'click': function() {
+			if (!state.cells.serving) {
+				ui.addNotification(null, E('p', '当前未读取到服务小区信息，请先扫描邻区'), 'warning');
+				return;
+			}
+			var cs = state.cells.serving;
+			var p2 = emmchlockP2ForGtccRat(cs.rat);
+			if (!p2) {
+				ui.addNotification(null, E('p', '当前服务小区不是 GSM/UMTS/LTE（可能是 NR 直驻小区），本锁小区命令不支持 NR PCI/ARFCN，请改用频段锁定'), 'warning');
+				return;
+			}
+			state.cellForm.pci = String(cs.pci || '');
+			state.cellForm.arfcn = String(cs.arfcn || '');
+			ex.p2 = p2;
+			state.cellExtraTouched = true;
+			renderAll(host, state);
+		}
+	}, '填入当前服务小区');
+
 	var unlockBtn = E('button', {
 		'class': 'fm350-btn-ghost',
+		'type': 'button',
 		'click': function() {
-			applyLockCell(state, host, '0', '即将解除物理小区锁定，恢复基站漫游自治');
+			applyLockCell(state, host, '0', '即将解除物理小区锁定（AT+EMMCHLCK=0），恢复基站漫游自治');
 		}
 	}, '解除小区锁定');
+
+	var curBadgeText = state.emm.locked
+		? (state.emm.pci ? ('当前已锁定：' + state.emm.arfcn + ' / PCI ' + state.emm.pci) : '当前已物理锁定')
+		: '当前未锁小区';
 
 	return E('div', { 'class': 'fm350-glass-card' }, [
 		E('div', { 'class': 'fm350-card-header' }, [
 			E('h3', { 'class': 'fm350-net2-title' }, [DYNAMIC_ICONS.target(), '物理小区锁定 (Cell Lock / PCI)']),
-			state.emm.locked ? E('span', { 'class': 'fm350-badge lock' }, [ FmIcons.icon('lock', { size: 13 }), E('span', {}, '当前已物理锁定') ]) : E('span', { 'class': 'fm350-badge muted' }, [ FmIcons.icon('unlock', { size: 13 }), E('span', {}, '当前未锁小区') ])
+			state.emm.locked ? E('span', { 'class': 'fm350-badge lock' }, [ FmIcons.icon('lock', { size: 13 }), E('span', {}, curBadgeText) ]) : E('span', { 'class': 'fm350-badge muted' }, [ FmIcons.icon('unlock', { size: 13 }), E('span', {}, curBadgeText) ])
 		]),
 		E('p', { 'class': 'fm350-net2-sub' },
-			'将模组收发机完全固化于单颗物理小区 (频点 + PCI)。彻底杜绝在多个发射塔之间来回漂移。'),
-		E('div', { 'class': 'fm350-cell-form' }, [
+			'在线直发 AT+EMMCHLCK（不重启射频），后端下发后自动回读核对是否锁上。'
+			+ '第 2 位 p2 为小区制式：7 = LTE(4G)、2 = UMTS(3G)、0 = GSM(2G)；p3 默认 0。'),
+		E('p', { 'class': 'fm350-net2-sub' },
+			'注意：实机 =? 实测频点上限 ' + EMMCHLCK_LIMITS.arfcnMax + '、PCI 上限 ' + EMMCHLCK_LIMITS.pciMax
+			+ '，仅覆盖 GSM/UMTS/LTE 小区；NR-ARFCN 与大于 511 的 PCI 无法通过本命令锁定（请用上方频段锁定限定 5G 频段，或锁 4G 锚点小区）。'),
+		E('p', { 'class': 'fm350-net2-sub', 'style': 'font-family:monospace;font-size:12px;' },
+			'当前模组回显：' + (state.emm.raw ? '+EMMCHLCK: ' + state.emm.raw : '未读到（模组离线或查询失败）')),
+		E('div', { 'class': 'fm350-cell-form', 'style': 'flex-wrap:wrap;' }, [
 			E('label', { 'class': 'fm350-field' }, [
-				E('span', { 'class': 'fm350-field-label' }, '物理小区标识 PCI'),
+				E('span', { 'class': 'fm350-field-label' }, '物理小区标识 PCI (0~' + EMMCHLCK_LIMITS.pciMax + ')'),
 				pciInput
 			]),
 			E('label', { 'class': 'fm350-field' }, [
-				E('span', { 'class': 'fm350-field-label' }, '下行频点 ARFCN'),
+				E('span', { 'class': 'fm350-field-label' }, '下行频点 ARFCN (0~' + EMMCHLCK_LIMITS.arfcnMax + ')'),
 				arfcnInput
+			]),
+			E('label', { 'class': 'fm350-field' }, [
+				E('span', { 'class': 'fm350-field-label' }, '小区制式 p2（按目标小区选）'),
+				extraSelect('p2', EMMCHLCK_LIMITS.p2, 'p2 为 3GPP AcT 制式：0=GSM、2=UMTS、7=LTE（实机 =? 枚举 (0,2,7)，锁 4G 小区必须选 7）', EMMCHLCK_P2_NAMES)
+			]),
+			E('label', { 'class': 'fm350-field' }, [
+				E('span', { 'class': 'fm350-field-label' }, '锁定参数 p3（默认 0）'),
+				extraSelect('p3', EMMCHLCK_LIMITS.p3, '实机 AT+EMMCHLCK=? 第 3 组枚举 (0,1)，默认 0 已在实机验证生效')
 			]),
 			E('button', {
 				'class': 'fm350-btn-glass',
+				'type': 'button',
 				'click': function() {
 					var pci = (pciInput.value || '').trim();
 					var arfcn = (arfcnInput.value || '').trim();
-					var err = validateCell(pci, arfcn, state);
-					if (err) { ui.addNotification(null, E('p', err), 'warning'); return; }
-					var args = '1,11,0,' + arfcn + ',' + pci + ',3';
-					applyLockCell(state, host, args, '即将下发指令：锁定频点 ' + arfcn + '、PCI ' + pci);
+					var v = validateEmmchlockCell(pci, arfcn, ex.p2, ex.p3, state.cells);
+					if (v.error) { ui.addNotification(null, E('p', v.error), 'warning'); return; }
+					var args = buildEmmchlockArgs(ex.p2, ex.p3, arfcn, pci);
+					var desc = '即将下发 AT+EMMCHLCK=' + args + '（锁定 ' + (EMMCHLCK_P2_NAMES[Number(ex.p2)] || ex.p2) + ' 频点 ' + arfcn + '、PCI ' + pci + '）';
+					if (v.warning) desc += '。警告：' + v.warning;
+					applyLockCell(state, host, args, desc);
 				}
-			}, '锁定此参数'),
+			}, '锁定此小区'),
+			fillServingBtn,
 			unlockBtn
 		])
 	]);
-}
-
-function validateCell(pci, arfcn, state) {
-	if (!pci) return '请填写物理小区 PCI';
-	if (!arfcn) return '请填写下行频点';
-	if (!/^\d+$/.test(pci)) return 'PCI 必须为纯数字';
-	if (!/^\d+$/.test(arfcn)) return '频点必须为纯数字';
-	var pNum = parseInt(pci, 10);
-	if (pNum < 0 || pNum > 1007) return 'PCI 越界 (取值范围 0 ~ 1007)';
-	var aNum = parseInt(arfcn, 10);
-	if (aNum <= 0) return '频点必须为正整数';
-
-	var all = (state.cells.neighbors || []).concat(state.cells.serving ? [state.cells.serving] : []);
-	var hit = all.filter(function(c) {
-		return String(c.pci) === String(pNum) && String(c.arfcn) === String(aNum);
-	});
-	if (!hit.length) {
-		return '注意：扫描列表中未发现此 PCI 与频点的小区，盲锁可能导致脱网，请确认无误后重试。';
-	}
-	return null;
 }
 
 /* ----------------------------------------------------------------
@@ -1682,7 +1966,7 @@ function buildRat(state, host) {
 		return E('button', {
 				'type': 'button',
 				'class': 'fm350-net2-chip' + (isCur ? ' on' : ''),
-				'title': info.desc + '（对应 AT+GTACT 制式切换，走 lock_band 下发）',
+				'title': info.desc + '（AT+GTACT 在线切换，后端回读核对）',
 				'aria-pressed': isCur ? 'true' : 'false',
 				'click': function() {
 					if (isCur) return;
@@ -1694,16 +1978,39 @@ function buildRat(state, host) {
 			]);
 	});
 
+	/* +EPRATL 优先顺序（手册 §11.1.13：2=UMTS、4=LTE、128=NR，编码与 GTACT 不同） */
+	var epr = parseEpratl(state.ratOrder);
+	var eprName = { 128: '5G NR', 4: '4G LTE', 2: '3G UMTS' };
+	var eprText = epr.length ? epr.map(function(c) { return eprName[c] || String(c); }).join(' > ') : (state.ratOrder ? '模组自动（未设优先列表）' : '读取中…');
+	var orderPresets = [
+		{ label: '5G > 4G > 3G', order: '128,4,2' },
+		{ label: '4G > 5G > 3G', order: '4,128,2' },
+		{ label: '4G > 3G（无 5G 优先）', order: '4,2' },
+		{ label: '清除优先级（自动）', order: '0' }
+	];
+	var orderBtns = orderPresets.map(function(o) {
+		return E('button', {
+			'type': 'button',
+			'class': 'fm350-net2-chip preset',
+			'title': '下发 AT+EPRATL 优先顺序（编码 ' + o.order + '），不重启射频、不切换当前 GTACT 模式',
+			'click': function() { applyRatOrder(state, host, o.order, o.label); }
+		}, o.label);
+	});
+
 	return E('div', { 'class': 'fm350-glass-card' }, [
 		E('div', { 'class': 'fm350-card-header' }, [
 			E('h3', { 'class': 'fm350-net2-title' }, [DYNAMIC_ICONS.gear(), '蜂窝制式首选项 (RAT Mode)']),
 			E('span', { 'class': 'fm350-badge ok' }, gtactSummary(state.gtact))
 		]),
 		E('p', { 'class': 'fm350-net2-sub' },
-			'指定模组与基站交互的协议世代。设定将写入模组 NVRAM 实时生效。'
-			+ '注：手册 Note 6 说明设置「自动（10）」后查询会回显为 20，'
-			+ '因此两者在回读时无法区分，当前状态以模组回显为准。'),
-		E('div', { 'class': 'fm350-chips-flex' }, modeBtns)
+			'通过 AT+GTACT 在线直发切换允许驻留的制式组合（手册 Effect Immediately=Yes，无需 CFUN 下电重启），'
+			+ '后端下发后立即回读核对。切换制式后模组重新选网通常需 5~20 秒。'),
+		E('div', { 'class': 'fm350-chips-flex' }, modeBtns),
+		E('div', { 'style': 'margin-top:16px;border-top:1px solid rgba(0,0,0,.06);padding-top:12px;' }, [
+			E('div', { 'style': 'font-size:12px;font-weight:600;margin-bottom:6px;color:var(--fm-text-muted)' },
+				'制式优先顺序（+EPRATL）：' + eprText),
+			E('div', { 'class': 'fm350-chips-flex' }, orderBtns)
+		])
 	]);
 }
 
@@ -1712,14 +2019,22 @@ function buildRat(state, host) {
  * ================================================================ */
 
 function applyOp(state, host, dangerText, runFn, okMsg) {
-	return confirmDanger('网络重置安全确认',
-		dangerText + '。执行过程中模组将重启射频协议栈，蜂窝连接会短暂中断 15~40 秒并自动重连，确认继续？',
+	return confirmDanger('射频配置安全确认',
+		dangerText + '。指令在线下发并由后端回读核对（不会下电重启模组）；若涉及制式或小区驻留变化，重新选网期间蜂窝连接可能短暂中断约 5~20 秒，确认继续？',
 		'立即执行').then(function(yes) {
 		if (!yes) return null;
-		ui.addNotification(null, E('p', '指令已发送至底层 AT 通道，正在重协商射频…'), 'info');
+		ui.addNotification(null, E('p', '指令正在在线下发并回读校验，请稍候…'), 'info');
 		return runFn().then(function(res) {
 			api.notify(res, okMsg);
-			return doScan(state, host);
+			if (!res || !res.ok) return null;
+			// 重选网期间紧跟查询容易拿到过渡态；分 6s / 20s 两次补扫（含页面存活与在途检查）
+			state.bandsDirty = false;
+			[6000, 20000].forEach(function(delay) {
+				setTimeout(function() {
+					if (state.host && document.body.contains(state.host) && !state.scanning) doScan(state, host);
+				}, delay);
+			});
+			return null;
 		});
 	});
 }
@@ -1727,25 +2042,51 @@ function applyOp(state, host, dangerText, runFn, okMsg) {
 function applyLockBand(state, host, args, desc) {
 	return applyOp(state, host, desc, function() {
 		return api.lockBand(args);
-	}, '频段锁定规则已成功下发');
+	}, '频段/制式规则已下发并经模组回读确认');
 }
 
 function applyLockCell(state, host, args, desc) {
 	return applyOp(state, host, desc, function() {
 		return api.lockCell(args);
-	}, '物理小区锁定指令已下发');
+	}, '小区锁定配置已下发并经模组回读确认');
 }
 
-/** 制式码 1/2/4/10/14/16/17/20 属于 AT+GTACT（后端走 lock/band）；
- * 不可误改为 api.rat（/api/rat 是 +EPRATL 顺序表接口，编码不同）。 */
+/** 制式码 1/2/4/10/14/16/17/20 属于 AT+GTACT（后端走 lock/band 在线原子下发）；
+ * 三模显式带 6,3（NR>LTE>UMTS 合法组合），避免裸发 20 后优先位为空。 */
 function applyRat(state, host, mode, desc) {
+	var args = (String(mode) === '20') ? '20,6,3' : String(mode);
 	return applyOp(state, host, desc, function() {
-		return api.lockBand(String(mode));
-	}, '网络制式已下发');
+		return api.lockBand(args);
+	}, '网络制式已切换并确认生效');
+}
+
+/** 制式优先顺序（+EPRATL，编码 2/4/128，与 GTACT 编码不同） */
+function applyRatOrder(state, host, order, label) {
+	ui.addNotification(null, E('p', '正在下发 +EPRATL 优先顺序：' + label + '…'), 'info');
+	return api.rat(order).then(function(res) {
+		api.notify(res, '制式优先顺序（EPRATL）已更新：' + label);
+		if (res && res.ok) {
+			return doScan(state, host);
+		}
+		return null;
+	});
 }
 
 function quickLockPci(state, host, cell) {
-	var desc = '即将锁定至基站频点 ' + cell.arfcn + '、PCI ' + cell.pci + ' (当前强度 ' + fmtNum(cell.rsrp, 0, 'dBm') + ')';
-	var args = '1,11,0,' + cell.arfcn + ',' + cell.pci + ',3';
+	var p2 = emmchlockP2ForGtccRat(cell.rat);
+	if (!p2) {
+		ui.addNotification(null, E('p', '该小区不是 GSM/UMTS/LTE 制式（NR 小区超出 EMMCHLCK 频点/PCI 范围与 p2 枚举），请改用上方「工作频段锁定」限定 NR 频段。'), 'warning');
+		return Promise.resolve();
+	}
+	var ex = state.cellExtra || { p3: '0' };
+	var p3 = ex.p3 || '0';
+	var v = validateEmmchlockCell(cell.pci, cell.arfcn, p2, p3, null);
+	if (v.error) {
+		ui.addNotification(null, E('p', '该邻区无法用小区锁定下发：' + v.error), 'warning');
+		return Promise.resolve();
+	}
+	var args = buildEmmchlockArgs(p2, p3, cell.arfcn, cell.pci);
+	var desc = '即将下发 AT+EMMCHLCK=' + args + ' 锁定 ' + (EMMCHLCK_P2_NAMES[Number(p2)] || p2) +
+		' 小区（频点 ' + cell.arfcn + '、PCI ' + cell.pci + '，强度 ' + fmtNum(cell.rsrp, 0, 'dBm') + '）';
 	return applyLockCell(state, host, args, desc);
 }

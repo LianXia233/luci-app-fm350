@@ -41,8 +41,8 @@ fm350d —— FM350 模组后端守护与命令行工具
   fm350d ports [--no-probe]           枚举候选 AT 端口与占用状态
   fm350d cell                         邻区与载波聚合信息
   fm350d lock                         当前锁定状态（频段/小区）
-  fm350d lock-band <参数...>          锁频段，如 14 / 2 / 20 / 20,6,3,5078
-  fm350d lock-cell <参数...>          锁小区，如 1,11,0,627264,280,3 / 0 取消
+  fm350d lock-band <参数...>          锁频段，如 14 / 2 / 20 / 20,6,3,5078（逗号或空格分隔均可）
+  fm350d lock-cell <参数...>          锁小区，如 1,7,0,1800,294（p2=7 LTE）/ 0 取消
   fm350d dial                         拨号并配置网络接口
   fm350d hangup                       断开并拆除接口
   fm350d at <命令>                    透传 AT 指令（IMEI 写入类被拦截）
@@ -263,14 +263,14 @@ pub fn run() {
         }),
 
         "lock-band" => {
-            let args: Vec<String> = rest.to_vec();
+            let args = csv_flatten(rest);
             let payload = serde_json::json!({ "args": args });
             run_cli(&cfg, "POST", "/api/lock/band", Some(&payload), |a, c| {
                 ok_or_err(modem::lock_band(a, c, &args))
             })
         }
         "lock-cell" => {
-            let args: Vec<String> = rest.to_vec();
+            let args = csv_flatten(rest);
             let payload = serde_json::json!({ "args": args });
             run_cli(&cfg, "POST", "/api/lock/cell", Some(&payload), |a, c| {
                 ok_or_err(modem::lock_cell(a, c, &args))
@@ -526,9 +526,40 @@ fn imei_command(cfg: &Config, rest: &[String]) {
     }
 }
 
+/// 拍平位置参数：兼容 `fm350d lock-band 20,6,3,5078`（整串逗号）与
+/// `fm350d lock-band 20 6 3 5078`（空格分隔多个 argv）两种调用方式。
+/// 旧实现直接 `rest.to_vec()`，单串逗号会被当成第 1 个参数整体解析而必失败。
+/// 保留空段以支持手册 `20,,,5078` 的 PreferredAct 空位占位写法。
+fn csv_flatten(rest: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in rest {
+        for part in item.split(',') {
+            out.push(part.to_string());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csv_flatten_supports_comma_and_space_forms() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            csv_flatten(&s(&["20,6,3,5078"])),
+            s(&["20", "6", "3", "5078"])
+        );
+        assert_eq!(
+            csv_flatten(&s(&["20", "6", "3", "5078"])),
+            s(&["20", "6", "3", "5078"])
+        );
+        // GTACT 空位占位必须保留空段
+        assert_eq!(csv_flatten(&s(&["20,,,5041"])), s(&["20", "", "", "5041"]));
+        assert_eq!(csv_flatten(&s(&["0"])), s(&["0"]));
+        assert!(csv_flatten(&[]).is_empty());
+    }
 
     /// 帮助文本必须列出全部子命令 —— 这是用户排障时唯一能看到的入口文档。
     #[test]

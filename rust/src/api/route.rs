@@ -305,16 +305,15 @@ pub fn dispatch(
                 return err(&e);
             }
             if *method == Method::Post {
-                let order: Vec<String> = payload
-                    .get("order")
-                    .and_then(|v| v.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|x| x.as_str().map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                at_err(crate::modem::set_rat_order(at, cfg, &order))
+                // 兼容三种形态：JSON 数组 ["4","2"]、payload 字符串 "4,2"（ucode 传字符串）、
+                // query 字符串。注意 is_write_path("/api/rat") 恒为写，经本地 JSON-RPC 时
+                // 连读操作也会被映射成 POST，因此空 order 必须回落为读取而不是报错。
+                let order = arg_list(payload, q, "order");
+                if order.iter().all(|s| s.trim().is_empty()) {
+                    at_err(crate::modem::rat_order(at, cfg))
+                } else {
+                    at_err(crate::modem::set_rat_order(at, cfg, &order))
+                }
             } else {
                 at_err(crate::modem::rat_order(at, cfg))
             }
@@ -870,6 +869,12 @@ fn arg_list(payload: &Json, q: &HashMap<String, String>, key: &str) -> Vec<Strin
                 .collect()
         })
         .or_else(|| {
+            payload
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(|s| s.split(',').map(str::to_string).collect())
+        })
+        .or_else(|| {
             q.get(key)
                 .map(|s| s.split(',').map(str::to_string).collect())
         })
@@ -1022,6 +1027,15 @@ mod tests {
         let mut q = HashMap::new();
         q.insert("args".to_string(), "20,6,3".to_string());
         assert_eq!(arg_list(&Json::Null, &q, "args"), vec!["20", "6", "3"]);
+    }
+
+    #[test]
+    fn arg_list_accepts_payload_string_for_rpc_bridge() {
+        let p = serde_json::json!({ "order": "4,128" });
+        let q = HashMap::new();
+        assert_eq!(arg_list(&p, &q, "order"), vec!["4", "128"]);
+        let p2 = serde_json::json!({ "order": ["4", "2"] });
+        assert_eq!(arg_list(&p2, &q, "order"), vec!["4", "2"]);
     }
 
     /// `/api/time` 必须秒回内存快照，且默认服务器列表与 NTP 开关正确暴露。

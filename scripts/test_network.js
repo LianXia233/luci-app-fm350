@@ -21,7 +21,7 @@ var SRC = fs.readFileSync(
 // 从 network.js 抽取纯函数区段（fmtNum .. parseGtact），eval 后逐项断言。
 // 锚点刻意避开样式与 UI 代码：解析层全部在这两个标记之间。
 var start = SRC.indexOf('function fmtNum');
-var end = SRC.indexOf('function parseEmmchlock');
+var end = SRC.indexOf('function pickResp');
 if (start < 0 || end < 0 || end < start) {
   console.error('抽取锚点失效，network.js 结构已变化');
   process.exit(2);
@@ -34,7 +34,11 @@ var ns = (0, eval)('(function(){ ' + SRC_SNIPPET + '\n return { ' +
   'arfcnToBandLabel: arfcnToBandLabel, gtccinfoLayout: gtccinfoLayout, ' +
   'parseGtccinfo: parseGtccinfo, parseGtact: parseGtact, gtactBandKind: gtactBandKind, ' +
   'gtactBandLabel: gtactBandLabel, UMTS_BAND_NAME: UMTS_BAND_NAME, ' +
-  'GTACT_MODE: GTACT_MODE, PREF_ACT_NAME: PREF_ACT_NAME, BAND_PRESETS: BAND_PRESETS }; })()');
+  'GTACT_MODE: GTACT_MODE, PREF_ACT_NAME: PREF_ACT_NAME, BAND_PRESETS: BAND_PRESETS, ' +
+  'parseGtactTest: parseGtactTest, gtactBandsSelection: gtactBandsSelection, ' +
+  'buildGtactBandArgs: buildGtactBandArgs, EMMCHLCK_LIMITS: EMMCHLCK_LIMITS, ' +
+  'buildEmmchlockArgs: buildEmmchlockArgs, validateEmmchlockCell: validateEmmchlockCell, ' +
+  'parseEmmchlock: parseEmmchlock, parseEpratl: parseEpratl, emmchlockP2ForGtccRat: emmchlockP2ForGtccRat }; })()');
 for (var k in ns) global[k] = ns[k];
 
 var pass = 0, fail = 0;
@@ -119,6 +123,62 @@ eq('gtactBandLabel 5041', gtactBandLabel(5041), 'n41');
 g = parseGtact('+GTACT: 20,6,3,1,2,4,101,102,5041\nOK');
 eq('GTACT 回显 UMTS/LTE/NR 分类', g.bands.map(gtactBandKind).join(','),
   'umts,umts,umts,lte,lte,nr');
+
+/* ---------------- 2c. GTACT 支持全集 / 勾选推导 / EMMCHLCK 实测契约 ---------------- */
+// 实机只读回显（2026-12-31 实机 AT+GTACT=?）
+var supp = parseGtactTest('+GTACT: (1,2,4,10,14,16,17,20),(2,3,6),(2,3,6),(),(1,2,4,5,8),(101,102,103,104,105,107,108),( ),(),(501,502,503,505,507,508,5078)\nOK');
+eq('GTACT=? UMTS 支持组', supp.umts.join(','), '1,2,4,5,8');
+eq('GTACT=? LTE 支持组', supp.lte.join(','), '101,102,103,104,105,107,108');
+eq('GTACT=? NR 支持组（空组不产出垃圾）', supp.nr.join(','), '501,502,503,505,507,508,5078');
+t('GTACT=? all 去重并含三组', supp.all.indexOf(8) >= 0 && supp.all.indexOf(108) >= 0 && supp.all.indexOf(5078) >= 0);
+eq('GTACT=? 非测试串返回空', parseGtactTest('+GTACT: 20,6,3,5078\nOK').all.length, 0);
+
+eq('默认勾选等于当前已锁', Object.keys(gtactBandsSelection([101, 5078])).sort(function(a,b){return a-b;}).join(','), '101,5078');
+
+var b1 = buildGtactBandArgs([101, 103, 105], 'auto');
+t('纯勾 LTE 自动推导 rat=2 且空位占位', b1.ok && b1.args === '2,,,101,103,105');
+var b2 = buildGtactBandArgs([5078, 5041], 'auto');
+t('纯勾 NR 自动推导 rat=14', b2.ok && b2.args === '14,,,5041,5078');
+var b3 = buildGtactBandArgs([101, 5078], 'auto');
+t('勾 NR+LTE 推导 rat=17', b3.ok && b3.args === '17,,,101,5078');
+var b4 = buildGtactBandArgs([101, 103], 'keep');
+t('keep 模式保持 rat=20 并附 Note 5 提示', b4.ok && b4.args === '20,,,101,103' && b4.desc.indexOf('Note 5') >= 0);
+var b4b = buildGtactBandArgs([101, 103], 'keep', 17, [3, 6]);
+t('keep 模式保持当前 rat=17 与偏好 3,6', b4b.ok && b4b.args === '17,3,6,101,103', b4b.args);
+var b4c = buildGtactBandArgs([101, 103], 'keep', 20, [6, 3]);
+t('keep 模式三模沿用当前偏好 6,3', b4c.ok && b4c.args === '20,6,3,101,103', b4c.args);
+t('恢复全频段预设必须显式带 Band=0（实机实测省略频段不清旧锁）', BAND_PRESETS[0].id === 'auto' && BAND_PRESETS[0].args === '20,6,3,0');
+var b5 = buildGtactBandArgs([101, 5078, 4], 'auto');
+t('三模全含推导 rat=20 + 6,3', b5.ok && b5.args === '20,6,3,4,101,5078');
+t('空勾选返回错误', !buildGtactBandArgs([], 'auto').ok);
+
+eq('EMMCHLCK 实测上限 46589 / 511', EMMCHLCK_LIMITS.arfcnMax + '/' + EMMCHLCK_LIMITS.pciMax, '46589/511');
+eq('EMMCHLCK 5 参数拼接', buildEmmchlockArgs('0', '0', 1800, 280), '1,0,0,1800,280');
+var ec1 = validateEmmchlockCell(280, 1800, '0', '0', { serving: { pci: '280', arfcn: '1800' }, neighbors: [] });
+t('扫描中已存在目标小区 → 无警告', !ec1.error && !ec1.warning);
+var ec2 = validateEmmchlockCell(281, 1800, '0', '0', { serving: { pci: '280', arfcn: '1800' }, neighbors: [] });
+t('扫描中未找到 → 给盲锁 warning 而非 error', !ec2.error && !!ec2.warning);
+t('旧参数 p2=11 拒绝', validateEmmchlockCell(280, 1800, '11', '0', null).error !== null);
+t('NR-ARFCN 627264 超实测上限拒绝', validateEmmchlockCell(280, 627264, '0', '0', null).error !== null);
+t('PCI 512 超实测上限拒绝', validateEmmchlockCell(512, 1800, '0', '0', null).error !== null);
+t('p3=2 超枚举拒绝', validateEmmchlockCell(280, 1800, '0', '2', null).error !== null);
+
+// EMMCHLCK p2 制式映射（实机 =? p2 枚举 0/2/7 = GSM/UMTS/LTE）
+eq('GTCCINFO LTE(rat=4) → EMMCHLCK p2=7', emmchlockP2ForGtccRat(4), '7');
+eq('GTCCINFO UMTS(rat=2) → EMMCHLCK p2=2', emmchlockP2ForGtccRat(2), '2');
+eq('GTCCINFO GSM(rat=0) → EMMCHLCK p2=0', emmchlockP2ForGtccRat(0), '0');
+t('NR(rat=9) 不由 EMMCHLCK 直接锁小区', emmchlockP2ForGtccRat(9) === null);
+
+// 实机锁定回读为 6 字段（末尾状态位），解析出频点与 PCI
+var emLocked = parseEmmchlock('+EMMCHLCK:1,7,0,1800,294,0\nOK');
+t('EMMCHLCK 6 字段回显识别已锁', emLocked.locked === true);
+eq('EMMCHLCK 解析 p2/arfcn/pci', emLocked.p2 + '/' + emLocked.arfcn + '/' + emLocked.pci, '7/1800/294');
+var emFree = parseEmmchlock('+EMMCHLCK: 0\nOK');
+t('EMMCHLCK=0 回显未锁', emFree.locked === false && emFree.pci === null);
+
+// EPRATL 读回解析（2=UMTS, 4=LTE, 128=NR）
+eq('EPRATL 2,128,4 解析', parseEpratl('+EPRATL:2,128,4\nOK').join(','), '128,4');
+eq('EPRATL 0 清除优先解析为空', parseEpratl('+EPRATL:0\nOK').length, 0);
 
 /* ---------------- 3. 阶梯索引边界 ---------------- */
 eq('idx 0 = 低于 base 的下界', idxToLinear(0, -156, 1, 126), -157);

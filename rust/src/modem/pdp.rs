@@ -833,18 +833,24 @@ fn dial_once(at: &AtHandle, cfg: &Config, auto_mode: bool) -> AtResult<PdpState>
         if st.active {
             return Ok(st);
         }
-        // 真失败（非重复激活）：一次有界恢复重试。模组侧偶发的激活失败
-        // （PDN 释放滞后、承载协商竞态）通常去激活再激活一轮即恢复；
-        // 只试一次，连续失败交给守护的退避，不在单次拨号里反复折腾。
-        if !dup {
-            let _ = run_as(at, prio, cfg, &at_cmd::deactivate(cfg.cid));
-            std::thread::sleep(Duration::from_secs(2));
-            let r2 = run_as(at, prio, cfg, &at_cmd::activate(cfg.cid))?;
-            if !crate::at::has_error(&r2) || is_duplicate_activate(&r2) {
-                st = poll_for_address(at, prio, cfg);
-                if st.active {
-                    return Ok(st);
-                }
+        // 一次有界恢复重试。模组侧偶发的激活失败（PDN 释放滞后、承载协商
+        // 竞态）通常去激活再激活一轮即恢复；重复激活（5847 / 5702）却仍取
+        // 不到地址则说明 PDN 半开（CGACT 认为已激活、承载实际未建），仅靠
+        // 上层下一轮再拨只会反复撞 5702（实机日志 01:30:23），同样需要一次
+        // 有界的去激活→释放→重新激活。只试一次，连续失败交给守护退避。
+        if dup {
+            crate::infof!(format_args!(
+                "重复激活（{}）但上下文未激活/无地址，执行一次有界去激活→重拨恢复",
+                r.replace('\n', " ")
+            ));
+        }
+        let _ = run_as(at, prio, cfg, &at_cmd::deactivate(cfg.cid));
+        std::thread::sleep(Duration::from_secs(2));
+        let r2 = run_as(at, prio, cfg, &at_cmd::activate(cfg.cid))?;
+        if !crate::at::has_error(&r2) || is_duplicate_activate(&r2) {
+            st = poll_for_address(at, prio, cfg);
+            if st.active {
+                return Ok(st);
             }
         }
         let mut msg = format!("激活 PDP 失败: {}", r.replace('\n', " "));

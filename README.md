@@ -830,7 +830,7 @@ fm350d hangup              # 挂断蜂窝网络并拆除路由
 
 # 锁网锁频
 fm350d lock-band 14        # 锁定制式与频段
-fm350d lock-cell 1,11,0,627264,280,3   # 锁定基站物理小区 PCI
+fm350d lock-cell 1,7,0,1800,294        # 锁 4G 小区（1,p2,p3,频点,PCI；p2：7=LTE/2=UMTS/0=GSM）
 fm350d lock-cell 0         # 解除物理小区锁定
 fm350d rat NR:LTE:WCDMA    # 制式搜索优先级
 fm350d lock                # 查询当前锁定状态

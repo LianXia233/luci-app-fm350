@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! AT+CGACT?  ── 未激活 ─────────────► modem::dial() → apply_after_dial()
-//!                  └─ 连败达阈值 ───► 清 UCI 会话地址 → ifdown → 300 s 重拨退避
+//!                  ├─ 无服务/未注册 ─► 仅 300 s 重拨退避（不清会话地址、不抖接口）
+//!                  └─ 真实连败达阈值 ─► 清 UCI 会话地址 → ifdown → 300 s 重拨退避
 //!            │
 //!            ├─ 已激活 + 有 v4 ──────► 地址偏差则重新下发 → IPv6 维护 → 补自启
 //!            │
@@ -196,12 +197,25 @@ impl DialWatch {
                 日志，让用户误以为插件异常。真实失败仍用 warn。 */
                 if is_no_service_error(&e) {
                     infof!(format_args!("拨号暂缓（无服务/未注册）：{}", e));
+                    self.note_no_service();
                 } else {
                     warnf!(format_args!("拨号失败: {}", e));
+                    self.note_dial_failure(cfg);
                 }
-                self.note_dial_failure(cfg);
             }
         }
+    }
+
+    /// 无服务 / 未注册属预期状态：直接进入重拨退避，不清除已配置的会话地址。
+    ///
+    /// 旧实现让它与真实激活失败共用 `note_dial_failure`，累计 3 轮后
+    /// `purify_and_backoff()` 会清掉 UCI 里的 IPv4/DNS 并触发接口重建。
+    /// 弱网注册抖动时这会把本来仍可用的会话地址抹掉，并与 `net_guard` /
+    /// 数据面分级自愈互相放大抖动（实机日志 01:17–01:30 连续净化 3 轮）。
+    fn note_no_service(&mut self) {
+        self.dial_fail_rounds = 0;
+        self.no_addr_rounds = 0;
+        self.retry_after = Some(Instant::now() + NO_SERVICE_RETRY_INTERVAL);
     }
 
     /// 连续拨号失败达到 `net_guard_rounds` 后清除持久化会话地址。
@@ -470,5 +484,18 @@ mod tests {
         assert!(retry_waiting(Some(&deadline), now));
         assert!(!retry_waiting(Some(&now), now));
         assert!(!retry_waiting(None, now));
+    }
+
+    /// 无服务只进入退避，不累计故障轮数：这样后续真实失败仍按
+    /// `net_guard_rounds` 独立计数，不会因无服务而提前触发净化。
+    #[test]
+    fn no_service_defers_without_accumulating_failure_rounds() {
+        let mut w = DialWatch::new();
+        w.dial_fail_rounds = 2;
+        w.no_addr_rounds = 1;
+        w.note_no_service();
+        assert_eq!(w.dial_fail_rounds, 0);
+        assert_eq!(w.no_addr_rounds, 0);
+        assert!(retry_waiting(w.retry_after.as_ref(), Instant::now()));
     }
 }

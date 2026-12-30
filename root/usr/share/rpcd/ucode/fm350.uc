@@ -675,7 +675,7 @@ return {
 			'call': function(req) {
 				let args = s(get_arg(req, 'args', ''));
 				if (args == '')
-					return { ok: false, error: '缺少 args，例如 14 / 2 / 20 / 20,6,3,5078' };
+					return { ok: false, error: '缺少 args，例如 14 / 2 / 20 / 20,6,3,5078（恢复全频段用 20,6,3,0）' };
 				return call_and_clear('lock/band', { args: args }, TMO_WRITE, true);
 			}
 		},
@@ -684,7 +684,7 @@ return {
 			'call': function(req) {
 				let args = s(get_arg(req, 'args', ''));
 				if (args == '')
-					return { ok: false, error: '缺少 args，例如 1,11,0,627264,280,3 或 0 取消' };
+					return { ok: false, error: '缺少 args，例如 1,7,0,1800,294（p2：7=LTE/2=UMTS/0=GSM）或 0 取消' };
 				return call_and_clear('lock/cell', { args: args }, TMO_WRITE, true);
 			}
 		},
@@ -692,7 +692,19 @@ return {
 		'rat': {
 			'args': { 'order': '' },
 			'call': function(req) {
-				let order = s(get_arg(req, 'order', ''));
+				/* 前端可能传数组 ['128','4'] 或逗号字符串 '128,4'；旧实现 s() 直接转数组
+				 * 会变成非预期格式。统一拼成逗号分隔字符串交后端处理（后端同时兼容两者）。
+				 * order 为空表示读取当前 +EPRATL 优先顺序。 */
+				let raw = get_arg(req, 'order', '');
+				let order = '';
+				if (type(raw) == 'array') {
+					for (let i = 0; i < length(raw); i++) {
+						if (order != '') order = order + ',';
+						order = order + s(raw[i]);
+					}
+				} else {
+					order = s(raw);
+				}
 				if (order == '')
 					return rpc_cached('rat', {}, null, 'rat', true);
 				return call_and_clear('rat', { order: order }, TMO_WRITE, true);

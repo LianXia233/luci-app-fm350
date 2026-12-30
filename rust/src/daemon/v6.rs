@@ -170,8 +170,13 @@ impl V6Watch {
         if !net::v6_managed(cfg) {
             return;
         }
-        // 判据一：接口侧的 IPv6 状态本身需要干预（缺地址 / static 模式下不一致）
+        // 判据一：模组明确上报了 IPv6 地址，但接口侧缺失/不一致 —— 必须立即干预。
+        // 模组没报 v6 时 `needs_refresh` 在接口无全局 v6 时恒返回 Absent，
+        // 若让它直接触发刷新，下面的 `recovery_due` 静默期就永远不会生效
+        // （实机日志：纯 IPv4 环境下每约 38 秒刷一次 fm350v6，接口反复
+        // down/up 且连带 hotplug 重收敛）。
         let kind = net::needs_refresh(cfg, &st.ipv6, &ns.ipv6);
+        let address_due = !st.ipv6.is_empty() && kind.is_some();
         // 判据二：接口上完全没有全局 v6，且距上次恢复已过静默期
         let recovery_due = ns.ipv6.is_empty()
             && crate::daemon::v6::recovery_due(
@@ -181,15 +186,8 @@ impl V6Watch {
         // 判据三：到达用户配置的定时刷新周期
         let scheduled_due = scheduled_due(cfg, self.last_scheduled.elapsed());
 
-        if kind.is_none() && !recovery_due && !scheduled_due {
+        let Some(reason) = refresh_decision(address_due, recovery_due, scheduled_due) else {
             return;
-        }
-
-        let reason = match kind {
-            Some(_) if !st.ipv6.is_empty() => "接口未持有模组侧 IPv6",
-            Some(_) => "接口无全局 IPv6",
-            None if recovery_due => "未发现有效全局 IPv6",
-            _ => "到达 IPv6 定时刷新周期",
         };
 
         // 模组侧没报地址时只能刷接口（让 RA / DHCPv6 自己去要）；
@@ -249,6 +247,26 @@ pub fn scheduled_due(cfg: &Config, elapsed: Duration) -> bool {
 /// 都没有时会永远静默。
 pub fn recovery_due(last: Option<Duration>, interval: Duration) -> bool {
     last.map(|t| t >= interval).unwrap_or(true)
+}
+
+/// 三项判据合成后的刷新理由（`None` = 本轮不干预）。
+///
+/// 纯函数形式便于锁定「模组未报 v6 时不能被 `needs_refresh` 的 Absent
+/// 短路掉静默期」这一不变量。
+pub fn refresh_decision(
+    address_due: bool,
+    recovery_due: bool,
+    scheduled_due: bool,
+) -> Option<&'static str> {
+    if address_due {
+        Some("接口未持有模组侧 IPv6")
+    } else if recovery_due {
+        Some("未发现有效全局 IPv6")
+    } else if scheduled_due {
+        Some("到达 IPv6 定时刷新周期")
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -330,5 +348,29 @@ mod tests {
         assert!(!maintain_allowed(w.downlink_unbound()));
         w.set_downlink_unbound(false);
         assert!(maintain_allowed(w.downlink_unbound()));
+    }
+
+    /// 模组未报 v6 时，仅到了恢复静默期或定时刷新周期才刷接口；
+    /// 由调用方保证 `address_due` 为 false（即使 needs_refresh 返回 Absent）。
+    #[test]
+    fn refresh_decision_respects_silent_recovery_window() {
+        assert_eq!(refresh_decision(false, false, false), None);
+        assert_eq!(
+            refresh_decision(false, true, false),
+            Some("未发现有效全局 IPv6")
+        );
+        assert_eq!(
+            refresh_decision(false, false, true),
+            Some("到达 IPv6 定时刷新周期")
+        );
+        // 模组明确报了地址却没落到接口上：立即干预
+        assert_eq!(
+            refresh_decision(true, false, false),
+            Some("接口未持有模组侧 IPv6")
+        );
+        assert_eq!(
+            refresh_decision(true, true, true),
+            Some("接口未持有模组侧 IPv6")
+        );
     }
 }
