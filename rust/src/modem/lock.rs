@@ -120,7 +120,26 @@ pub fn lock_band(at: &AtHandle, cfg: &Config, args: &[String]) -> AtResult<Vec<(
     })
 }
 
-/// 解析 `+GTACT:` 回显并核对 `<rat>`（Note 6：10 回读为 20）及指定频段是否全部在列。
+/// 频段编码所属桶：1=UMTS，2=LTE，3=NR，4=未识别扩展编码（0 为自动选频不入桶）。
+fn gtact_band_bucket(n: u32) -> u8 {
+    if (1..=10).contains(&n) {
+        1
+    } else if (101..=171).contains(&n) {
+        2
+    } else if n != 0 && crate::modem::band::nr_band_from_code(&n.to_string()).is_some() {
+        3
+    } else {
+        4
+    }
+}
+
+/// 解析 `+GTACT:` 回显并核对 `<rat>`（Note 6：10 回读为 20）与指定频段的实际生效集合。
+///
+/// 手册 Note 5：频段表按制式分桶，改一个 RAT 的频段不动其它 RAT 的频段表，而
+/// `+GTACT?` 会把各桶拼在同一行返回（`rat=20` 时回读常含全部 UMTS/LTE 编码）。
+/// 因此核对规则是：**只在本次下发涉及的频段桶内要求严格集合相等**（不能多也不能少），
+/// 未涉及的桶不约束。旧版只查「want_bands 是否都在 got 里」，模组根本没收敛也判成功；
+/// 下发 `<Band>=0`（清锁）时 `want_bands` 为空，模组回显展开后的全量列表，只核对 rat。
 fn gtact_readback_matches(resp: &str, want_rat: u32, want_bands: &[u32]) -> bool {
     let body = resp
         .lines()
@@ -141,7 +160,8 @@ fn gtact_readback_matches(resp: &str, want_rat: u32, want_bands: &[u32]) -> bool
     if mode != expected_mode {
         return false;
     }
-    if want_bands.is_empty() {
+    let want_real: Vec<u32> = want_bands.iter().copied().filter(|b| *b != 0).collect();
+    if want_real.is_empty() {
         return true;
     }
     let got_bands: Vec<u32> = parts
@@ -155,7 +175,35 @@ fn gtact_readback_matches(resp: &str, want_rat: u32, want_bands: &[u32]) -> bool
             }
         })
         .collect();
-    want_bands.iter().all(|b| got_bands.contains(b))
+
+    for bucket in [1u8, 2, 3, 4] {
+        let mut want_b: Vec<u32> = want_real
+            .iter()
+            .copied()
+            .filter(|b| gtact_band_bucket(*b) == bucket)
+            .collect();
+        if want_b.is_empty() {
+            continue; // 本次未指定该制式桶，Note 5 允许保持原状
+        }
+        let mut got_b: Vec<u32> = got_bands
+            .iter()
+            .copied()
+            .filter(|b| gtact_band_bucket(*b) == bucket)
+            .collect();
+        want_b.sort_unstable();
+        want_b.dedup();
+        got_b.sort_unstable();
+        got_b.dedup();
+        if bucket == 4 {
+            // 未识别的扩展编码只核对存在性，不约束桶内全集
+            if !want_b.iter().all(|b| got_b.contains(b)) {
+                return false;
+            }
+        } else if want_b != got_b {
+            return false;
+        }
+    }
+    true
 }
 
 /// 手册 §11.1.14 定义的 `<rat>` 合法枚举。
@@ -866,15 +914,34 @@ mod tests {
         assert!(ensure_ok("AT+GTACT=2", "OK2".to_string()).is_err()); // 必须整行等于 OK
     }
 
-    /// GTACT 回读核对：rat 匹配（10→20 Note 6）且指定频段全部出现在第 4 位之后。
+    /// GTACT 回读核对：rat 匹配（10→20 Note 6），且下发涉及的频段桶严格收敛到目标集合。
     #[test]
     fn gtact_readback_verifies_mode_and_bands() {
         let full = "+GTACT: 20,6,3,1,2,101,103,5078\nOK";
-        assert!(gtact_readback_matches(full, 20, &[103]));
-        assert!(gtact_readback_matches(full, 20, &[101, 103, 5078]));
-        assert!(!gtact_readback_matches(full, 20, &[105])); // 期望含 B5 但未生效
+        // LTE 桶指定 [103]，但回读还有 101 → 未真正收敛，判失败（旧版误判成功）
+        assert!(!gtact_readback_matches(full, 20, &[103]));
+        assert!(gtact_readback_matches(full, 20, &[101, 103]));
+        // 只指定 NR 桶 [5078]：NR 桶恰好为 {5078}，UMTS/LTE 桶未指定（Note 5）不约束
+        assert!(gtact_readback_matches(full, 20, &[5078]));
+        // 多指定一个未生效的 LTE B5
+        assert!(!gtact_readback_matches(full, 20, &[105, 101, 103]));
         assert!(!gtact_readback_matches(full, 2, &[])); // rat 不符
-        assert!(gtact_readback_matches("+GTACT:2,,3,101,102\nOK", 2, &[102]));
+                                                        // 实机形态：单模 rat=14 回读只列 NR 桶 `14,6,,501,5078`
+        assert!(gtact_readback_matches(
+            "+GTACT: 14,6,,501,5078\nOK",
+            14,
+            &[501, 5078]
+        ));
+        assert!(!gtact_readback_matches(
+            "+GTACT: 14,6,,501,5041,5078\nOK",
+            14,
+            &[501, 5078]
+        )); // 多出了 n41
+        assert!(gtact_readback_matches(
+            "+GTACT:2,,3,101,102\nOK",
+            2,
+            &[101, 102]
+        ));
         assert!(gtact_readback_matches("+GTACT: 20,6,3,101\nOK", 10, &[])); // Note 6
         assert!(!gtact_readback_matches("OK", 20, &[]));
     }

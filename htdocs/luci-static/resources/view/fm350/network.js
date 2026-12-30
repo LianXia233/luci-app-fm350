@@ -557,41 +557,60 @@ function buildGtactBandArgs(codes, mode, curRat, curPref) {
 	var uniq = {}, list = [];
 	(codes || []).forEach(function(c) {
 		var n = parseInt(c, 10);
-		if (isFinite(n) && n >= 0 && !uniq[n]) { uniq[n] = true; list.push(n); }
+		if (isFinite(n) && n > 0 && !uniq[n]) { uniq[n] = true; list.push(n); }
 	});
-	if (!list.length) return { ok: false, error: '请至少勾选一个目标频段' };
 	list.sort(function(a, b) { return a - b; });
 
-	var has = { nr: false, lte: false, umts: false };
+	var has = { nr: false, lte: false, umts: false }, otherCount = 0;
 	for (var i = 0; i < list.length; i++) {
 		var kind = gtactBandKind(list[i]);
-		if (kind === 'other') {
-			return { ok: false, error: '存在无法按手册编码识别的频段值 ' + list[i] + '，请取消后重试' };
-		}
+		/* 未在手册编码表识别的扩展值不在前端硬拒：固件可能新增频段编码，
+		 * 后端 validate_gtact 同样放行，交由模组 AT+GTACT 自己裁定并回读核对。 */
+		if (kind === 'other') { otherCount++; continue; }
 		if (kind !== 'auto') has[kind] = true;
 	}
 
-	var rat, pa;
+	var rat, pa1 = '', pa2 = '';
 	if (mode === 'keep') {
 		var cr = parseInt(curRat, 10);
 		rat = (GTACT_MODE[cr] && cr !== 10) ? cr : 20;
-		if (curPref && curPref.length) {
-			pa = curPref.map(String).join(',');
-		} else {
-			pa = '';
+		/* 必须固定输出 p1、p2 两个位置槽位（空位写空逗号）。parseGtact 会跳过
+		 * 空位使 curPref 只有 1 个元素（如实机 `14,6,,501,5078` 解析出 [6]），
+		 * 若直接把 [6] join 后拼一个逗号，会得到 `14,6,501,5078` 把 501 顶到
+		 * PreferredAct2 位置而被后端拒绝。 */
+		var rawPrefs = [];
+		if (curPref) {
+			var src = (typeof curPref === 'string') ? curPref.split(',') : curPref;
+			for (var pi = 0; pi < src.length && rawPrefs.length < 2; pi++) {
+				var pv = String(src[pi]).trim();
+				if (/^\d+$/.test(pv) && pv !== '') rawPrefs.push(pv);
+			}
 		}
-	} else if (has.nr && has.lte && has.umts) { rat = 20; pa = '6,3'; }
-	else if (has.nr && has.lte) { rat = 17; pa = ''; }
-	else if (has.nr && has.umts) { rat = 16; pa = ''; }
-	else if (has.lte && has.umts) { rat = 4; pa = ''; }
-	else if (has.nr) { rat = 14; pa = ''; }
-	else if (has.lte) { rat = 2; pa = ''; }
-	else if (has.umts) { rat = 1; pa = ''; }
-	else { rat = 20; pa = ''; }
+		pa1 = rawPrefs[0] || '';
+		pa2 = rawPrefs[1] || '';
+	} else if (has.nr && has.lte && has.umts) { rat = 20; pa1 = '6'; pa2 = '3'; }
+	else if (has.nr && has.lte) { rat = 17; }
+	else if (has.nr && has.umts) { rat = 16; }
+	else if (has.lte && has.umts) { rat = 4; }
+	else if (has.nr) { rat = 14; }
+	else if (has.lte) { rat = 2; }
+	else if (has.umts) { rat = 1; }
+	else { rat = 20; pa1 = '6'; pa2 = '3'; } // 空勾选走清锁：默认三模全清
 
-	var args = (pa ? (rat + ',' + pa + ',') : (rat + ',,,')) + list.join(',');
+	/* 空勾选不再拒绝，而是显式下发 <Band>=0 恢复自动选频（实机：省略频段参数不清旧锁），
+	 * 最终由 applyOp 的二次确认弹窗把关。 */
+	var bandPart = list.length ? list.join(',') : '0';
+	var args = rat + ',' + pa1 + ',' + pa2 + ',' + bandPart;
 	var label = (GTACT_MODE[rat] && GTACT_MODE[rat].label) || ('rat=' + rat);
-	var desc = '制式 ' + label + '（rat=' + rat + '），限定 ' + list.length + ' 个频段';
+	var desc;
+	if (!list.length) {
+		desc = '未勾选频段：下发 <Band>=0 恢复自动选频（制式 ' + label + ' rat=' + rat + '），清除对应频段表的锁定';
+	} else {
+		desc = '制式 ' + label + '（rat=' + rat + '），限定 ' + list.length + ' 个频段';
+	}
+	if (otherCount > 0) {
+		desc += '。含 ' + otherCount + ' 个手册未列出的扩展频段编码，本地不拦截，由模组裁定';
+	}
 	if (mode === 'keep') {
 		desc += '。保持当前 RAT 模式与优先顺序；手册 Note 5：只改勾选频段所属制式的频段表，未勾选制式的既有频段限制不变。如需同时清除所有旧频段限制，先用「恢复默认（全频段）」';
 	}
@@ -1773,7 +1792,7 @@ function buildBandLock(state, host) {
 			E('span', { 'class': 'fm350-badge lock' }, '当前：' + gtactSummary(state.gtact))
 		]),
 		E('p', { 'class': 'fm350-net2-sub' },
-			'强行约束射频只在指定载波频段驻留。矩阵展示模组支持频段全集（AT+GTACT=?），勾选状态默认与当前已锁配置一致，标签旁括号实时预览「将新增 / 将移除」。'),
+			'限定允许驻留的频段白名单（不是锁具体频点/小区，那请用下方「锁小区」）。频段表按制式分桶（手册 Note 5）：只勾 5G 频段只收敛 5G 频段表，4G/3G 桶保持原样；若要彻底只用 5G，请在上方「蜂窝制式首选项」选「仅 5G」。矩阵取模组支持全集（AT+GTACT=?），括号预览「将新增 / 将移除」。全部不勾选后点「应用」= 下发 Band=0 清掉频段锁。'),
 		E('div', { 'style': 'margin-bottom:14px;' }, [
 			E('div', { 'style': 'font-size:12px;font-weight:600;margin-bottom:8px;color:var(--fm-text-muted)' }, '常用一键预设:'),
 			presetRow
@@ -1804,6 +1823,7 @@ function buildBandLock(state, host) {
 			}, '按当前已锁勾选'),
 			E('button', {
 				'class': 'fm350-btn-ghost',
+				'title': '清空勾选后点「应用勾选的频段」即下发 <Band>=0 恢复自动选频（清锁）',
 				'click': function() { state.bandsDirty = true; state.selectedBands = {}; renderAll(host, state); }
 			}, '清空勾选'),
 			E('span', { 'class': 'fm350-ctrl-status' }, '已勾选 ' + selCount + ' / 当前已锁 ' + lockedCodes.length + ' 个频段')

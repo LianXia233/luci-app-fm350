@@ -147,10 +147,22 @@ var b4b = buildGtactBandArgs([101, 103], 'keep', 17, [3, 6]);
 t('keep 模式保持当前 rat=17 与偏好 3,6', b4b.ok && b4b.args === '17,3,6,101,103', b4b.args);
 var b4c = buildGtactBandArgs([101, 103], 'keep', 20, [6, 3]);
 t('keep 模式三模沿用当前偏好 6,3', b4c.ok && b4c.args === '20,6,3,101,103', b4c.args);
+// 实机回读 `+GTACT: 14,6,,501,5078`：p2 为空位被 parseGtact 跳过，curPref 只剩 [6]，
+// keep 模式必须补空位拼成 `14,6,,501,5078`，不能把 501 顶到 PreferredAct2。
+var gReal = parseGtact('+GTACT: 14,6,,501,5078\nOK');
+var b4d = buildGtactBandArgs([501, 5078], 'keep', gReal.mode, gReal.pref);
+t('keep 单偏好空位补逗号不把频段顶进 PreferredAct2', b4d.ok && b4d.args === '14,6,,501,5078', b4d.args);
+var b4e = buildGtactBandArgs([501, 5078], 'keep', 20, ['6']);
+t('keep 字符串偏好单值同样补齐 p2 空位', b4e.ok && b4e.args === '20,6,,501,5078', b4e.args);
 t('恢复全频段预设必须显式带 Band=0（实机实测省略频段不清旧锁）', BAND_PRESETS[0].id === 'auto' && BAND_PRESETS[0].args === '20,6,3,0');
 var b5 = buildGtactBandArgs([101, 5078, 4], 'auto');
 t('三模全含推导 rat=20 + 6,3', b5.ok && b5.args === '20,6,3,4,101,5078');
-t('空勾选返回错误', !buildGtactBandArgs([], 'auto').ok);
+var bEmpty = buildGtactBandArgs([], 'auto');
+t('空勾选不再报错而是下发 Band=0 清锁（二次确认弹窗把关）', bEmpty.ok && bEmpty.args === '20,6,3,0', bEmpty.args);
+var bEmptyKeep = buildGtactBandArgs([], 'keep', 14, [6]);
+t('空勾选 keep 仅对当前制式桶下发 Band=0', bEmptyKeep.ok && bEmptyKeep.args === '14,6,,0', bEmptyKeep.args);
+var bOther = buildGtactBandArgs([5078, 50599], 'auto');
+t('手册未列出的扩展频段编码不再前端硬拒', bOther.ok && bOther.args.indexOf('50599') >= 0 && bOther.desc.indexOf('扩展频段编码') >= 0, bOther.args);
 
 eq('EMMCHLCK 实测上限 46589 / 511', EMMCHLCK_LIMITS.arfcnMax + '/' + EMMCHLCK_LIMITS.pciMax, '46589/511');
 eq('EMMCHLCK 5 参数拼接', buildEmmchlockArgs('0', '0', 1800, 280), '1,0,0,1800,280');
