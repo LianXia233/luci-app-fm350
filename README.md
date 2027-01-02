@@ -91,7 +91,8 @@
 | [架构迁移记录](docs/ARCHITECTURE_MIGRATION.md) / [重构说明](docs/REFACTOR.md) | 后端 Rust 化与前端架构演进的设计背景与迁移细节 |
 | [`f22-atproxy/` 子项目说明](f22-atproxy/README.md) | 模组侧 F22 固件改造的构建边界与安全红线（仅下发 EMBIND，禁下发 CGDCONT / IMEI 指令） |
 | [`f32-atproxy/` 子项目说明](f32-atproxy/README.md) |
-| [F32 force-rndis 发布说明](docs/RELEASE_NOTES_F32_force-rndis.md) | embind11 基线的 MD 强绑定补丁 + Rust atproxy 3.0.1：做什么、怎么做、CVE 过校验机制与经验、刷写与回退 | F32（embind11 线）AP 侧 `atproxy` 3.0.1 的 Rust 源码：契约、与 2.3.0 的行为差异、动态链接固件库的构建方式与 rootfs 注入步骤（红线同 F22） |
+| [F32 force-rndis 发布说明](docs/RELEASE_NOTES_F32_force-rndis.md) |
+| [MTK 签名绕过双 CVE 研究说明](docs/CVE-2023-20696_and_CVE-2025-20730.md) | CVE-2023-20696（旧版 seclib 线性扫描，legacy wrapper）与 CVE-2025-20730（新版 seclib 只认 0x30）的官方记录、字节级构造、与本文固件线的关系、实测矩阵 | embind11 基线的 MD 强绑定补丁 + Rust atproxy 3.0.1：做什么、怎么做、CVE 过校验机制与经验、刷写与回退 | F32（embind11 线）AP 侧 `atproxy` 3.0.1 的 Rust 源码：契约、与 2.3.0 的行为差异、动态链接固件库的构建方式与 rootfs 注入步骤（红线同 F22） |
 | [apk 固定签名公钥](keys/fm350-package-signing.pem) | 公钥 PEM 文件，也可从 Release 下载 `openwrt-sdk-build.pem` 获取 |
 | [维护指南 `AGENTS.md`](AGENTS.md) | 本地门禁命令、Tokio 异步不变量、IMEI 安全约束、Actions Node 24 版本约束 |
 
