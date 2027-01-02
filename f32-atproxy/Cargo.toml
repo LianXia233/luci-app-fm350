@@ -1,0 +1,19 @@
+[package]
+name = "atproxy"
+version = "3.0.0"
+edition = "2021"
+description = "FM350 AP-side M-RNDIS channel ensure-bound daemon over MIPC (Rust rewrite of atproxy 2.3.0)"
+license = "GPL-3.0-only"
+
+# 产物动态链接固件自带的 musl libc.so（1.1.24）与 libmipc_api.so / libmipc_msg.so，
+# 与 2.3.0 的依赖面相同；不引入任何 crates.io 依赖。
+# 静态 musl 的 dlopen 只是 stub（musl src/ldso/dlopen.c），所以不能走运行时加载——
+# aarch64 构建见 build.sh：-crt-static + 固件 rootfs 里的 .so 作为链接输入。
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

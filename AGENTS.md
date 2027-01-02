@@ -15,6 +15,7 @@
   - `rust/`：单 crate `fm350d`（lib + 薄 bin）。模块包括 `at/`（端口探测、独占 worker、优先级队列、AT 解析/URC/守卫）、`api/`（HTTP 路由、预算）、`rpc/`（本地 newline-JSON RPC）、`daemon/`（拨号、IPv6、数据/公网守卫、端口看护、热插拔、SSH 转发）、`modem/`、`net/`（接口、DNS、网关、v6、自愈）、`nettime.rs`、`sms/`、`imei.rs`、`config.rs`、`state_cache.rs`、`async_runtime.rs`、`rt/`、`cli.rs`。
   - `scripts/`：`build-release.sh`（双格式发布构建）、`clean-release-assets.sh`、`test_network.js`（前端解析回归）及若干实机诊断/部署脚本。
   - `f22-atproxy/`：可选的模组侧 F22 固件改造（atproxy/USB ADB/dropbear），**不参与主插件 Makefile 构建**；其红线见该目录 `README.md`（atproxy 只允许下发 EMBIND，不得下发 CGDCONT/APN 或任何 IMEI 命令）。
+  - `f32-atproxy/`：F32（`firmware-29.24.02_F32_embind11` 线）AP 侧 `/usr/bin/atproxy` 的 Rust 重写（atproxy 3.0.0），**不参与主插件 Makefile 构建**，红线同上。它必须动态链接固件自带的 musl `libc.so` 与 `libmipc_api.so`/`libmipc_msg.so`（静态 musl 的 `dlopen` 只是 stub，不能运行时加载）；构建用 `build.sh <rootfs 解包目录>`，固件 `.so` 只作链接输入、绝不入库（`.gitignore` 已排除 `*.so` 与 `f32-atproxy/target/`）。主机单测走 `src/mipc.rs` 的桩实现；非 aarch64 目标不应尝试链接固件库。
   - `docs/`、`keys/`、`.github/workflows/{ci,release}.yml`。
 - **行尾**：`.gitattributes` 强制所有文本文件 LF；CI 会逐文件检查 CR。二进制与 `*.apk/*.ipk` 等已在 `.gitignore` 排除。
 

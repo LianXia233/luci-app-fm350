@@ -90,6 +90,7 @@
 | [F32 原版固件 Release](https://github.com/LianXia233/luci-app-fm350/releases/tag/firmware-29.24.02_F32_official) | 原厂线刷包（`no-OTA_29.24.02_F32.7z`）与 SP Flash Tool、MTK USB 驱动、刷机教程 PPT 附件 |
 | [架构迁移记录](docs/ARCHITECTURE_MIGRATION.md) / [重构说明](docs/REFACTOR.md) | 后端 Rust 化与前端架构演进的设计背景与迁移细节 |
 | [`f22-atproxy/` 子项目说明](f22-atproxy/README.md) | 模组侧 F22 固件改造的构建边界与安全红线（仅下发 EMBIND，禁下发 CGDCONT / IMEI 指令） |
+| [`f32-atproxy/` 子项目说明](f32-atproxy/README.md) | F32（embind11 线）AP 侧 `atproxy` 3.0.0 的 Rust 源码：契约、与 2.3.0 的行为差异、动态链接固件库的构建方式与 rootfs 注入步骤（红线同 F22） |
 | [apk 固定签名公钥](keys/fm350-package-signing.pem) | 公钥 PEM 文件，也可从 Release 下载 `openwrt-sdk-build.pem` 获取 |
 | [维护指南 `AGENTS.md`](AGENTS.md) | 本地门禁命令、Tokio 异步不变量、IMEI 安全约束、Actions Node 24 版本约束 |
 
@@ -517,6 +518,7 @@ luci-app-fm350/
 │   ├── RELEASE_NOTES_F27.md / F32.md        # 修改版固件发布说明
 │   └── RNDIS-Analysis-Report.md             # 固件逆向与 RNDIS 分析
 ├── f22-atproxy/                             # 可选增强：EIF 语义代理（随修改版 rootfs 提供）
+├── f32-atproxy/                             # 可选：F32 embind11 线 atproxy 3.0.0（Rust，随修改版 rootfs 提供）
 ├── keys/fm350-package-signing.pem           # apk 固定签名公钥（私钥只在 CI Secret）
 ├── scripts/
 │   ├── build-release.sh                     # Rust 交叉编译 + 双 SDK 打包 + 缓存
