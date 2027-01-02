@@ -54,7 +54,8 @@ impl Transport for Live<'_> {
     }
 }
 
-/// 干跑：不碰 MIPC。第一条回读答“空表”，之后答“已绑”，用来在主机上走完整条 bind 路径。
+/// 干跑：不碰 MIPC。第一条回读答 F32 的未绑定短响应 `+EMBIND: 0`，之后答“已绑”，
+/// 用来在主机上走完整条 bind 路径。
 struct DryRun {
     queries: Cell<u32>,
     cid: u32,
@@ -67,7 +68,7 @@ impl Transport for DryRun {
             let n = self.queries.get();
             self.queries.set(n + 1);
             if n == 0 {
-                b"\r\nOK\r\n".to_vec()
+                b"\r\n+EMBIND: 0\r\n\r\nOK\r\n".to_vec()
             } else {
                 format!("+EMBIND: 1,\"{}\",{}\r\nOK\r\n", at::L2P, self.cid).into_bytes()
             }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 atproxy 3.0.0（FM350 AP 域，aarch64 musl，动态链接固件自带库）。
+# 构建 atproxy 3.0.1（FM350 AP 域，aarch64 musl，动态链接固件自带库）。
 #
 # 用法：build.sh <固件 rootfs 目录>   # root.squashfs 的 unsquashfs / 7z 解包树
 #

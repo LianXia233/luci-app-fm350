@@ -1,7 +1,7 @@
 //! `/tmp/atproxy.state` —— 与 2.3.0 完全相同的键与顺序，tmp + rename 原子写入。
 //!
 //! ```text
-//! version=3.0.0
+//! version=3.0.1
 //! bound=1
 //! cid=1
 //! last_why=startup
@@ -122,7 +122,7 @@ mod tests {
         };
         assert_eq!(
             render(&r),
-            "version=3.0.0\nbound=1\ncid=1\nlast_why=startup\nlast_action=rebind\nlast_ts=1768000000\nlast_lib_rc=0\nlast_at_res=0\n"
+            "version=3.0.1\nbound=1\ncid=1\nlast_why=startup\nlast_action=rebind\nlast_ts=1768000000\nlast_lib_rc=0\nlast_at_res=0\n"
         );
     }
 
