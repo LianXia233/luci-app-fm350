@@ -1,3 +1,9 @@
+## 1.2.0-r66 (2027-01-02)
+
+- 新增 `docs/CVE-2023-20696_and_CVE-2025-20730.md`：MTK 镜像签名校验绕过的双 CVE 研究说明
+  （官方记录、bypass_mode 两种语义、legacy wrapper 字节级构造、DM 侧适用条件、离线验证矩阵、经验）。
+  纯文档，不改运行时行为。
+
 ## 1.2.0-r65 (2027-01-02)
 
 - 新增 `docs/RELEASE_NOTES_F32_force-rndis.md`：force-rndis 固件线（embind11 基线）的发布说明——做了什么、怎么做的、

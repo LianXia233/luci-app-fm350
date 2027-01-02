@@ -16,7 +16,7 @@
   - `scripts/`：`build-release.sh`（双格式发布构建）、`clean-release-assets.sh`、`test_network.js`（前端解析回归）及若干实机诊断/部署脚本。
   - `f22-atproxy/`：可选的模组侧 F22 固件改造（atproxy/USB ADB/dropbear），**不参与主插件 Makefile 构建**；其红线见该目录 `README.md`（atproxy 只允许下发 EMBIND，不得下发 CGDCONT/APN 或任何 IMEI 命令）。
   - `f32-atproxy/`：F32（`firmware-29.24.02_F32_embind11` 线）AP 侧 `/usr/bin/atproxy` 的 Rust 重写（atproxy 3.0.1），**不参与主插件 Makefile 构建**，红线同上。它必须动态链接固件自带的 musl `libc.so` 与 `libmipc_api.so`/`libmipc_msg.so`（静态 musl 的 `dlopen` 只是 stub，不能运行时加载）；构建用 `build.sh <rootfs 解包目录>`，固件 `.so` 只作链接输入、绝不入库（`.gitignore` 已排除 `*.so` 与 `f32-atproxy/target/`）。主机单测走 `src/mipc.rs` 的桩实现；非 aarch64 目标不应尝试链接固件库。
-  - `docs/`：`RELEASE_NOTES_F27.md`（F27 线）、`RELEASE_NOTES_F32.md`（F32 embind 线说明）、`RELEASE_NOTES_F32_force-rndis.md`（embind11 基线 + MD 强绑定补丁 + Rust atproxy 3.0.1 的发布说明）、`RNDIS-Analysis-Report.md`（RNDIS 逆向）；`keys/`、`.github/workflows/{ci,release}.yml`。
+  - `docs/`：`RELEASE_NOTES_F27.md`（F27 线）、`RELEASE_NOTES_F32.md`（F32 embind 线说明）、`RELEASE_NOTES_F32_force-rndis.md`（embind11 基线 + MD 强绑定补丁 + Rust atproxy 3.0.1 的发布说明）、`CVE-2023-20696_and_CVE-2025-20730.md`（MTK 签名绕过双 CVE 研究说明）、`RNDIS-Analysis-Report.md`（RNDIS 逆向）；`keys/`、`.github/workflows/{ci,release}.yml`。
 - **行尾**：`.gitattributes` 强制所有文本文件 LF；CI 会逐文件检查 CR。二进制与 `*.apk/*.ipk` 等已在 `.gitignore` 排除。
 
 ## 2. 构建、测试与发布
