@@ -83,15 +83,16 @@ pub fn parse_embind_line(line: &str) -> Option<EmbindEntry> {
     }
     let mut it = body.split(',');
     let state = it.next()?.trim().parse::<i32>().ok()?;
-    let l2p = it
-        .next()?
-        .trim()
-        .trim_matches('"')
-        .trim()
-        .to_ascii_uppercase();
-    if l2p.is_empty() {
-        return None;
-    }
+    // L2P 字段必须带引号（`+EMBIND: <state>,"<L2P>",<cid>`）；不带引号的畸形行（如
+    // `+EMBIND: 1,M-RNDIS,1`）会被当成"已绑"而跳过 bind，按文档格式拒绝（codex review P2）。
+    let l2p_field = it.next()?.trim();
+    let l2p = match l2p_field
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+    {
+        Some(inner) if !inner.is_empty() => inner.trim().to_ascii_uppercase(),
+        _ => return None,
+    };
     let cid = it.next()?.trim().parse::<u32>().ok()?;
     Some(EmbindEntry { state, l2p, cid })
 }
@@ -388,7 +389,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_embind_line("  +EMBIND: 0, m-ccmni ,7 "),
+            parse_embind_line("  +EMBIND: 0, \"m-ccmni\" ,7 "),
             Some(EmbindEntry {
                 state: 0,
                 l2p: "M-CCMNI".into(),
@@ -397,6 +398,10 @@ mod tests {
         );
         // 多出的尾字段（rat 等）容忍
         assert!(parse_embind_line("+EMBIND: 1,\"M-RNDIS\",1,2").is_some());
+        // L2P 必须带引号：不带引号 / 引号不成对 / 引号内为空 都算畸形（codex review P2）
+        assert!(parse_embind_line("+EMBIND: 1,M-RNDIS,1").is_none());
+        assert!(parse_embind_line("+EMBIND: 1,\"M-RNDIS,1").is_none());
+        assert!(parse_embind_line("+EMBIND: 1,\"\",1").is_none());
         // 测试命令格式 / 垃圾
         assert!(parse_embind_line("+EMBIND: (0,1),(list of supported <L2P>s),(1-16)").is_none());
         assert!(parse_embind_line("OK").is_none());
@@ -441,6 +446,11 @@ mod tests {
         ));
         assert!(matches!(
             parse_query(&ok("+EMBIND: garbage\r\nOK"), 1),
+            Query::Failed(_)
+        ));
+        // 不带引号 L2P 的行按畸形整包处理，不能被当成"已绑"
+        assert!(matches!(
+            parse_query(&ok("+EMBIND: 1,M-RNDIS,1\r\nOK"), 1),
             Query::Failed(_)
         ));
         // F32 实机短响应：绑定表为空时只回 `+EMBIND: 0`（没有 L2P/cid）——合法的“未绑”

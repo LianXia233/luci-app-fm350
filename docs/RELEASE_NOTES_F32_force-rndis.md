@@ -19,14 +19,14 @@
 
 | 文件 | 内容 | 大小 | SHA256 |
 | --- | --- | --- | --- |
-| `RW-OTA_29.24.02_F32_embind11_force-rndis_rust-atproxy.zip` | **默认包**：MD 补丁（CVE 路径）+ Rust atproxy 3.0.1 | 50,706,602 B | `419204a0ef4ebbba394151d722f9c90f8b88361ff843664debe73f5ea8d0f8ee` |
-| `RW-OTA_29.24.02_F32_embind11_force-rndis-plain_rust-atproxy.zip` | 同上，但 modem.img 为 **仅改摘要**版（`sbc_en = 0` 的机器） | 50,706,527 B | `b76a2eb09c637d20101f1bcd80303572b688cb5282b2c903127f01cbdbdb4bc7` |
+| `RW-OTA_29.24.02_F32_embind11_force-rndis_rust-atproxy.zip` | **默认包**：MD 补丁（CVE 路径）+ Rust atproxy 3.0.1 | 50,706,524 B | `c875ef29c7f2621c8297ecd0e8adea63526e0117dedac84cc8bc6906f0f5b979` |
+| `RW-OTA_29.24.02_F32_embind11_force-rndis-plain_rust-atproxy.zip` | 同上，但 modem.img 为 **仅改摘要**版（`sbc_en = 0` 的机器） | 50,706,449 B | `e8219332b9c9c20c8014e6537991dc353e36597f3b19925c448168557311419d` |
 | `RW-OTA_29.24.02_F32_embind11_force-rndis.zip` | 只替换 modem.img（MD 补丁，CVE 路径），root.squashfs 仍是原 embind11（atproxy 2.3.0） | 50,575,660 B | `f389a777e8cf9b9ebdad75fec8f01429d6deb2b5d3082328cb1296b26b01cbbe` |
 | `RW-OTA_29.24.02_F32_embind11_orig.zip` | **原 embind11 包**（替换前的默认资产，逐字节相同），回退 / 对照用 | 50,699,213 B | `87d880e1ff27d471a690dfb5930aa643341b595987dd1278d881af82e331bf0b` |
 | `modem_stock_legacy.img` | **探针**：md1rom / md1drdi 与原厂逐字节相同，只换签名方式 | 49,811,024 B | `6e97ebe4b94083a176ff0388e59e359174b474e58ec4bfda6db7cd4fd87d9e24` |
 | `modem_force_rndis.img` | MD 补丁，CVE 路径（刷 `md1img` 分区） | 49,811,024 B | `7596da0387dfc490efd0c52e7b9db0bd8d47df48aa2c0f12da44065ff316dc7b` |
 | `modem_force_rndis_plain.img` | MD 补丁，仅改摘要（刷 `md1img` 分区） | 49,809,952 B | `169d0665c035cdc56f89eaab7c99a5cc4ec5c98ede1e1d8fcd5f93b12c63c29e` |
-| `root_rust-atproxy.squashfs` | 含 atproxy 3.0.1 的 rootfs（刷 `rootfs` 分区） | 20,275,200 B | `98157c62afd6f8d3a52815c1c3e7682aa166626ed683bb49d777dcb6d2490a91` |
+| `root_rust-atproxy.squashfs` | 含 atproxy 3.0.1 的 rootfs（刷 `rootfs` 分区） | 20,275,200 B | `31d705691ec06bd1eef751504b7a0cfac72b459456db72c7b97cd86dee5d9906` |
 
 三个整包都是官方 F32 RW-OTA 的 22 个条目（全部分区镜像 + `Scatter.xml` / `Scatter_demo.xml` + `download_agent/`），
 布局、Scatter、DA 原样，与原 embind11 包相比只有表中所列条目不同，其余条目逐字节一致（见 §5）。
@@ -200,7 +200,7 @@ cert2.data = [03 82 03 CA 00]                 BIT STRING 头：长度 0x3CA=970 
 - 动态链接固件自带的 musl 1.1.24 `libc.so`（加载器 `/lib/ld-musl-aarch64.so.1`），链接期依赖 `libmipc_api.so` / `libmipc_msg.so`，不向 rootfs 引入任何新库。
 - `mipc_init` / `mipc_deinit` 是 `libmipc_msg.so` 的裸 C 符号；`mipc_sys_at_sync` 在 `libmipc_api.so` 里是 C++ 修饰名 `_Z16mipc_sys_at_sync19mipc_sim_ps_id_enumP18mipc_sys_at_structPKc`，用 `#[link_name]` 绑定。
 - rustc 侧要去掉 self-contained 的 `libc.a` 搜索路径（否则变成静态 1.2.5 libc + 动态 1.1.24 libc.so 双 libc 混居），库目录要用早期的 `-L native=` 传入，crt 对象按完整路径显式给出。细节见 `f32-atproxy/build.sh`。
-- 产物：ELF EXEC（同 2.3.0），NEEDED `libmipc_api.so / libmipc_msg.so / libgcc_s.so.1 / libc.so`，RUNPATH `/usr/lib`，BIND_NOW，317,072 B，SHA256 `364eb9350985489b37aed092ab84cac0b28902134247713d0c7b4f1695addab2`。
+- 产物：ELF EXEC（同 2.3.0），NEEDED `libmipc_api.so / libmipc_msg.so / libgcc_s.so.1 / libc.so`，RUNPATH `/usr/lib`，BIND_NOW，316,944 B，SHA256 `25a6458b623b1d9dceaf463e3170f81ad47db39e60ba5116460de9ee620203b9`。
 - 核对方法：把产物的未定义动态符号与固件库导出（含 `@GCC_*` 版本）做差集，**强引用必须全部满足**；`gettid`、`__cxa_thread_atexit_impl` 在 musl 1.1.24 里没有，但 std 对二者是弱引用。
 
 ### 4.5 3.0.1 修的是什么
