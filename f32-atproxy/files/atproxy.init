@@ -1,0 +1,31 @@
+#!/bin/sh /etc/rc.common
+# atproxy 3.0.0 —— FM350 AP 域 M-RNDIS 通道“确保绑定”守护（Rust 重写自 2.3.0；embind8 引入 / embind11 实机修复）
+#
+# 由模组 AP 域进程链接 libmipc_api.so + libmipc_msg.so（动态链接固件 libc.so），经 mipc_sys_at_sync()
+# 在 MD 域内部下发 AT+EMBIND=1,"M-RNDIS",1（主机侧发同一条 AT 只翻标志位，不生效）。
+#   开机 20s 首检（等 gadget + PDN 就绪），已绑每 120s 回读保活，未绑按 15→30→60→120s 退避重试；cid 固定 1。
+#   只在回读成功且 cid 未绑时才下发 bind；连续 3 次下发仍未确认才走 解绑 -> 500ms -> 重绑 清 D2RM 脏状态（冷却 600s）。
+#   与 2.3.0 的差别：查询失败不再解绑重绑（会拆掉 MD 域 D2RM 的自动绑定）、空绑定表按“未绑”处理、单调时钟调度。
+# 只管绑定不拨号（红线：不下发 CGDCONT / 不碰 IMEI）。
+# embind11 实机修复（保留）：libmipc_msg 客户端名用 pciot→ttyCMIPC12（CLI 用 fibo_framework_v2→13），
+# mipc_sys_at_sync ps_id=0x10；修复 F32 上 mipc_init 抢 ttyCMIPC0 被 fibocom_modem_at_app 占用 EBUSY。
+# mipc_init 会阻塞轮询 /sys/kernel/ccci/boot 直到 MD 启动完成（libmipc_msg 内部行为）。
+# 排查：atproxy -V / atproxy status / atproxy once / logread -e atproxy
+
+USE_PROCD=1
+NAME=atproxy
+START=99
+STOP=10
+
+start_service() {
+    [ -x /usr/bin/atproxy ] || {
+        echo "atproxy: /usr/bin/atproxy missing, skip"
+        return 1
+    }
+    procd_open_instance
+    procd_set_param command /usr/bin/atproxy
+    procd_set_param respawn 3600 5 0
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}

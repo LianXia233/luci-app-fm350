@@ -1,3 +1,19 @@
+## 1.2.0-r64 (2027-01-02)
+
+- 新增 `f32-atproxy/`：F32（`firmware-29.24.02_F32_embind11` 线）AP 侧 `/usr/bin/atproxy` 2.3.0 的
+  Rust 重写（atproxy 3.0.0），与 `f22-atproxy/` 并列，**不参与主插件 Makefile 构建**，只随修改版
+  rootfs 提供。本条不改插件包行为，仅同步版本常量。
+  - **契约不变**：守护/CLI 客户端名 `pciot` / `fibo_framework_v2`、`mipc_sys_at_sync` ps_id=0x10、
+    `/tmp/atproxy.state` 格式、`+GTEMBIND` URC、`status` / `once` 与退出码、procd 拉起方式。
+  - **红线不变**：只下发 `AT+EMBIND`，不下发 CGDCONT / APN / 任何 IMEI 命令。
+  - **行为修正**：只在 `AT+EMBIND?` 回读成功且 cid 未绑时才下发 bind；查询失败不再解绑→重绑
+    （2.3.0 会把 MD 侧 D2RM 刚建立的自动绑定拆掉）；空绑定表按「未绑」处理；严格解析 `+EMBIND` 行；
+    单调时钟调度；解绑→重绑兜底改为连续 3 次未确认才触发并带 600 s 冷却。
+  - **链接方式**：静态 musl 的 `dlopen` 只是 stub，产物改为动态链接固件自带 musl `libc.so` 并链接期
+    依赖 `libmipc_api.so` / `libmipc_msg.so`（与 2.3.0 依赖面相同）；`build.sh <rootfs 解包目录>`
+    内含 fmt / clippy `-D warnings` 门禁，固件 `.so` 只作链接输入、不入库。
+  - 验证到 qemu-aarch64（以固件 rootfs 为 sysroot）；**atproxy 3.0.0 尚未真机验证**。
+
 ## 1.2.0-r63 (2026-12-31)
 
 - 频段限定（Band Lock）交互与核对修复（对照实机 `+GTACT` 回读与手册 Note 3 / Note 5）：
