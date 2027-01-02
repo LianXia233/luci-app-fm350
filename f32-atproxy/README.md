@@ -1,4 +1,4 @@
-# f32-atproxy — F32 AP 侧 EMBIND「确保绑定」守护（atproxy 3.0.0，Rust）
+# f32-atproxy — F32 AP 侧 EMBIND「确保绑定」守护（atproxy 3.0.1，Rust）
 
 `firmware-29.24.02_F32_embind11` 线固件 `root.squashfs` 里的 `/usr/bin/atproxy`（2.3.0，clang，
 源码未随发布保存）的 Rust 重写。与 [`f22-atproxy/`](../f22-atproxy/README.md)（F22 线 C 实现）并列，
@@ -24,15 +24,15 @@ RNDIS 数据通道（L2P `M-RNDIS`）到激活 PDN（cid）的绑定，主机侧
 | 调度 | 开机 20 s 首检；已绑每 120 s 回读；未绑 15→30→60→120 s 退避 |
 | 状态文件 | `/tmp/atproxy.state`（tmp+rename，0644）：`version= / bound= / cid=1 / last_why= / last_action= / last_ts= / last_lib_rc= / last_at_res=` |
 | URC | `+GTEMBIND: rc=<lib_rc>,cid=<cid>,bound=<0|1>,why=<reason>\r\n` → `/dev/ttyGS1` |
-| CLI | `-V/--version` → `atproxy 3.0.0`；`-h/--help` 用法；`status`（实时回读，失败回落状态文件；exit 0=已绑，1=未绑/未知）；`once`（立即跑一个周期）；未知参数 exit 2 |
+| CLI | `-V/--version` → `atproxy 3.0.1`；`-h/--help` 用法；`status`（实时回读，失败回落状态文件；exit 0=已绑，1=未绑/未知）；`once`（立即跑一个周期）；未知参数 exit 2 |
 
 ## 3. 相对 2.3.0 的行为修正
 
-| 项 | 2.3.0 | 3.0.0 | 原因 |
+| 项 | 2.3.0 | 3.0.1 | 原因 |
 |---|---|---|---|
 | 查询失败时 | `AT+EMBIND?` 失败（MIPC 瞬时错误、MD 忙）也走解绑→重绑 | **不下发任何 AT**，记 `query-failed` | 解绑会把 MD 侧 D2RM 刚建立的自动绑定拆掉 |
-| 空绑定表 | 当作查询失败 | 合法的「未绑」，正常下发 bind | 两种状态本来就该分开 |
-| 回包解析 | `strstr("M-RNDIS")` + 任意非零数字即已绑 | 严格解析 `+EMBIND: <state>,"<L2P>",<cid>`，state==1 且 L2P/cid 都匹配才算已绑 | cid 不参与判断会误判 |
+| 空绑定表 | 当作查询失败 | 合法的「未绑」，正常下发 bind；F32 实机短响应 `+EMBIND: 0`（只有状态码）同样按未绑处理 | 两种状态本来就该分开；短响应是 2.3.0 实机记录里的真实回包 |
+| 回包解析 | `strstr("M-RNDIS")` + 任意非零数字即已绑 | 严格解析 `+EMBIND: <state>,"<L2P>",<cid>`，state==1 且 L2P/cid 都匹配才算已绑；裸的非零状态码（语义不明）按查询失败处理、不发任何 AT | cid 不参与判断会误判 |
 | 时钟 | `time()` 墙钟排周期 | `CLOCK_MONOTONIC`，500 ms 片段可中断睡眠 | NTP 跳变会打乱周期 |
 | 解绑→重绑兜底 | 每轮失败都做 | 仅当连续 3 次下发 bind 仍未确认才做（`rebind`），冷却 600 s | 保留清 D2RM 脏状态的能力，但不再滥用 |
 
@@ -42,7 +42,15 @@ RNDIS 数据通道（L2P `M-RNDIS`）到激活 PDN（cid）的绑定，主机侧
 
 现场可调（环境变量）：`ATPROXY_FIRST` / `ATPROXY_KEEPALIVE` / `ATPROXY_RETRY`（秒）、
 `ATPROXY_CID`（1..16，默认 1）、`ATPROXY_STATE`、`ATPROXY_URC`；
-`ATPROXY_DRY_RUN=1` 不碰 MIPC（首检答「空表」、之后答「已绑」），用于在主机上走完整条 bind 路径。
+`ATPROXY_DRY_RUN=1` 不碰 MIPC（首检答 F32 短响应 `+EMBIND: 0`、之后答「已绑」），用于在主机上走完整条 bind 路径。
+
+版本记录：
+
+- **3.0.1**：修复 F32 未绑定短响应 `+EMBIND: 0` 被 3.0.0 判成「回包畸形 → 查询失败」的问题——
+  那会让守护在真机上**永远不下发 bind**。依据是 2.3.0 的反编译（`lib_rc==0 && at_ret==0` 且响应含
+  `+EMBIND:` 即查询成功，`M-RNDIS` 后跳过 `空格/Tab/引号/逗号` 取到非零数字才算已绑）与 embind11
+  release 说明里的实机记录。
+- 3.0.0：首个 Rust 版本。
 
 ## 4. MIPC ABI 与链接方式
 
@@ -122,9 +130,9 @@ mksquashfs rootfs root.squashfs \
 真机验证清单：
 
 ```sh
-atproxy -V                                   # atproxy 3.0.0
+atproxy -V                                   # atproxy 3.0.1
 logread -e atproxy                           # started: client=pciot ps_id=0x10 cid=1 first=20s keepalive=120s retry=15s
-atproxy status                               # bound=1, cid=1, source=live, why=live, version=3.0.0（rc 0）
+atproxy status                               # bound=1, cid=1, source=live, why=live, version=3.0.1（rc 0）
 cat /tmp/atproxy.state                       # last_why=keepalive / last_action=confirm
 atproxy once                                 # 已绑时只 confirm（rc 0）
 /etc/init.d/atproxy restart; ps | grep atproxy   # 只 1 个进程，无 respawn 风暴

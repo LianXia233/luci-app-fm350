@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-# atproxy 3.0.0 —— FM350 AP 域 M-RNDIS 通道“确保绑定”守护（Rust 重写自 2.3.0；embind8 引入 / embind11 实机修复）
+# atproxy 3.0.1 —— FM350 AP 域 M-RNDIS 通道“确保绑定”守护（Rust 重写自 2.3.0；embind8 引入 / embind11 实机修复）
 #
 # 由模组 AP 域进程链接 libmipc_api.so + libmipc_msg.so（动态链接固件 libc.so），经 mipc_sys_at_sync()
 # 在 MD 域内部下发 AT+EMBIND=1,"M-RNDIS",1（主机侧发同一条 AT 只翻标志位，不生效）。

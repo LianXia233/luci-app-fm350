@@ -83,17 +83,28 @@ pub fn parse_embind_line(line: &str) -> Option<EmbindEntry> {
     }
     let mut it = body.split(',');
     let state = it.next()?.trim().parse::<i32>().ok()?;
-    let l2p = it
-        .next()?
-        .trim()
-        .trim_matches('"')
-        .trim()
-        .to_ascii_uppercase();
-    if l2p.is_empty() {
-        return None;
-    }
+    // L2P 字段必须带引号（`+EMBIND: <state>,"<L2P>",<cid>`）；不带引号的畸形行（如
+    // `+EMBIND: 1,M-RNDIS,1`）会被当成"已绑"而跳过 bind，按文档格式拒绝（codex review P2）。
+    let l2p_field = it.next()?.trim();
+    let l2p = match l2p_field
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+    {
+        Some(inner) if !inner.is_empty() => inner.trim().to_ascii_uppercase(),
+        _ => return None,
+    };
     let cid = it.next()?.trim().parse::<u32>().ok()?;
     Some(EmbindEntry { state, l2p, cid })
+}
+
+/// F32 的短响应：`+EMBIND: <state>`，只有状态码、没有 L2P/cid（未绑定时实测回 `+EMBIND: 0`）。
+/// 不是短响应返回 `None`。
+pub fn parse_embind_state_only(line: &str) -> Option<i32> {
+    let body = line.trim().strip_prefix("+EMBIND:")?.trim();
+    if body.is_empty() || body.contains(',') || body.starts_with('(') {
+        return None;
+    }
+    body.parse::<i32>().ok()
 }
 
 /// 把一次 `AT+EMBIND?` 的结果归类。
@@ -103,6 +114,7 @@ pub fn parse_query(out: &AtOutcome, cid: u32) -> Query {
     }
     let text = String::from_utf8_lossy(&out.raw).into_owned();
     let mut entries: Vec<EmbindEntry> = Vec::new();
+    let mut state_only: Option<i32> = None;
     let mut malformed = false;
     for line in text.split(['\r', '\n']) {
         let l = line.trim();
@@ -110,18 +122,30 @@ pub fn parse_query(out: &AtOutcome, cid: u32) -> Query {
             return Query::Failed("ERROR in response".into());
         }
         if l.starts_with("+EMBIND:") {
-            match parse_embind_line(l) {
-                Some(e) => entries.push(e),
-                None => malformed = true,
+            if let Some(e) = parse_embind_line(l) {
+                entries.push(e);
+            } else if let Some(s) = parse_embind_state_only(l) {
+                state_only = Some(s);
+            } else {
+                malformed = true;
             }
         }
     }
     if entries.is_empty() {
-        return if malformed {
-            Query::Failed("malformed +EMBIND line".into())
-        } else {
-            Query::Empty
-        };
+        if malformed {
+            return Query::Failed("malformed +EMBIND line".into());
+        }
+        if let Some(s) = state_only {
+            // 2.3.0 的实机经验：F32 绑定表为空时回 `+EMBIND: 0`（短响应），这是合法的“未绑”，
+            // 必须走正常 bind；把它当查询失败会让守护永远不绑。裸的非零状态码语义不明，
+            // 既不能确认目标 cid 已绑，也不该据此下发任何 AT。
+            return if s == 0 {
+                Query::NotBound(Vec::new())
+            } else {
+                Query::Failed(format!("state-only +EMBIND: {}", s))
+            };
+        }
+        return Query::Empty;
     }
     if entries
         .iter()
@@ -365,7 +389,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_embind_line("  +EMBIND: 0, m-ccmni ,7 "),
+            parse_embind_line("  +EMBIND: 0, \"m-ccmni\" ,7 "),
             Some(EmbindEntry {
                 state: 0,
                 l2p: "M-CCMNI".into(),
@@ -374,6 +398,10 @@ mod tests {
         );
         // 多出的尾字段（rat 等）容忍
         assert!(parse_embind_line("+EMBIND: 1,\"M-RNDIS\",1,2").is_some());
+        // L2P 必须带引号：不带引号 / 引号不成对 / 引号内为空 都算畸形（codex review P2）
+        assert!(parse_embind_line("+EMBIND: 1,M-RNDIS,1").is_none());
+        assert!(parse_embind_line("+EMBIND: 1,\"M-RNDIS,1").is_none());
+        assert!(parse_embind_line("+EMBIND: 1,\"\",1").is_none());
         // 测试命令格式 / 垃圾
         assert!(parse_embind_line("+EMBIND: (0,1),(list of supported <L2P>s),(1-16)").is_none());
         assert!(parse_embind_line("OK").is_none());
@@ -420,6 +448,68 @@ mod tests {
             parse_query(&ok("+EMBIND: garbage\r\nOK"), 1),
             Query::Failed(_)
         ));
+        // 不带引号 L2P 的行按畸形整包处理，不能被当成"已绑"
+        assert!(matches!(
+            parse_query(&ok("+EMBIND: 1,M-RNDIS,1\r\nOK"), 1),
+            Query::Failed(_)
+        ));
+        // F32 实机短响应：绑定表为空时只回 `+EMBIND: 0`（没有 L2P/cid）——合法的“未绑”
+        assert_eq!(
+            parse_query(&ok("\r\n+EMBIND: 0\r\n\r\nOK\r\n"), 1),
+            Query::NotBound(Vec::new())
+        );
+        // 裸的非零状态码语义不明：不能确认已绑，也不据此下发任何 AT
+        assert!(matches!(
+            parse_query(&ok("+EMBIND: 1\r\nOK"), 1),
+            Query::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn state_only_line_parser() {
+        assert_eq!(parse_embind_state_only("+EMBIND: 0"), Some(0));
+        assert_eq!(parse_embind_state_only("  +EMBIND: 2 "), Some(2));
+        assert!(parse_embind_state_only("+EMBIND: 1,\"M-RNDIS\",1").is_none());
+        assert!(parse_embind_state_only("+EMBIND: (0,1)").is_none());
+        assert!(parse_embind_state_only("+EMBIND: ").is_none());
+        assert!(parse_embind_state_only("OK").is_none());
+    }
+
+    #[test]
+    fn f32_short_unbound_response_binds_then_confirms() {
+        // 2.3.0 的实机记录：F32 未绑定时 `AT+EMBIND?` 只回 `+EMBIND: 0`。
+        // 3.0.0 曾把它判成“回包畸形 → 查询失败”，守护将永远不会下发 bind。
+        let t = Script::new(vec![
+            ok("\r\n+EMBIND: 0\r\n\r\nOK\r\n"),
+            ok(""),
+            ok("\r\n+EMBIND: 1,\"M-RNDIS\",1\r\n\r\nOK\r\n"),
+        ]);
+        let mut st = EnsureState::default();
+        let r = ensure_bound(&t, 1, &mut st, 0);
+        assert_eq!(r.action, Action::Bind);
+        assert_eq!(
+            *t.sent.borrow(),
+            vec![
+                "AT+EMBIND?".to_string(),
+                "AT+EMBIND=1,\"M-RNDIS\",1".to_string(),
+                "AT+EMBIND?".to_string()
+            ]
+        );
+        assert!(r.unbind.is_none());
+        assert_eq!(st.consecutive_unconfirmed, 0);
+    }
+
+    #[test]
+    fn state_only_nonzero_sends_nothing() {
+        let t = Script::new(vec![ok("+EMBIND: 1\r\nOK")]);
+        let mut st = EnsureState {
+            consecutive_unconfirmed: 99,
+            last_arc_at: None,
+        };
+        let r = ensure_bound(&t, 1, &mut st, 0);
+        assert_eq!(r.action, Action::QueryFailed);
+        assert_eq!(*t.sent.borrow(), vec!["AT+EMBIND?".to_string()]);
+        assert!(t.slept.borrow().is_empty());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! atproxy 3.0.0 —— FM350 AP 域 M-RNDIS 通道“确保绑定”守护（Rust 重写自 atproxy 2.3.0）。
+//! atproxy 3.0.1 —— FM350 AP 域 M-RNDIS 通道“确保绑定”守护（Rust 重写自 atproxy 2.3.0）。
 //!
 //! 由 AP 域进程经 `libmipc_api.so` 的 `mipc_sys_at_sync()` 在 MD 域内部下发
 //! `AT+EMBIND=1,"M-RNDIS",<cid>`（主机侧发同一条 AT 只翻标志位，不生效）。
@@ -51,9 +51,9 @@ mod sys;
 #[cfg(unix)]
 mod urc;
 
-pub const VERSION: &str = "3.0.0";
+pub const VERSION: &str = "3.0.1";
 
-const USAGE: &str = "atproxy 3.0.0 -- FM350 AP-side M-RNDIS ensure-bound daemon (MIPC)\n\
+const USAGE: &str = "atproxy 3.0.1 -- FM350 AP-side M-RNDIS ensure-bound daemon (MIPC)\n\
   atproxy            run daemon (20s first check, 120s keepalive, 15s..120s retry)\n\
   atproxy -V         print version\n\
   atproxy status     live AT+EMBIND? readback (falls back to /tmp/atproxy.state), print bound/cid\n\

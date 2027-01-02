@@ -1,3 +1,9 @@
+## 1.2.0-r65 (2027-01-02)
+
+- 新增 `docs/RELEASE_NOTES_F32_force-rndis.md`：force-rndis 固件线（embind11 基线）的发布说明——做了什么、怎么做的、
+  CVE-2023-20696 过校验机制与经验、MD 补丁与 Rust atproxy 3.0.1 的详情、打包/刷写/回退与真机清单。
+- `f32-atproxy/` 升 3.0.1：修复 F32 未绑定短响应 `+EMBIND: 0` 被 3.0.0 判为查询失败的问题（守护将永远不 bind）；并按 codex review 的 P2 意见收紧 L2P 字段解析——`+EMBIND: <state>,<L2P>,<cid>` 不带引号的畸形行不再被当作“已绑”（2.3.0 只 strstr 会误判）。
+
 ## 1.2.0-r64 (2027-01-02)
 
 - 新增 `f32-atproxy/`：F32（`firmware-29.24.02_F32_embind11` 线）AP 侧 `/usr/bin/atproxy` 2.3.0 的
